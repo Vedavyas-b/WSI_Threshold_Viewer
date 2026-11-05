@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local WSI datasets and generated analysis outputs are too large for Git.
+Masks/
+WSI_Sample_Outputs/
+
+# Local editor and operating-system files.
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
