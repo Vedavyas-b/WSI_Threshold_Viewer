@@ -102,10 +102,6 @@ class ToggleSwitch(W.QCheckBox):
         painter.setPen(G.QColor('#263449' if self.isEnabled() else '#8e9aab'))
         painter.setFont(self.font())
         painter.drawText(self.rect().adjusted(48,0,-2,0),C.Qt.AlignLeft | C.Qt.AlignVCenter,self.text())
-        if self.hasFocus():
-            painter.setPen(G.QPen(G.QColor('#16838b'),1,C.Qt.DotLine))
-            painter.setBrush(C.Qt.NoBrush)
-            painter.drawRoundedRect(C.QRectF(self.rect()).adjusted(.5,.5,-.5,-.5),5,5)
         painter.end()
 
 
@@ -487,7 +483,14 @@ class Window(W.QMainWindow):
     def add(self):
         tab = Tab(self)
         index = self.tabs.addTab(tab,'New WSI')
-        close = W.QToolButton(self.tabs)
+        # Qt places custom tab buttons at the outer edge, including the tab's
+        # stylesheet margin. Reserve an inset so the cross clears the border.
+        close_slot = W.QWidget(self.tabs)
+        close_slot.setFixedSize(34,22)
+        close_layout = W.QHBoxLayout(close_slot)
+        close_layout.setContentsMargins(0,0,12,0)
+        close_layout.setSpacing(0)
+        close = W.QToolButton(close_slot)
         close.setObjectName('tabClose')
         close.setFixedSize(22,22)
         close.setToolTip('Close tab')
@@ -503,8 +506,9 @@ class Window(W.QMainWindow):
         painter.end()
         close.setIcon(G.QIcon(icon))
         close.setIconSize(C.QSize(16,16))
+        close_layout.addWidget(close)
         close.clicked.connect(lambda checked=False,t=tab:self.close_tab(self.tabs.indexOf(t)))
-        self.tabs.tabBar().setTabButton(index,W.QTabBar.RightSide,close)
+        self.tabs.tabBar().setTabButton(index,W.QTabBar.RightSide,close_slot)
         self.tabs.setCurrentIndex(index)
 
     def close_tab(self,index):
