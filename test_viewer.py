@@ -1,0 +1,145 @@
+"""Small regression checks; no input images or mapping files are modified."""
+import os
+os.environ['QT_QPA_PLATFORM'] = 'offscreen'
+import tempfile
+import time
+from pathlib import Path
+import numpy as np
+from PySide6 import QtWidgets as W, QtCore as C, QtTest
+from engine import reconstruct, scores, render
+from viewer import Window, validate_slide_names
+from unittest.mock import patch
+from PIL import Image
+
+
+with tempfile.TemporaryDirectory(prefix='wsi_viewer_test_') as folder:
+    path = Path(folder)/'mapping.csv'
+    path.write_text('Imgs,distance,Labels\n1_1.png,100,0\n1_2.png,300,0\n2_1.png,900,3\n0_0.png,800,0\n')
+    actual,blur,distances,labels,skipped = reconstruct(path,(32,32),224,112,40,2.5)
+    total = np.zeros((32,32))
+    count = np.zeros((32,32))
+    expected_blur = np.zeros((32,32),bool)
+    for row,col,d,bad in [(1,1,100,False),(1,2,300,False),(2,1,0,True)]:
+        y,x = int((row*112-56)/16),int((col*112-56)/16)
+        total[y:y+14,x:x+14] += d
+        count[y:y+14,x:x+14] += 1
+        if bad:
+            expected_blur[y:y+14,x:x+14] = True
+    np.testing.assert_allclose(actual,total/np.maximum(count,1),atol=1e-10)
+    np.testing.assert_array_equal(blur,expected_blur)
+    assert skipped==1
+    np.testing.assert_array_equal(scores(np.array([5,10,15]),10,10),[0,1,1])
+    np.testing.assert_allclose(scores(np.array([0,15,30]),10,20),[0,.5,1])
+    base=np.full((32,32,3),200,np.uint8)
+    mask=np.zeros((32,32),np.uint8)
+    mask[4:20,4:20]=255
+    image=render(base,mask,actual,blur,100,300,.6)
+    np.testing.assert_array_equal(image[mask==0],base[mask==0])
+    path.write_text('Imgs,distance,Labels,new_Labels\n1_1.png,100,4,0\n1_2.png,300,0,4\n')
+    revised, revised_blur, _, revised_labels, _ = reconstruct(path,(32,32))
+    assert revised[4,11] == 200  # Revised blur labels do not zero raw distances.
+    assert not revised_blur[4,4] and revised_blur[4,11]
+    np.testing.assert_array_equal(revised_labels,[0,4])
+    print('PASS: revised labels and threshold-analysis distance averaging')
+    print('PASS: overlapping rectangles, blur contributions, border skip, thresholds, tissue masking')
+
+app=W.QApplication([])
+window=Window()
+window.show()
+app.processEvents()
+tab=window.tabs.currentWidget()
+# Filename matching accepts stacked extensions and the mask suffix, in any order.
+validate_slide_names({'base':'Study.01.SVS.PNG','mask':'study.01.svs_mask.png','csv':'study.01.csv'})
+validate_slide_names({'csv':'study.csv','mask':'study_mask.tiff','base':'study.svs.png'})
+for mismatched in ({'base':'a.png','mask':'b_mask.png'},
+                   {'mask':'a.svs_mask.png','csv':'b.csv'},
+                   {'base':'a.png','csv':'a_extra.csv'}):
+    try:
+        validate_slide_names(mismatched)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Mismatched slide accepted')
+with tempfile.TemporaryDirectory(prefix='wsi_names_') as folder:
+    base=Path(folder)/'study.svs.png'
+    wrong=Path(folder)/'other.svs_mask.png'
+    Image.fromarray(np.full((32,32,3),180,np.uint8)).save(base)
+    Image.fromarray(np.full((32,32),255,np.uint8)).save(wrong)
+    with patch.object(W.QFileDialog,'getOpenFileName',return_value=(str(base),'')):
+        tab.load('base')
+    with patch.object(W.QFileDialog,'getOpenFileName',return_value=(str(wrong),'')), patch.object(W.QMessageBox,'warning') as warning:
+        tab.load('mask')
+        warning.assert_called_once()
+    assert tab.paths=={'base':str(base)} and tab.mask is None
+    assert not tab.upload_buttons['mask'].property('loaded')
+    assert 'WSI names must match' in tab.status.text()
+    tab.paths={}
+    tab.base=None
+print('PASS: filename matching and rejection before input replacement')
+tab.view.setFocus()
+QtTest.QTest.keyClick(tab.view,C.Qt.Key_L,C.Qt.ShiftModifier)
+assert tab.lower.value()==631
+assert abs(tab.upper.value()-820.3)<.001
+QtTest.QTest.keyClick(tab.view,C.Qt.Key_L,C.Qt.ControlModifier)
+assert not tab.link.isChecked()
+QtTest.QTest.keyClick(tab.view,C.Qt.Key_U,C.Qt.ShiftModifier)
+assert abs(tab.upper.value()-821.3)<.001
+QtTest.QTest.keyClick(tab.view,C.Qt.Key_Space)
+assert not tab.show_overlay.isChecked()
+window.add()
+other=window.tabs.currentWidget()
+assert other.lower.value()==630 and tab.lower.value()==631
+window.close_tab(1)
+assert window.tabs.currentWidget() is tab
+tab.lower.setFocus()
+old=tab.lower.value()
+QtTest.QTest.keyClick(tab.lower,C.Qt.Key_L)
+assert tab.lower.value()==old
+tab.timer.stop()
+with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
+    path=Path(folder)/'mapping.csv'
+    path.write_text('Imgs,distance,Labels\n1_1.png,700,0\n1_2.png,900,0\n')
+    tab.base=np.full((32,32,3),180,np.uint8)
+    tab.mask=np.full((32,32),255,np.uint8)
+    tab.paths={'base':'mapping.svs.png','mask':'mapping.svs_mask.png','csv':str(path)}
+    tab.build()
+    tab.lower.setValue(640)  # Threshold edits must not discard an in-flight build.
+    deadline=time.monotonic()+15
+    while (tab.busy or tab.timer.isActive() or tab.composite is None) and time.monotonic()<deadline:
+        app.processEvents()
+        QtTest.QTest.qWait(20)
+    assert tab.composite is not None,tab.status.text()
+    assert not tab.busy
+    assert 'Number of Patches: 2' in tab.status.text()
+    tab.lower.setValue(650)
+    deadline=time.monotonic()+15
+    while (tab.busy or tab.timer.isActive()) and time.monotonic()<deadline:
+        app.processEvents()
+        QtTest.QTest.qWait(20)
+    assert not tab.busy and not tab.timer.isActive()
+    tab.show_overlay.setChecked(True)
+    for spin, text, key in [(tab.lower,'600',C.Qt.Key_Return),(tab.upper,'950',C.Qt.Key_Enter)]:
+        spin.setFocus()
+        spin.selectAll()
+        QtTest.QTest.keyClicks(spin,text)
+        QtTest.QTest.keyClick(spin,key)
+        deadline=time.monotonic()+15
+        while (tab.busy or tab.timer.isActive()) and time.monotonic()<deadline:
+            app.processEvents()
+            QtTest.QTest.qWait(20)
+        assert spin.value()==float(text)
+        assert not tab.busy and not tab.timer.isActive()
+        np.testing.assert_array_equal(tab.composite,render(tab.base,tab.mask,tab.distance,tab.blur,tab.lower.value(),tab.upper.value(),tab.opacity.value()))
+    assert '100.000%' in tab.status.text()
+    print('PASS: Enter commits LT/UT and renders latest thresholds')
+    print('PASS: background CSV reconstruction, preview completion, threshold refresh')
+# Leaving a threshold field commits it; let that final preview finish.
+tab.view.setFocus()
+app.processEvents()
+deadline=time.monotonic()+15
+while (tab.busy or tab.timer.isActive()) and time.monotonic()<deadline:
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+assert not tab.busy and not tab.timer.isActive()
+window.close()
+print('PASS: GUI creation, linked thresholds, independent UT, overlay shortcut, independent tabs, typing guard')

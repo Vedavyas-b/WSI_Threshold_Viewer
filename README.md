@@ -1,0 +1,36 @@
+# WSI Threshold Viewer
+
+Double-click **Start Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files.
+
+Each tab holds one WSI. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base and mask dimensions must match. Raw SVS reading is not included in this version.
+
+All studies use fixed internal settings: patch size 224, stride 112, analysis magnification 40, and mask magnification 2.5. These settings have no editable UI controls or experiment JSON loader. Loading all three inputs builds the heatmap automatically; **Build / rebuild heatmap** remains available. A CSV alone cannot establish its coordinate scale. Do not assume that matching dimensions prove slide identity: check the displayed filenames.
+
+Linked thresholds start at LT=630 and ratio=1.3 (UT=819). The ratio is editable. Unlink to edit UT independently. Numeric fields accept decimal values; sliders provide coarse adjustment. Press Enter after typing LT or UT to apply it immediately; leaving the field also commits the value. Sliders update live. Changing thresholds recolours the cached map without rerunning inference, including changes made while reconstruction is running.
+
+## Keyboard shortcuts
+
+Click the image first. Threshold shortcuts are suspended while editing text or numbers.
+
+| Shortcut                  | Action                                  |
+| ------------------------- | --------------------------------------- |
+| L / Shift+L               | Decrease / increase LT by 1 |
+| U / Shift+U               | Decrease / increase UT by 1 when unlinked    |
+| Ctrl+L                    | Link / unlink thresholds                |
+| Space                     | Toggle overlay                          |
+| F                         | Fit image                               |
+| Ctrl+T / Ctrl+W           | New / close tab                         |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab                     |
+| Wheel / drag              | Zoom / pan                              |
+
+PNG export saves the full composite at base-image resolution, with the current overlay opacity. Settings export writes one row per open tab. Settings are retained while tabs are open, not automatically restored after restart.
+
+For original inference CSVs, reconstruction follows `knn_ood_multi_input.py`: average overlapping raw distances, treating labels 3/4/5 as zero contributions; skip negative origins; normalize after averaging; use JET, grey blur/QC with a 15x15 closing kernel for two iterations, and transparency outside the tissue mask. Reported anomaly percentage is based on label-0 patches with normalized scores greater than the fixed cutoff of 0.25, not pixel area. The cutoff and mapping settings remain included in settings exports. Overlay opacity remains adjustable. Equal thresholds use a binary cutoff. The previously saved `ood` column is not used for recalculation.
+
+Large slides can consume substantial RAM, especially with several tabs. Close unused tabs to release their arrays. Image loading is synchronous; reconstruction and recolouring run in background workers. New inputs and tab closing are blocked while their worker is running.
+
+Verification: `.venv\Scripts\python.exe test_viewer.py`.
+
+For threshold-analysis CSVs containing `new_Labels`, the viewer uses those updated labels for blur/QC and anomaly percentage. It averages all raw distances as in `threshold_analysis.py`, without zeroing blur/QC distances. Saved `ood` and `new_ood` scores are recalculated from raw distances at the current LT/UT.
+
+Inputs in a tab must have matching WSI names. The check ignores case, known image/slide extensions, the CSV extension, and the tissue mask suffix `_mask` (for example `slide.svs.png`, `slide.svs_mask.png`, and `slide.csv`). Mismatched selections are rejected before replacing existing inputs; reconstruction also checks the names. This checks filenames, not the identity of the image contents.
