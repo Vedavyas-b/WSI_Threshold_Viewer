@@ -1,0 +1,580 @@
+import csv
+import sys
+from pathlib import Path
+import numpy as np
+import cv2
+from PIL import Image
+from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from engine import reconstruct, render, scores
+from ui_theme import STYLE
+
+
+# Study-wide settings remain part of reconstruction, scoring and export.
+MAPPING_PARAMETERS = {
+    'Patch size': 224,
+    'Stride': 112,
+    'Analysis magnification': 40.,
+    'Mask magnification': 2.5,
+}
+KEYBOARD_STEP = 1
+ANOMALY_CUTOFF = .25
+
+
+def slide_name(path):
+    name = Path(path).name
+    extensions = {'.png', '.jpg', '.jpeg', '.tif', '.tiff', '.svs', '.ndpi',
+                  '.mrxs', '.vsi', '.scn', '.bif', '.czi', '.qptiff', '.webp', '.bmp'}
+    while Path(name).suffix.lower() in extensions:
+        name = Path(name).stem
+    return name
+
+
+def input_slide_id(path,kind):
+    # Only remove known format suffixes and the mask's conventional marker.
+    name = Path(path).name
+    if kind == 'csv' and Path(name).suffix.lower() == '.csv':
+        name = Path(name).stem
+    name = slide_name(name)
+    if kind == 'mask' and name.lower().endswith('_mask'):
+        name = slide_name(name[:-5])
+    return name.casefold()
+
+
+def validate_slide_names(paths):
+    identities = {kind: input_slide_id(path,kind) for kind,path in paths.items()}
+    if any(not value for value in identities.values()) or len(set(identities.values())) > 1:
+        files = '\n'.join(f'{kind}: {Path(path).name}' for kind,path in paths.items())
+        raise ValueError('WSI names must match. Select a base image, tissue mask and CSV '
+                         'from the same WSI.\n\n' + files)
+
+
+class Signals(C.QObject):
+    done = C.Signal(object)
+    error = C.Signal(str)
+
+
+class Job(C.QRunnable):
+    def __init__(self, function):
+        super().__init__()
+        self.function = function
+        self.signals = Signals()
+
+    def run(self):
+        try:
+            self.signals.done.emit(self.function())
+        except Exception as exc:
+            self.signals.error.emit(str(exc))
+
+
+class ToggleSwitch(W.QCheckBox):
+    """A styled switch retaining QCheckBox signals and keyboard accessibility."""
+    def __init__(self,text):
+        super().__init__(text)
+        self.setCursor(C.Qt.PointingHandCursor)
+        self.setFocusPolicy(C.Qt.StrongFocus)
+        self.setAttribute(C.Qt.WA_Hover)
+        self.setMinimumHeight(30)
+
+    def sizeHint(self):
+        return C.QSize(48+self.fontMetrics().horizontalAdvance(self.text())+4,30)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def hitButton(self,pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        y = (self.height()-20)/2
+        track = C.QRectF(1,y,34,20)
+        color = '#137d85' if self.isChecked() else '#c7d1dd'
+        if not self.isEnabled():
+            color = '#e1e6ed'
+        elif self.underMouse():
+            color = '#106c73' if self.isChecked() else '#b6c3d2'
+        painter.setPen(C.Qt.NoPen)
+        painter.setBrush(G.QColor(color))
+        painter.drawRoundedRect(track,10,10)
+        painter.setBrush(G.QColor('#ffffff'))
+        painter.drawEllipse(C.QRectF(18 if self.isChecked() else 4,y+3,14,14))
+        painter.setPen(G.QColor('#263449' if self.isEnabled() else '#8e9aab'))
+        painter.setFont(self.font())
+        painter.drawText(self.rect().adjusted(48,0,-2,0),C.Qt.AlignLeft | C.Qt.AlignVCenter,self.text())
+        if self.hasFocus():
+            painter.setPen(G.QPen(G.QColor('#16838b'),1,C.Qt.DotLine))
+            painter.setBrush(C.Qt.NoBrush)
+            painter.drawRoundedRect(C.QRectF(self.rect()).adjusted(.5,.5,-.5,-.5),5,5)
+        painter.end()
+
+
+class NumberField(W.QDoubleSpinBox):
+    def __init__(self):
+        super().__init__()
+        self.setButtonSymbols(W.QAbstractSpinBox.NoButtons)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        # Qt's styled NoButtons layout can collapse the editor to one pixel.
+        self.lineEdit().setGeometry(self.rect().adjusted(10,5,-10,-5))
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        self.lineEdit().setGeometry(self.rect().adjusted(10,5,-10,-5))
+
+
+class View(W.QGraphicsView):
+    def __init__(self):
+        super().__init__()
+        self.setFrameShape(W.QFrame.NoFrame)
+        self.setBackgroundBrush(G.QColor('#e8edf2'))
+        self.setScene(W.QGraphicsScene(self))
+        self.item = self.scene().addPixmap(G.QPixmap())
+        self.setDragMode(W.QGraphicsView.ScrollHandDrag)
+        self.setTransformationAnchor(W.QGraphicsView.AnchorUnderMouse)
+        self.setRenderHint(G.QPainter.SmoothPixmapTransform)
+
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        if self.item.pixmap().isNull():
+            painter = G.QPainter(self.viewport())
+            painter.setPen(G.QColor('#62748a'))
+            painter.setFont(G.QFont('Segoe UI',18))
+            rect = self.viewport().rect()
+            painter.drawText(rect.adjusted(20,-25,-20,-25),C.Qt.AlignCenter,'Your slide workspace')
+            painter.setFont(G.QFont('Segoe UI',11))
+            painter.drawText(rect.adjusted(20,35,-20,35),C.Qt.AlignCenter,'Load a base image, tissue mask and mapping CSV to begin.')
+            painter.end()
+
+    def display(self, array, fit=False):
+        h,w,_ = array.shape
+        image = G.QImage(array.data,w,h,array.strides[0],G.QImage.Format_RGB888).copy()
+        self.item.setPixmap(G.QPixmap.fromImage(image))
+        self.scene().setSceneRect(self.item.boundingRect())
+        if fit:
+            self.fit()
+
+    def fit(self):
+        self.fitInView(self.item,C.Qt.KeepAspectRatio)
+
+    def wheelEvent(self,event):
+        factor = 1.2 if event.angleDelta().y()>0 else 1/1.2
+        if .001 < self.transform().m11()*factor < 100:
+            self.scale(factor,factor)
+        event.accept()
+
+
+class Tab(W.QWidget):
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.paths = {}
+        self.base = self.mask = self.distance = self.blur = self.composite = None
+        self.busy = False
+        self.revision = 0
+        self.input_revision = 0
+        self.job = None
+        self.number_blocks = {}
+        layout = W.QHBoxLayout(self)
+        layout.setContentsMargins(0,12,0,0)
+        layout.setSpacing(16)
+        self.view = View()
+        layout.addWidget(self.view,1)
+        panel = W.QWidget()
+        panel.setObjectName('sidebar')
+        self.panel_layout = W.QVBoxLayout(panel)
+        self.panel_layout.setContentsMargins(20,20,20,20)
+        self.panel_layout.setSpacing(18)
+        scroll = W.QScrollArea()
+        scroll.setObjectName('sidebarScroll')
+        scroll.setWidgetResizable(True)
+        scroll.setFixedWidth(340)
+        scroll.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(panel)
+        layout.addWidget(scroll)
+        self.section('Inputs')
+        self.upload_buttons = {}
+        for key,title in [('base','Load base image'),('mask','Load tissue mask'),('csv','Load mapping CSV')]:
+            button = W.QPushButton(title)
+            button.clicked.connect(lambda checked=False,k=key:self.load(k))
+            button.setProperty('loaded',False)
+            button.setAccessibleName(title + ': no file loaded')
+            self.upload_buttons[key] = button
+            self.form.addWidget(button)
+        self.section('Heatmap')
+        self.link = ToggleSwitch('Link thresholds')
+        self.link.setChecked(True)
+        self.form.addWidget(self.link)
+        self.ratio = self.number('UT / LT ratio',1.3,1,100, .1)
+        self.lower = self.number('Lower threshold',630,0,1e9,1)
+        self.upper = self.number('Upper threshold',819,0,1e11,1)
+        for spin in (self.lower, self.upper):
+            spin.setKeyboardTracking(False)
+            spin.editingFinished.connect(self.apply_thresholds)
+        self.sliders = []
+        for spin in (self.lower,self.upper):
+            slider = W.QSlider(C.Qt.Horizontal)
+            slider.setRange(0,2000)
+            slider.setValue(int(spin.value()))
+            slider.valueChanged.connect(lambda value,s=spin:s.setValue(value))
+            def sync(value, control=slider):
+                blocker = C.QSignalBlocker(control)
+                control.setMaximum(max(2000,int(value*1.2)))
+                control.setValue(round(value))
+            spin.valueChanged.connect(sync)
+            slider.setFixedHeight(20)
+            self.number_blocks[spin].addWidget(slider)
+            self.sliders.append(slider)
+        self.opacity = self.number('Overlay opacity',.6,0,1,.05)
+        self.show_overlay = ToggleSwitch('Show overlay (Space)')
+        self.show_overlay.setChecked(True)
+        self.form.addWidget(self.show_overlay)
+        self.form.addSpacing(8)
+        rebuild = W.QPushButton('Build heatmap')
+        rebuild.setObjectName('primary')
+        rebuild.setMinimumHeight(24)
+        rebuild.clicked.connect(self.build)
+        self.form.addWidget(rebuild)
+        self.link.toggled.connect(self.thresholds)
+        self.ratio.valueChanged.connect(self.thresholds)
+        self.lower.valueChanged.connect(self.thresholds)
+        self.upper.valueChanged.connect(self.schedule)
+        self.opacity.valueChanged.connect(self.schedule)
+        self.show_overlay.toggled.connect(self.schedule)
+        self.timer = C.QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(180)
+        self.timer.timeout.connect(self.preview)
+        self.section('Results')
+        self.status = W.QLabel('Load matching base image, mask and CSV.')
+        self.status.setObjectName('status')
+        self.status.setTextFormat(C.Qt.PlainText)
+        self.status.setWordWrap(True)
+        self.form.addWidget(self.status)
+        self.section('View and export')
+        reset = W.QPushButton('Reset view (F)')
+        reset.clicked.connect(self.view.fit)
+        self.form.addWidget(reset)
+        save = W.QPushButton('Save visualization PNG')
+        save.clicked.connect(self.save)
+        self.form.addWidget(save)
+        self.panel_layout.addStretch()
+        self.thresholds()
+
+    def section(self,title):
+        group = W.QFrame()
+        group.setObjectName('section')
+        self.form = W.QVBoxLayout(group)
+        self.form.setContentsMargins(0,0,0,0)
+        self.form.setSpacing(8)
+        heading = W.QLabel(title.upper())
+        heading.setObjectName('sectionTitle')
+        self.form.addWidget(heading)
+        self.form.addSpacing(2)
+        self.panel_layout.addWidget(group)
+
+    def number(self,title,value,minimum,maximum,step):
+        row = W.QHBoxLayout()
+        row.addWidget(W.QLabel(title),1)
+        spin = NumberField()
+        spin.setFixedWidth(116)
+        spin.setAlignment(C.Qt.AlignRight)
+        spin.setDecimals(3)
+        spin.setRange(minimum,maximum)
+        spin.setSingleStep(step)
+        spin.setValue(value)
+        row.addWidget(spin)
+        block = W.QVBoxLayout()
+        block.setSpacing(3)
+        block.addLayout(row)
+        self.form.addLayout(block)
+        self.number_blocks[spin] = block
+        return spin
+
+    def thresholds(self,*args):
+        linked = self.link.isChecked()
+        self.upper.setEnabled(not linked)
+        self.sliders[1].setEnabled(not linked)
+        self.ratio.setEnabled(linked)
+        if linked:
+            self.upper.setValue(self.lower.value()*self.ratio.value())
+        if hasattr(self,'timer'):
+            self.schedule()
+
+    def apply_thresholds(self):
+        # Enter or focus loss commits typed values; sliders remain live.
+        self.thresholds()
+        self.timer.stop()
+        if self.distance is None and not self.busy:
+            self.build()
+        else:
+            self.preview()
+
+    def schedule(self,*args):
+        self.revision += 1
+        self.timer.start()
+
+    def invalidate(self,*args):
+        self.input_revision += 1
+        self.distance = None
+        self.composite = None
+        self.revision += 1
+        if hasattr(self,'status'):
+            self.status.setText('Inputs changed. Build the heatmap to apply them.')
+        if self.base is not None:
+            self.view.display(self.base)
+
+    def load(self,key):
+        if self.busy:
+            return
+        pattern = 'CSV (*.csv)' if key=='csv' else 'Images (*.png *.jpg *.jpeg *.tif *.tiff)'
+        path,_ = W.QFileDialog.getOpenFileName(self,'Select '+key,'',pattern)
+        if not path:
+            return
+        try:
+            validate_slide_names({**self.paths,key:path})
+            if key == 'csv':
+                with open(path,newline='',encoding='utf-8-sig') as handle:
+                    reader = csv.DictReader(handle)
+                    if not {'Imgs','distance','Labels'} <= set(reader.fieldnames or []):
+                        raise ValueError('CSV requires Imgs, distance and Labels columns.')
+                    if next(reader,None) is None:
+                        raise ValueError('CSV contains no patches.')
+            else:
+                with Image.open(path) as im:
+                    array = np.array(im.convert('RGB' if key=='base' else 'L'))
+                setattr(self,key,array)
+            self.paths[key] = path
+            button = self.upload_buttons[key]
+            button.setProperty('loaded',True)
+            button.setToolTip('Loaded: ' + path)
+            button.setAccessibleName(button.text() + ': file loaded successfully')
+            button.style().unpolish(button)
+            button.style().polish(button)
+            button.update()
+            self.invalidate()
+            if key=='base':
+                self.view.display(self.base,True)
+                index = self.window.tabs.indexOf(self)
+                self.window.tabs.setTabText(index,slide_name(path))
+                self.window.tabs.setTabToolTip(index,path)
+            self.status.setText(f'{len(self.paths)} of 3 inputs loaded')
+            if len(self.paths)==3:
+                self.build()
+        except Exception as exc:
+            self.error(str(exc))
+
+    def run(self,function,callback):
+        self.busy = True
+        self.job = Job(function)
+        self.job.signals.done.connect(callback)
+        self.job.signals.error.connect(self.error)
+        C.QThreadPool.globalInstance().start(self.job)
+
+    def error(self,message):
+        self.busy = False
+        self.status.setText(message)
+        W.QMessageBox.warning(self,'Viewer',message)
+
+    def build(self):
+        if self.busy:
+            return
+        if len(self.paths)<3:
+            self.status.setText('Load all three inputs first.')
+            return
+        self.distance = None
+        self.composite = None
+        try:
+            validate_slide_names(self.paths)
+        except ValueError as exc:
+            self.view.display(self.base)
+            self.error(str(exc))
+            return
+        if self.base.shape[:2] != self.mask.shape:
+            self.error('Base image and mask dimensions must match. Use the thumbnail at mask magnification.')
+            return
+        values = list(MAPPING_PARAMETERS.values())
+        if any(v != int(v) for v in values[:2]):
+            self.error('Patch size and stride must be whole numbers.')
+            return
+        path,shape = self.paths['csv'],self.mask.shape
+        self.status.setText('Reconstructing distance map…')
+        self.build_revision = self.input_revision
+        self.run(lambda: reconstruct(path,shape,int(values[0]),int(values[1]),*values[2:]),self.built)
+
+    def built(self,result):
+        if self.input_revision != self.build_revision:
+            self.busy = False
+            self.status.setText('Settings changed during reconstruction. Click Build again.')
+            return
+        self.distance, raw_blur,self.distances,self.labels,self.skipped = result
+        raw_blur[self.mask==0] = False
+        self.blur = cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((15,15),np.uint8),iterations=2)>0
+        self.busy = False
+        self.schedule()
+
+    def preview(self):
+        if self.busy:
+            self.timer.start()
+            return
+        if self.distance is None:
+            return
+        lower,upper = self.lower.value(),self.upper.value()
+        if upper < lower:
+            self.status.setText('UT must be at least LT.')
+            self.composite = None
+            return
+        rev = self.revision
+        opacity = self.opacity.value() if self.show_overlay.isChecked() else 0
+        self.run(lambda:(rev,render(self.base,self.mask,self.distance,self.blur,lower,upper,opacity)),self.rendered)
+
+    def rendered(self,result):
+        self.busy = False
+        rev,array = result
+        if rev != self.revision:
+            self.timer.start()
+            return
+        self.composite = array
+        self.view.display(array)
+        valid = self.distances[self.labels==0]
+        pct = f'{100*np.mean(scores(valid,self.lower.value(),self.upper.value())>ANOMALY_CUTOFF):.3f}%' if len(valid) else 'N/A'
+        self.status.setText(f'Number of Patches: {len(self.distances):,}\nAnomaly Percentage: {pct}')
+        self.status.setToolTip(f'{self.skipped:,} border patches skipped (pipeline rule).')
+
+    def save(self):
+        if self.busy or self.timer.isActive() or self.composite is None:
+            self.status.setText('Wait for a valid heatmap preview before saving.')
+            return
+        path,_ = W.QFileDialog.getSaveFileName(self,'Save full visualization','visualization.png','PNG (*.png)')
+        if path:
+            Image.fromarray(self.composite).save(path,format='PNG')
+
+
+class Window(W.QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle('WSI Threshold Viewer')
+        self.resize(1400,940)
+        self.setStyleSheet(STYLE)
+        self.tabs = W.QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.setMovable(True)
+        self.tabs.setTabsClosable(False)
+        self.tabs.tabBar().setElideMode(C.Qt.ElideMiddle)
+        self.tabs.tabBar().setDrawBase(False)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        workspace = W.QWidget()
+        workspace_layout = W.QVBoxLayout(workspace)
+        workspace_layout.setContentsMargins(16,12,16,16)
+        workspace_layout.setSpacing(0)
+        workspace_layout.addWidget(self.tabs)
+        self.setCentralWidget(workspace)
+        bar = self.addToolBar('Tools')
+        bar.setMovable(False)
+        brand = W.QLabel('WSI Viewer')
+        brand.setObjectName('brand')
+        bar.addWidget(brand)
+        spacer = W.QWidget()
+        spacer.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Preferred)
+        bar.addWidget(spacer)
+        for title,callback in [('New WSI tab',self.add),('Export settings CSV',self.export),('Keyboard help',self.help)]:
+            action = bar.addAction(title)
+            action.triggered.connect(callback)
+        self.add()
+        W.QApplication.instance().installEventFilter(self)
+
+    def add(self):
+        tab = Tab(self)
+        index = self.tabs.addTab(tab,'New WSI')
+        close = W.QToolButton(self.tabs)
+        close.setObjectName('tabClose')
+        close.setFixedSize(22,22)
+        close.setToolTip('Close tab')
+        close.setAccessibleName('Close WSI tab')
+        close.setCursor(C.Qt.PointingHandCursor)
+        icon = G.QPixmap(16,16)
+        icon.fill(C.Qt.transparent)
+        painter = G.QPainter(icon)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setPen(G.QPen(G.QColor('#718096'),1.5,C.Qt.SolidLine,C.Qt.RoundCap))
+        painter.drawLine(C.QPointF(3.5,3.5),C.QPointF(12.5,12.5))
+        painter.drawLine(C.QPointF(12.5,3.5),C.QPointF(3.5,12.5))
+        painter.end()
+        close.setIcon(G.QIcon(icon))
+        close.setIconSize(C.QSize(16,16))
+        close.clicked.connect(lambda checked=False,t=tab:self.close_tab(self.tabs.indexOf(t)))
+        self.tabs.tabBar().setTabButton(index,W.QTabBar.RightSide,close)
+        self.tabs.setCurrentIndex(index)
+
+    def close_tab(self,index):
+        tab = self.tabs.widget(index)
+        if tab is None:
+            return
+        if tab.busy:
+            return
+        tab.timer.stop()
+        self.tabs.removeTab(index)
+        tab.deleteLater()
+
+    def eventFilter(self,obj,event):
+        if event.type()!=C.QEvent.KeyPress or W.QApplication.activeModalWidget():
+            return False
+        key,mods = event.key(),event.modifiers()
+        ctrl = bool(mods & C.Qt.ControlModifier)
+        shift = bool(mods & C.Qt.ShiftModifier)
+        if ctrl and key==C.Qt.Key_T:
+            self.add(); return True
+        if ctrl and key==C.Qt.Key_W:
+            self.close_tab(self.tabs.currentIndex()); return True
+        if ctrl and key==C.Qt.Key_Tab and self.tabs.count():
+            self.tabs.setCurrentIndex((self.tabs.currentIndex()+(-1 if shift else 1))%self.tabs.count()); return True
+        if isinstance(W.QApplication.focusWidget(),(W.QLineEdit,W.QAbstractSpinBox,W.QTextEdit)):
+            return False
+        tab = self.tabs.currentWidget()
+        if tab is None:
+            return False
+        if ctrl and key==C.Qt.Key_L:
+            tab.link.toggle(); return True
+        if mods & (C.Qt.ControlModifier|C.Qt.AltModifier|C.Qt.MetaModifier):
+            return False
+        if key in (C.Qt.Key_L,C.Qt.Key_U):
+            if key==C.Qt.Key_U and tab.link.isChecked():
+                return True
+            spin = tab.lower if key==C.Qt.Key_L else tab.upper
+            spin.setValue(spin.value()+KEYBOARD_STEP*(1 if shift else -1)); return True
+        if key==C.Qt.Key_Space:
+            tab.show_overlay.toggle(); return True
+        if key==C.Qt.Key_F:
+            tab.view.fit(); return True
+        return False
+
+    def export(self):
+        path,_ = W.QFileDialog.getSaveFileName(self,'Export settings','threshold_settings.csv','CSV (*.csv)')
+        if not path:
+            return
+        rows=[]
+        for index in range(self.tabs.count()):
+            tab=self.tabs.widget(index)
+            rows.append(dict(base=tab.paths.get('base',''),mask=tab.paths.get('mask',''),mapping=tab.paths.get('csv',''),LT=tab.lower.value(),UT=tab.upper.value(),linked=tab.link.isChecked(),ratio=tab.ratio.value(),cutoff=ANOMALY_CUTOFF,opacity=tab.opacity.value(),**MAPPING_PARAMETERS))
+        if rows:
+            with open(path,'w',newline='',encoding='utf-8') as handle:
+                writer=csv.DictWriter(handle,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
+
+    def help(self):
+        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nSpace: show / hide overlay\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using threshold shortcuts. They do not intercept text entry. Mouse wheel zooms; drag to pan.')
+
+    def closeEvent(self,event):
+        if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
+            W.QMessageBox.information(self,'Please wait','Image processing is still running. Close after it finishes.')
+            event.ignore()
+        else:
+            event.accept()
+
+
+if __name__=='__main__':
+    app=W.QApplication(sys.argv)
+    app.setStyle('Fusion')
+    window=Window()
+    window.show()
+    sys.exit(app.exec())
