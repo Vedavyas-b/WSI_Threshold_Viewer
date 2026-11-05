@@ -1,4 +1,4 @@
-# WSI Threshold Viewer
+# WSI Viewer
 
 Double-click **Start Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files.
 
@@ -12,16 +12,16 @@ Linked thresholds start at LT=630 and ratio=1.3 (UT=819). The ratio is editable.
 
 Click the image first. Threshold shortcuts are suspended while editing text or numbers.
 
-| Shortcut                  | Action                                  |
-| ------------------------- | --------------------------------------- |
-| L / Shift+L               | Decrease / increase LT by 1 |
-| U / Shift+U               | Decrease / increase UT by 1 when unlinked    |
-| Ctrl+L                    | Link / unlink thresholds                |
-| Space                     | Toggle overlay                          |
-| F                         | Fit image                               |
-| Ctrl+T / Ctrl+W           | New / close tab                         |
-| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab                     |
-| Wheel / drag              | Zoom / pan                              |
+| Shortcut                  | Action                                    |
+| ------------------------- | ----------------------------------------- |
+| L / Shift+L               | Decrease / increase LT by 1               |
+| U / Shift+U               | Decrease / increase UT by 1 when unlinked |
+| Ctrl+L                    | Link / unlink thresholds                  |
+| Space                     | Toggle overlay                            |
+| F                         | Fit image                                 |
+| Ctrl+T / Ctrl+W           | New / close tab                           |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab                       |
+| Wheel / drag              | Zoom / pan                                |
 
 Overlay visibility switches immediately between cached base and heatmap images, without the threshold debounce or another render. Threshold and opacity changes refresh the cached heatmap in the background, even while the overlay is hidden. A newly requested heatmap must finish rendering before it can be shown.
 
