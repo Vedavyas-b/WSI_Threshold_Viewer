@@ -23,6 +23,8 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab                     |
 | Wheel / drag              | Zoom / pan                              |
 
+Overlay visibility switches immediately between cached base and heatmap images, without the threshold debounce or another render. Threshold and opacity changes refresh the cached heatmap in the background, even while the overlay is hidden. A newly requested heatmap must finish rendering before it can be shown.
+
 PNG export saves the full composite at base-image resolution, with the current overlay opacity. Settings export writes one row per open tab. Settings are retained while tabs are open, not automatically restored after restart.
 
 For original inference CSVs, reconstruction follows `knn_ood_multi_input.py`: average overlapping raw distances, treating labels 3/4/5 as zero contributions; skip negative origins; normalize after averaging; use JET, grey blur/QC with a 15x15 closing kernel for two iterations, and transparency outside the tissue mask. Reported anomaly percentage is based on label-0 patches with normalized scores greater than the fixed cutoff of 0.25, not pixel area. The cutoff and mapping settings remain included in settings exports. Overlay opacity remains adjustable. Equal thresholds use a binary cutoff. The previously saved `ood` column is not used for recalculation.

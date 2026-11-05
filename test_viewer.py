@@ -131,6 +131,36 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
         assert not tab.busy and not tab.timer.isActive()
         np.testing.assert_array_equal(tab.composite,render(tab.base,tab.mask,tab.distance,tab.blur,tab.lower.value(),tab.upper.value(),tab.opacity.value()))
     assert '100.000%' in tab.status.text()
+    cached = tab.overlay_composite
+    revision = tab.revision
+    with patch('viewer.render',side_effect=AssertionError('Toggle must reuse cached images')):
+        for _ in range(10):
+            tab.show_overlay.setChecked(False)
+            assert tab.composite is tab.base
+            assert not tab.view.overlay_item.isVisible()
+            tab.show_overlay.setChecked(True)
+            assert tab.composite is cached
+            assert tab.view.overlay_item.isVisible()
+        assert tab.revision==revision and not tab.timer.isActive() and not tab.busy
+    tab.lower.setValue(610)
+    tab.timer.stop()
+    tab.preview()
+    assert tab.busy
+    tab.show_overlay.setChecked(False)
+    assert tab.composite is tab.base and not tab.view.overlay_item.isVisible()
+    deadline=time.monotonic()+15
+    while (tab.busy or tab.timer.isActive()) and time.monotonic()<deadline:
+        app.processEvents()
+        QtTest.QTest.qWait(20)
+    assert not tab.busy and not tab.timer.isActive()
+    assert tab.composite is tab.base and not tab.view.overlay_item.isVisible()
+    output=Path(folder)/'hidden.png'
+    with patch.object(W.QFileDialog,'getSaveFileName',return_value=(str(output),'')):
+        tab.save()
+    np.testing.assert_array_equal(np.array(Image.open(output)),tab.base)
+    tab.show_overlay.setChecked(True)
+    np.testing.assert_array_equal(tab.composite,render(tab.base,tab.mask,tab.distance,tab.blur,tab.lower.value(),tab.upper.value(),tab.opacity.value()))
+    print('PASS: cached overlay toggles, visibility during rendering, hidden-overlay export')
     print('PASS: Enter commits LT/UT and renders latest thresholds')
     print('PASS: background CSV reconstruction, preview completion, threshold refresh')
 # Leaving a threshold field commits it; let that final preview finish.

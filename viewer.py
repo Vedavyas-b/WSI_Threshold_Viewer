@@ -127,6 +127,8 @@ class View(W.QGraphicsView):
         self.setBackgroundBrush(G.QColor('#e8edf2'))
         self.setScene(W.QGraphicsScene(self))
         self.item = self.scene().addPixmap(G.QPixmap())
+        self.overlay_item = self.scene().addPixmap(G.QPixmap())
+        self.overlay_item.setZValue(1)
         self.setDragMode(W.QGraphicsView.ScrollHandDrag)
         self.setTransformationAnchor(W.QGraphicsView.AnchorUnderMouse)
         self.setRenderHint(G.QPainter.SmoothPixmapTransform)
@@ -147,9 +149,16 @@ class View(W.QGraphicsView):
         h,w,_ = array.shape
         image = G.QImage(array.data,w,h,array.strides[0],G.QImage.Format_RGB888).copy()
         self.item.setPixmap(G.QPixmap.fromImage(image))
+        self.overlay_item.setPixmap(G.QPixmap())
         self.scene().setSceneRect(self.item.boundingRect())
         if fit:
             self.fit()
+
+    def cache_overlay(self,array,visible):
+        h,w,_ = array.shape
+        image = G.QImage(array.data,w,h,array.strides[0],G.QImage.Format_RGB888).copy()
+        self.overlay_item.setPixmap(G.QPixmap.fromImage(image))
+        self.overlay_item.setVisible(visible)
 
     def fit(self):
         self.fitInView(self.item,C.Qt.KeepAspectRatio)
@@ -167,6 +176,8 @@ class Tab(W.QWidget):
         self.window = window
         self.paths = {}
         self.base = self.mask = self.distance = self.blur = self.composite = None
+        self.overlay_composite = None
+        self.overlay_revision = -1
         self.busy = False
         self.revision = 0
         self.input_revision = 0
@@ -237,7 +248,7 @@ class Tab(W.QWidget):
         self.lower.valueChanged.connect(self.thresholds)
         self.upper.valueChanged.connect(self.schedule)
         self.opacity.valueChanged.connect(self.schedule)
-        self.show_overlay.toggled.connect(self.schedule)
+        self.show_overlay.toggled.connect(self.toggle_overlay)
         self.timer = C.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(180)
@@ -311,10 +322,17 @@ class Tab(W.QWidget):
         self.revision += 1
         self.timer.start()
 
+    def toggle_overlay(self,checked):
+        ready = self.overlay_revision == self.revision and self.overlay_composite is not None
+        self.view.overlay_item.setVisible(checked and ready)
+        self.composite = self.overlay_composite if checked and ready else self.base
+
     def invalidate(self,*args):
         self.input_revision += 1
         self.distance = None
         self.composite = None
+        self.overlay_composite = None
+        self.overlay_revision = -1
         self.revision += 1
         if hasattr(self,'status'):
             self.status.setText('Inputs changed. Build the heatmap to apply them.')
@@ -381,6 +399,9 @@ class Tab(W.QWidget):
             return
         self.distance = None
         self.composite = None
+        self.overlay_composite = None
+        self.overlay_revision = -1
+        self.view.overlay_item.setVisible(False)
         try:
             validate_slide_names(self.paths)
         except ValueError as exc:
@@ -422,7 +443,7 @@ class Tab(W.QWidget):
             self.composite = None
             return
         rev = self.revision
-        opacity = self.opacity.value() if self.show_overlay.isChecked() else 0
+        opacity = self.opacity.value()
         self.run(lambda:(rev,render(self.base,self.mask,self.distance,self.blur,lower,upper,opacity)),self.rendered)
 
     def rendered(self,result):
@@ -431,15 +452,18 @@ class Tab(W.QWidget):
         if rev != self.revision:
             self.timer.start()
             return
-        self.composite = array
-        self.view.display(array)
+        self.overlay_composite = array
+        self.overlay_revision = rev
+        self.view.cache_overlay(array,self.show_overlay.isChecked())
+        self.composite = array if self.show_overlay.isChecked() else self.base
         valid = self.distances[self.labels==0]
         pct = f'{100*np.mean(scores(valid,self.lower.value(),self.upper.value())>ANOMALY_CUTOFF):.3f}%' if len(valid) else 'N/A'
         self.status.setText(f'Number of Patches: {len(self.distances):,}\nAnomaly Percentage: {pct}')
         self.status.setToolTip(f'{self.skipped:,} border patches skipped (pipeline rule).')
 
     def save(self):
-        if self.busy or self.timer.isActive() or self.composite is None:
+        if (self.busy or self.timer.isActive() or self.composite is None
+                or (self.show_overlay.isChecked() and self.overlay_revision != self.revision)):
             self.status.setText('Wait for a valid heatmap preview before saving.')
             return
         path,_ = W.QFileDialog.getSaveFileName(self,'Save full visualization','visualization.png','PNG (*.png)')
