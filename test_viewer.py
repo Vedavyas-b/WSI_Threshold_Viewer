@@ -78,17 +78,20 @@ with tempfile.TemporaryDirectory(prefix='wsi_names_') as folder:
 print('PASS: filename matching and rejection before input replacement')
 tab.view.setFocus()
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_L,C.Qt.ShiftModifier)
-assert tab.lower.value()==631
-assert abs(tab.upper.value()-820.3)<.001
+assert tab.lower.value()==501
+assert abs(tab.upper.value()-580)<.001
+QtTest.QTest.keyClick(tab.view,C.Qt.Key_L,C.Qt.ControlModifier)
+assert tab.link.isChecked()
+assert abs(tab.upper.value()-651.3)<.001
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_L,C.Qt.ControlModifier)
 assert not tab.link.isChecked()
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_U,C.Qt.ShiftModifier)
-assert abs(tab.upper.value()-821.3)<.001
+assert abs(tab.upper.value()-652.3)<.001
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_Space)
 assert not tab.show_overlay.isChecked()
 window.add()
 other=window.tabs.currentWidget()
-assert other.lower.value()==630 and tab.lower.value()==631
+assert other.lower.value()==500 and other.upper.value()==580 and not other.link.isChecked() and tab.lower.value()==501
 window.close_tab(1)
 assert window.tabs.currentWidget() is tab
 tab.lower.setFocus()

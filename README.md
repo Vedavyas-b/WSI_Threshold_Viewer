@@ -1,4 +1,4 @@
-# WSI Viewer
+# WSI Anomaly Heatmap Visualizer
 
 Double-click **Start Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files.
 
@@ -6,7 +6,7 @@ Each tab holds one WSI. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissu
 
 All studies use fixed internal settings: patch size 224, stride 112, analysis magnification 40, and mask magnification 2.5. These settings have no editable UI controls or experiment JSON loader. Loading all three inputs builds the heatmap automatically; **Build / rebuild heatmap** remains available. A CSV alone cannot establish its coordinate scale. Do not assume that matching dimensions prove slide identity: check the displayed filenames.
 
-Linked thresholds start at LT=630 and ratio=1.3 (UT=819). The ratio is editable. Unlink to edit UT independently. Numeric fields accept decimal values; sliders provide coarse adjustment. Press Enter after typing LT or UT to apply it immediately; leaving the field also commits the value. Sliders update live. Changing thresholds recolours the cached map without rerunning inference, including changes made while reconstruction is running.
+Thresholds start unlinked at LT=500 and UT=580, so either value can be edited independently. Turn on **Link thresholds** to calculate UT from LT using the editable ratio, which starts at 1.3. Numeric fields accept decimal values; sliders provide coarse adjustment. Press Enter after typing LT or UT to apply it immediately; leaving the field also commits the value. Sliders update live. Changing thresholds recolours the cached map without rerunning inference, including changes made while reconstruction is running.
 
 ## Keyboard shortcuts
 

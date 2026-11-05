@@ -211,11 +211,11 @@ class Tab(W.QWidget):
             self.form.addWidget(button)
         self.section('Heatmap')
         self.link = ToggleSwitch('Link thresholds')
-        self.link.setChecked(True)
+        self.link.setChecked(False)
         self.form.addWidget(self.link)
         self.ratio = self.number('UT / LT ratio',1.3,1,100, .1)
-        self.lower = self.number('Lower threshold',630,0,1e9,1)
-        self.upper = self.number('Upper threshold',819,0,1e11,1)
+        self.lower = self.number('Lower threshold',500,0,1e9,1)
+        self.upper = self.number('Upper threshold',580,0,1e11,1)
         for spin in (self.lower, self.upper):
             spin.setKeyboardTracking(False)
             spin.editingFinished.connect(self.apply_thresholds)
@@ -389,7 +389,7 @@ class Tab(W.QWidget):
     def error(self,message):
         self.busy = False
         self.status.setText(message)
-        W.QMessageBox.warning(self,'Viewer',message)
+        W.QMessageBox.warning(self,'WSI Anomaly Heatmap Visualizer',message)
 
     def build(self):
         if self.busy:
@@ -474,7 +474,7 @@ class Tab(W.QWidget):
 class Window(W.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('WSI Threshold Viewer')
+        self.setWindowTitle('WSI Anomaly Heatmap Visualizer')
         self.resize(1400,940)
         self.setStyleSheet(STYLE)
         self.tabs = W.QTabWidget()
@@ -492,7 +492,7 @@ class Window(W.QMainWindow):
         self.setCentralWidget(workspace)
         bar = self.addToolBar('Tools')
         bar.setMovable(False)
-        brand = W.QLabel('WSI Viewer')
+        brand = W.QLabel('WSI Anomaly Heatmap Visualizer')
         brand.setObjectName('brand')
         bar.addWidget(brand)
         spacer = W.QWidget()
