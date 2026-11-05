@@ -68,10 +68,23 @@ def scores(values, lower, upper):
 
 
 def render(base, mask, distance, blur, lower, upper, opacity):
-    heat = cv2.applyColorMap((scores(distance,lower,upper)*255).astype(np.uint8), cv2.COLORMAP_JET)
+    # Render full-size slide thumbnails without NumPy's costly boolean-indexed
+    # RGB blending.  Keeping one reusable floating-point work array and using
+    # OpenCV for blending/copying substantially reduces both time and peak RAM.
+    if upper < lower:
+        raise ValueError('Upper threshold must be at least the lower threshold.')
+    if upper == lower:
+        colour_values = (distance >= upper).astype(np.uint8)
+        colour_values *= 255
+    else:
+        scaled = np.subtract(distance, lower)
+        scaled *= 255. / (upper-lower)
+        np.clip(scaled, 0, 255, out=scaled)
+        colour_values = scaled.astype(np.uint8)
+    heat = cv2.applyColorMap(colour_values, cv2.COLORMAP_JET)
     heat[blur] = (127,127,127)
     heat = cv2.cvtColor(heat, cv2.COLOR_BGR2RGB)
     result = base.copy()
-    valid = mask > 0
-    result[valid] = np.rint(base[valid]*(1-opacity)+heat[valid]*opacity).astype(np.uint8)
+    blended = cv2.addWeighted(base, 1-opacity, heat, opacity, 0)
+    cv2.copyTo(blended, mask, result)
     return result
