@@ -4,6 +4,7 @@ QMainWindow, QTabWidget::pane { background: #f3f5f8; }
 QWidget { color: #263449; font-family: "Segoe UI"; font-size: 13px; }
 QToolBar { background: #ffffff; border: none; border-bottom: 1px solid #e1e6ed; spacing: 8px; padding: 12px 16px; }
 QLabel#brand { font-size: 18px; font-weight: 600; color: #14253a; padding-right: 24px; }
+QLabel#version { color: #718096; font-size: 11px; padding: 2px 8px; background: #edf2f7; border-radius: 8px; }
 QToolButton { background: transparent; border: none; border-radius: 6px; padding: 8px 12px; }
 QToolButton:hover { background: #edf2f7; }
 QTabWidget::pane { border: none; }
@@ -32,6 +33,11 @@ QPushButton#primary:pressed { background: #0b5960; }
 QDoubleSpinBox { background: #f7f9fc; border: 1px solid #dde4ed; border-radius: 6px; padding: 5px 9px; selection-background-color: #137d85; }
 QDoubleSpinBox:focus { border-color: #16838b; background: white; }
 QDoubleSpinBox:disabled { color: #8e9aab; background: #f1f3f6; border-color: #e8ecf1; }
+QInputDialog { background: #ffffff; }
+QInputDialog QLabel { color: #263449; }
+QComboBox { background: #ffffff; color: #263449; border: 1px solid #cbd5e1; border-radius: 5px; padding: 6px 8px; min-height: 20px; }
+QComboBox:hover, QComboBox:focus { border-color: #16838b; }
+QComboBox QAbstractItemView { background: #ffffff; color: #263449; border: 1px solid #cbd5e1; selection-background-color: #137d85; selection-color: #ffffff; outline: 0; padding: 3px; }
 QCheckBox { spacing: 8px; padding: 3px 0; }
 QSlider::groove:horizontal { background: #e2e8f0; height: 4px; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: #16838b; border-radius: 2px; }

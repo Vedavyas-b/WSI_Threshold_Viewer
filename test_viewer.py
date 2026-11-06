@@ -1,4 +1,5 @@
 """Small regression checks; no input images or mapping files are modified."""
+import csv
 import os
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 import tempfile
@@ -7,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtWidgets as W, QtCore as C, QtTest
 from engine import reconstruct, scores, render
-from viewer import Window, validate_slide_names
+from viewer import APP_VERSION, Window, validate_slide_names
 from unittest.mock import patch
 from PIL import Image
 
@@ -47,6 +48,8 @@ app=W.QApplication([])
 window=Window()
 window.show()
 app.processEvents()
+assert not window.windowIcon().isNull()
+assert window.findChild(W.QLabel,'version').text()=='v'+APP_VERSION
 tab=window.tabs.currentWidget()
 # Filename matching accepts stacked extensions and the mask suffix, in any order.
 validate_slide_names({'base':'Study.01.SVS.PNG','mask':'study.01.svs_mask.png','csv':'study.01.csv'})
@@ -158,12 +161,20 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
     assert not tab.busy and not tab.timer.isActive()
     assert tab.composite is tab.base and not tab.view.overlay_item.isVisible()
     output=Path(folder)/'hidden.png'
-    with patch.object(W.QFileDialog,'getSaveFileName',return_value=(str(output),'')):
+    with patch.object(W.QFileDialog,'getSaveFileName',return_value=(str(output),'')) as save_dialog:
         tab.save()
+    assert save_dialog.call_args.args[2]=='mapping_LT610_UT950.png'
     np.testing.assert_array_equal(np.array(Image.open(output)),tab.base)
+    metadata_path=Path(folder)/'hidden_metadata.csv'
+    with metadata_path.open(newline='',encoding='utf-8') as handle:
+        metadata=next(csv.DictReader(handle))
+    assert metadata['base_image']=='mapping.svs.png'
+    assert metadata['application_version']==APP_VERSION
+    assert metadata['lower_threshold']=='610.0' and metadata['upper_threshold']=='950.0'
+    assert metadata['overlay_visible']=='False' and metadata['number_of_patches']=='2'
     tab.show_overlay.setChecked(True)
     np.testing.assert_array_equal(tab.composite,render(tab.base,tab.mask,tab.distance,tab.blur,tab.lower.value(),tab.upper.value(),tab.opacity.value()))
-    print('PASS: cached overlay toggles, visibility during rendering, hidden-overlay export')
+    print('PASS: cached overlay toggles, visibility during rendering, named export metadata')
     print('PASS: Enter commits LT/UT and renders latest thresholds')
     print('PASS: background CSV reconstruction, preview completion, threshold refresh')
 # Leaving a threshold field commits it; let that final preview finish.

@@ -1,9 +1,11 @@
 import csv
 import sys
+from datetime import datetime
 from pathlib import Path
 import numpy as np
 import cv2
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from engine import reconstruct, render, scores
 from ui_theme import STYLE
@@ -18,6 +20,14 @@ MAPPING_PARAMETERS = {
 }
 KEYBOARD_STEP = 1
 ANOMALY_CUTOFF = .25
+APP_NAME = 'WSI Anomaly Heatmap Visualizer'
+APP_VERSION = '0.2.0'
+
+
+def resource_path(relative_path):
+    """Resolve bundled assets in both source previews and PyInstaller builds."""
+    root = Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
+    return root/relative_path
 
 
 def slide_name(path):
@@ -389,7 +399,7 @@ class Tab(W.QWidget):
     def error(self,message):
         self.busy = False
         self.status.setText(message)
-        W.QMessageBox.warning(self,'WSI Anomaly Heatmap Visualizer',message)
+        W.QMessageBox.warning(self,APP_NAME,message)
 
     def build(self):
         if self.busy:
@@ -466,15 +476,52 @@ class Tab(W.QWidget):
                 or (self.show_overlay.isChecked() and self.overlay_revision != self.revision)):
             self.status.setText('Wait for a valid heatmap preview before saving.')
             return
-        path,_ = W.QFileDialog.getSaveFileName(self,'Save full visualization','visualization.png','PNG (*.png)')
+        study = slide_name(self.paths.get('base','visualization'))
+        suggested = f'{study}_LT{self.lower.value():g}_UT{self.upper.value():g}.png'
+        path,_ = W.QFileDialog.getSaveFileName(self,'Save full visualization',suggested,'PNG (*.png)')
         if path:
-            Image.fromarray(self.composite).save(path,format='PNG')
+            try:
+                path = str(Path(path).with_suffix('.png'))
+                valid = self.distances[self.labels==0]
+                anomaly = 100*np.mean(scores(valid,self.lower.value(),self.upper.value())>ANOMALY_CUTOFF) if len(valid) else None
+                metadata = dict(
+                    application=APP_NAME,
+                    application_version=APP_VERSION,
+                    exported_at=datetime.now().astimezone().isoformat(timespec='seconds'),
+                    base_image=Path(self.paths['base']).name,
+                    tissue_mask=Path(self.paths['mask']).name,
+                    mapping_csv=Path(self.paths['csv']).name,
+                    lower_threshold=self.lower.value(),
+                    upper_threshold=self.upper.value(),
+                    thresholds_linked=self.link.isChecked(),
+                    threshold_ratio=self.ratio.value(),
+                    anomaly_cutoff=ANOMALY_CUTOFF,
+                    anomaly_percentage='' if anomaly is None else round(anomaly,6),
+                    overlay_visible=self.show_overlay.isChecked(),
+                    overlay_opacity=self.opacity.value(),
+                    number_of_patches=len(self.distances),
+                    skipped_border_patches=self.skipped,
+                    **{key.lower().replace(' ','_'):value for key,value in MAPPING_PARAMETERS.items()},
+                )
+                png_info = PngInfo()
+                for key,value in metadata.items():
+                    png_info.add_text(key,str(value))
+                Image.fromarray(self.composite).save(path,format='PNG',pnginfo=png_info)
+                metadata_path = str(Path(path).with_name(Path(path).stem+'_metadata.csv'))
+                with open(metadata_path,'w',newline='',encoding='utf-8') as handle:
+                    writer = csv.DictWriter(handle,fieldnames=metadata.keys())
+                    writer.writeheader()
+                    writer.writerow(metadata)
+                self.status.setText(f'Saved {Path(path).name}\nand {Path(metadata_path).name}')
+            except Exception as exc:
+                self.error('Could not save visualization: ' + str(exc))
 
 
 class Window(W.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('WSI Anomaly Heatmap Visualizer')
+        self.setWindowTitle(APP_NAME)
+        self.setWindowIcon(G.QIcon(str(resource_path('assets/app_icon.png'))))
         self.resize(1400,940)
         self.setStyleSheet(STYLE)
         self.tabs = W.QTabWidget()
@@ -492,13 +539,16 @@ class Window(W.QMainWindow):
         self.setCentralWidget(workspace)
         bar = self.addToolBar('Tools')
         bar.setMovable(False)
-        brand = W.QLabel('WSI Anomaly Heatmap Visualizer')
+        brand = W.QLabel(APP_NAME)
         brand.setObjectName('brand')
         bar.addWidget(brand)
+        version = W.QLabel('v' + APP_VERSION)
+        version.setObjectName('version')
+        bar.addWidget(version)
         spacer = W.QWidget()
         spacer.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Preferred)
         bar.addWidget(spacer)
-        for title,callback in [('New WSI tab',self.add),('Export settings CSV',self.export),('Keyboard help',self.help)]:
+        for title,callback in [('New WSI tab',self.add),('Export settings CSV',self.export),('Keyboard help',self.help),('About',self.about)]:
             action = bar.addAction(title)
             action.triggered.connect(callback)
         self.add()
@@ -592,6 +642,17 @@ class Window(W.QMainWindow):
     def help(self):
         W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nSpace: show / hide overlay\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using threshold shortcuts. They do not intercept text entry. Mouse wheel zooms; drag to pan.')
 
+    def about(self):
+        dialog = W.QMessageBox(self)
+        dialog.setWindowTitle('About ' + APP_NAME)
+        dialog.setWindowIcon(self.windowIcon())
+        dialog.setIconPixmap(self.windowIcon().pixmap(72,72))
+        dialog.setText(f'<b>{APP_NAME}</b><br>Version {APP_VERSION}')
+        dialog.setInformativeText('Interactive reconstruction, threshold exploration and export of WSI anomaly heatmaps.\n\n'
+                                  'Inputs: base thumbnail, tissue mask and mapping CSV.')
+        dialog.setStandardButtons(W.QMessageBox.Ok)
+        dialog.exec()
+
     def closeEvent(self,event):
         if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
             W.QMessageBox.information(self,'Please wait','Image processing is still running. Close after it finishes.')
@@ -602,6 +663,9 @@ class Window(W.QMainWindow):
 
 if __name__=='__main__':
     app=W.QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(APP_VERSION)
+    app.setWindowIcon(G.QIcon(str(resource_path('assets/app_icon.png'))))
     app.setStyle('Fusion')
     window=Window()
     window.show()
