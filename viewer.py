@@ -883,6 +883,14 @@ class Window(W.QMainWindow):
             tab.link.toggle(); return True
         if mods & (C.Qt.ControlModifier|C.Qt.AltModifier|C.Qt.MetaModifier):
             return False
+        if shift and key in (C.Qt.Key_Less,C.Qt.Key_Greater,C.Qt.Key_Comma,C.Qt.Key_Period):
+            direction = -1 if key in (C.Qt.Key_Less,C.Qt.Key_Comma) else 1
+            tab.opacity.setValue(round(tab.opacity.value()+direction*.05,3))
+            return True
+        if key==C.Qt.Key_R and APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+            if not event.isAutoRepeat():
+                self.refresh_preview()
+            return True
         if key in (C.Qt.Key_L,C.Qt.Key_U):
             if key==C.Qt.Key_U and tab.link.isChecked():
                 return True
@@ -907,7 +915,7 @@ class Window(W.QMainWindow):
                 writer=csv.DictWriter(handle,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
 
     def help(self):
-        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nH / h: show / hide overlay\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using threshold shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
+        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nH / h: show / hide overlay\nShift + < / >: decrease / increase opacity by 5 percentage points\nR / r: refresh development source preview\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
 
     def refresh_preview(self):
         if not APP_VERSION.endswith('-dev') or getattr(sys,'frozen',False):

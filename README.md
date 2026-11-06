@@ -26,6 +26,8 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 | U / Shift+U                    | Decrease / increase UT by 1 when unlinked |
 | Ctrl+L                         | Link / unlink thresholds                  |
 | H / h                          | Toggle overlay                            |
+| Shift+< / Shift+>              | Decrease / increase opacity by 5 percentage points (Shift+comma / Shift+period) |
+| R / r                          | Refresh development source preview        |
 | F                              | Fit image                                 |
 | Ctrl+T / Ctrl+W                | New / close tab                           |
 | Ctrl+Tab / Ctrl+Shift+Tab      | Next / previous tab                       |

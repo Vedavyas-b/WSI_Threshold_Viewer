@@ -108,6 +108,28 @@ QtTest.QTest.keyClick(tab.view,C.Qt.Key_Space)
 assert tab.show_overlay.isChecked()
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_H)
 assert not tab.show_overlay.isChecked()
+opacity=tab.opacity.value()
+QtTest.QTest.keyClick(tab.view,C.Qt.Key_Comma,C.Qt.ShiftModifier)
+assert abs(tab.opacity.value()-(opacity-.05))<1e-8
+QtTest.QTest.keyClick(tab.view,C.Qt.Key_Period,C.Qt.ShiftModifier)
+assert tab.opacity.value()==opacity
+tab.opacity.setValue(0)
+QtTest.QTest.keyClick(tab.view,C.Qt.Key_Less,C.Qt.ShiftModifier)
+assert tab.opacity.value()==0
+tab.opacity.setValue(1)
+QtTest.QTest.keyClick(tab.view,C.Qt.Key_Greater,C.Qt.ShiftModifier)
+assert tab.opacity.value()==1
+tab.opacity.setValue(opacity)
+with patch.object(window,'refresh_preview') as refresh:
+    QtTest.QTest.keyClick(tab.view,C.Qt.Key_R)
+    QtTest.QTest.keyClick(tab.view,C.Qt.Key_R,C.Qt.ShiftModifier)
+    assert refresh.call_count==2
+    tab.lower.setFocus()
+    QtTest.QTest.keyClick(tab.lower,C.Qt.Key_R)
+    QtTest.QTest.keyClick(tab.lower,C.Qt.Key_Comma,C.Qt.ShiftModifier)
+    assert refresh.call_count==2 and tab.opacity.value()==opacity
+tab.view.setFocus()
+print('PASS: opacity shortcuts respect limits and text entry; R/r triggers dev refresh')
 window.add()
 other=window.tabs.currentWidget()
 assert other.lower.value()==500 and other.upper.value()==580 and not other.link.isChecked() and tab.lower.value()==501
