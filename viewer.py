@@ -294,7 +294,8 @@ class Tab(W.QWidget):
         workspace_layout = W.QVBoxLayout(workspace_frame)
         workspace_layout.setContentsMargins(6,6,6,6)
         workspace_layout.setSpacing(0)
-        workspace_layout.addWidget(self.view)
+        workspace_layout.addWidget(self.add_zoom_controls())
+        workspace_layout.addWidget(self.view,1)
         layout.addWidget(workspace_frame,1)
         panel = W.QWidget()
         panel.setObjectName('sidebar')
@@ -318,7 +319,6 @@ class Tab(W.QWidget):
             self.upload_buttons[key] = button
             self.form.addWidget(button)
         self.section('Heatmap')
-        self.add_zoom_controls()
         self.lower = self.number('Lower threshold',500,0,1e9,1)
         self.upper = self.number('Upper threshold',580,0,1e11,1)
         for spin in (self.lower, self.upper):
@@ -381,7 +381,15 @@ class Tab(W.QWidget):
         self.panel_layout.addStretch()
 
     def add_zoom_controls(self):
-        view_controls = W.QHBoxLayout()
+        header = W.QWidget()
+        header.setObjectName('imageHeader')
+        view_controls = W.QHBoxLayout(header)
+        view_controls.setContentsMargins(8,4,8,8)
+        view_controls.setSpacing(8)
+        title = W.QLabel('Slide image')
+        title.setObjectName('imageTitle')
+        view_controls.addWidget(title)
+        view_controls.addStretch()
         view_controls.addWidget(W.QLabel('Zoom'))
         self.zoom_field = NumberField()
         self.zoom_field.setRange(.1,10000)
@@ -396,10 +404,12 @@ class Tab(W.QWidget):
         self.zoom_field.editingFinished.connect(lambda:self.view.set_zoom_percentage(self.zoom_field.value()))
         self.view.zoom_changed.connect(self.sync_zoom_percentage)
         view_controls.addWidget(self.zoom_field)
-        reset = W.QPushButton('Reset view (F)')
+        reset = W.QPushButton('Fit')
+        reset.setToolTip('Fit image to workspace (F)')
+        reset.setAccessibleName('Fit image to workspace')
         reset.clicked.connect(self.view.fit)
         view_controls.addWidget(reset)
-        self.form.addLayout(view_controls)
+        return header
 
     def sync_zoom_percentage(self,value):
         self.zoom_field.setEnabled(True)
@@ -498,7 +508,7 @@ class Tab(W.QWidget):
         self.view.display(self.base,True)
         index = self.window.tabs.indexOf(self)
         self.window.tabs.setTabText(index,slide_name(paths['base']))
-        self.window.tabs.setTabToolTip(index,paths['base'])
+        self.window.tabs.setTabToolTip(index,slide_name(paths['base'])+'\nClick to copy')
         self.status.setText('3 of 3 inputs loaded')
         self.build()
 
@@ -530,7 +540,7 @@ class Tab(W.QWidget):
                 self.view.display(self.base,True)
                 index = self.window.tabs.indexOf(self)
                 self.window.tabs.setTabText(index,slide_name(path))
-                self.window.tabs.setTabToolTip(index,path)
+                self.window.tabs.setTabToolTip(index,slide_name(path)+'\nClick to copy')
             self.status.setText(f'{len(self.paths)} of 3 inputs loaded')
             if len(self.paths)==3:
                 self.build()
@@ -693,6 +703,114 @@ class Tab(W.QWidget):
                 self.error('Could not save visualization: ' + str(exc))
 
 
+class WsiTabBar(W.QTabBar):
+    def __init__(self,window):
+        super().__init__()
+        self.window = window
+        self.setMouseTracking(True)
+        self.hovered_tab = -1
+        self.hover_amount = 0.
+        self.hover_animation = C.QVariantAnimation(self)
+        self.hover_animation.setDuration(150)
+        self.hover_animation.valueChanged.connect(self.animate_hover)
+
+    def animate_hover(self,value):
+        self.hover_amount = float(value)
+        self.update()
+
+    def mouseMoveEvent(self,event):
+        index = self.tabAt(event.position().toPoint())
+        tab = self.window.tabs.widget(index)
+        if tab is None or not tab.paths.get('base'):
+            index = -1
+        if index != self.hovered_tab or (index >= 0 and self.hover_animation.endValue() == 0.):
+            self.hover_animation.stop()
+            self.hovered_tab = index
+            self.hover_amount = 0.
+            self.hover_animation.setStartValue(0.)
+            self.hover_animation.setEndValue(1. if index >= 0 else 0.)
+            self.hover_animation.start()
+        self.setCursor(C.Qt.PointingHandCursor if index >= 0 else C.Qt.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self,event):
+        self.hover_animation.stop()
+        self.hover_animation.setStartValue(self.hover_amount)
+        self.hover_animation.setEndValue(0.)
+        self.hover_animation.start()
+        self.unsetCursor()
+        super().leaveEvent(event)
+
+    def paintEvent(self,event):
+        painter = W.QStylePainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        for index in range(self.count()):
+            option = W.QStyleOptionTab()
+            self.initStyleOption(option,index)
+            painter.drawControl(W.QStyle.CE_TabBarTabShape,option)
+            # Keep names left-aligned independently of their length or selection.
+            text_rect = self.tabRect(index).adjusted(14,0,-14,0)
+            close_slot = self.tabButton(index,W.QTabBar.RightSide)
+            if close_slot is not None:
+                text_rect.setRight(close_slot.geometry().left()-8)
+            text = self.fontMetrics().elidedText(self.tabText(index),C.Qt.ElideMiddle,max(0,text_rect.width()))
+            painter.setPen(G.QColor('#242424' if index == self.currentIndex() else '#666666'))
+            painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,text)
+        if self.hovered_tab < 0 or not self.hover_amount:
+            painter.end()
+            return
+        rect = self.tabRect(self.hovered_tab).adjusted(14,0,-22,-4)
+        color = G.QColor('#707070')
+        color.setAlphaF(self.hover_amount)
+        painter.setPen(G.QPen(color,2,C.Qt.SolidLine,C.Qt.RoundCap))
+        half_width = rect.width() * self.hover_amount / 2
+        center = rect.center().x()
+        painter.drawLine(C.QPointF(center-half_width,rect.bottom()),C.QPointF(center+half_width,rect.bottom()))
+        painter.end()
+
+
+class CopyNotice(W.QLabel):
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.setObjectName('copyNotice')
+        self.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+        self.setTextFormat(C.Qt.PlainText)
+        self.opacity = W.QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self.opacity)
+        self.animation = C.QPropertyAnimation(self.opacity,b'opacity',self)
+        self.animation.setDuration(150)
+        self.animation.finished.connect(self.finish_animation)
+        self.timer = C.QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(lambda:self.fade_to(0.))
+        self.hide()
+
+    def fade_to(self,value):
+        self.animation.stop()
+        self.animation.setStartValue(self.opacity.opacity())
+        self.animation.setEndValue(value)
+        self.animation.start()
+
+    def finish_animation(self):
+        if self.opacity.opacity() == 0:
+            self.hide()
+
+    def reposition(self):
+        parent = self.parentWidget()
+        self.move(max(0,(parent.width()-self.width())//2),max(0,parent.height()-self.height()-24))
+
+    def notify(self,message):
+        self.setText(message)
+        self.adjustSize()
+        self.reposition()
+        if self.isHidden():
+            self.opacity.setOpacity(0.)
+        self.show()
+        self.raise_()
+        self.fade_to(1.)
+        self.timer.start(1800)
+
+
 class Window(W.QMainWindow):
     def __init__(self):
         super().__init__()
@@ -701,11 +819,13 @@ class Window(W.QMainWindow):
         self.resize(1400,940)
         self.setStyleSheet(STYLE)
         self.tabs = W.QTabWidget()
+        self.tabs.setTabBar(WsiTabBar(self))
         self.tabs.setDocumentMode(True)
         self.tabs.setMovable(True)
         self.tabs.setTabsClosable(False)
         self.tabs.tabBar().setElideMode(C.Qt.ElideMiddle)
         self.tabs.tabBar().setDrawBase(False)
+        self.tabs.tabBarClicked.connect(self.copy_tab_name)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self.update_tab_close_buttons)
         self.tabs.tabBar().tabMoved.connect(self.update_tab_close_buttons)
@@ -733,17 +853,14 @@ class Window(W.QMainWindow):
             refresh = bar.addAction('Refresh preview')
             refresh.setToolTip('Restart with the latest source code. Open inputs and settings will reset.')
             refresh.triggered.connect(self.refresh_preview)
+        self.copy_notice = CopyNotice(self)
         self.add()
         W.QApplication.instance().installEventFilter(self)
 
     def add(self):
         tab = Tab(self)
         index = self.tabs.addTab(tab,'New WSI')
-        # Keep border clearance independent of the compact tab width in the theme.
-        # Matching side slots center titles when the close icon is hidden.
-        title_inset = W.QWidget(self.tabs)
-        title_inset.setFixedSize(34,22)
-        self.tabs.tabBar().setTabButton(index,W.QTabBar.LeftSide,title_inset)
+        # Reserve the same close area on every tab, including inactive ones.
         close_slot = W.QWidget(self.tabs)
         close_slot.setFixedSize(34,22)
         close_layout = W.QHBoxLayout(close_slot)
@@ -770,6 +887,19 @@ class Window(W.QMainWindow):
         self.tabs.tabBar().setTabButton(index,W.QTabBar.RightSide,close_slot)
         self.tabs.setCurrentIndex(index)
         self.update_tab_close_buttons()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,'copy_notice'):
+            self.copy_notice.reposition()
+
+    def copy_tab_name(self,index):
+        tab = self.tabs.widget(index)
+        if tab is not None and tab.paths.get('base'):
+            name = slide_name(tab.paths['base'])
+            clipboard = W.QApplication.clipboard()
+            clipboard.setText(name)
+            self.copy_notice.notify('WSI name copied' if clipboard.text() == name else 'Could not copy WSI name')
 
     def update_tab_close_buttons(self,*args):
         for index in range(self.tabs.count()):

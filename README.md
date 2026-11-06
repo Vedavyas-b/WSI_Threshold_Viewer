@@ -8,7 +8,7 @@ The development source preview includes **Refresh preview** in the toolbar. It r
 
 At startup (including after Refresh), the development source preview automatically loads `1ebbf9f3-d427-28d0-d08e-acb971b99668_144927` from the project's `Masks` folder and builds its heatmap. If its three input files are unavailable, the preview remains open for manual loading. Stable versions and packaged executables do not auto-load this sample.
 
-Each tab holds one WSI. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base and mask dimensions must match. Raw SVS reading is not included in this version.
+Each tab holds one WSI. Clicking a loaded tab selects it and copies its full WSI name to the clipboard, even when the tab label is shortened. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base and mask dimensions must match. Raw SVS reading is not included in this version.
 
 Use the three individual input buttons to select the base image, tissue mask and mapping CSV. These files can be in separate folders; their WSI names must match.
 
@@ -38,7 +38,7 @@ Overlay visibility switches immediately between cached base and heatmap images, 
 
 Opacity keyboard shortcuts bypass the 180 ms debounce. If a calculation is already running, the latest requested opacity renders immediately after it finishes, without queuing intermediate shortcut values.
 
-The editable zoom percentage and **Reset view** are at the top of the Heatmap section, above LT and UT. Click a location on the image, then type a zoom value and press Enter or leave the field to zoom with that location centred where image bounds allow. Dragging to pan does not select a new zoom location. Fit clears the selection; without a selection, typed zoom keeps the current view centre. The field also updates on Ctrl+wheel zoom and fit. 100% is the loaded thumbnail's native pixel scale, not the original slide's microscope magnification.
+The editable zoom percentage and **Fit** button sit at the right of the **Slide image** bar above the image workspace. Click a location on the image, then type a zoom value and press Enter or leave the field to zoom with that location centred where image bounds allow. Dragging to pan does not select a new zoom location. Fit clears the selection; without a selection, typed zoom keeps the current view centre. The field also updates on Ctrl+wheel zoom and fit. 100% is the loaded thumbnail's native pixel scale, not the original slide's microscope magnification.
 
 **Save visualization PNG** in the top toolbar exports the active WSI tab's full composite at base-image resolution, with the current overlay opacity. Its suggested name includes the study, LT and UT values. Each PNG also contains embedded analysis metadata and is accompanied by a readable `_metadata.csv` containing source filenames, thresholds, opacity, anomaly results and mapping parameters. Settings export writes one row per open tab. Settings are retained while tabs are open, not automatically restored after restart.
 
