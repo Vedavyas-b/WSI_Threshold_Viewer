@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtWidgets as W, QtCore as C, QtGui as G, QtTest
 from engine import reconstruct, scores, render
-from viewer import APP_VERSION, KeyboardHelpDialog, Window, show_preview_window, validate_slide_names
+from viewer import APP_VERSION, KeyboardHelpDialog, View, Window, show_preview_window, validate_slide_names
 from unittest.mock import patch
 from PIL import Image
 
@@ -225,6 +225,7 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
         spin.selectAll()
         QtTest.QTest.keyClicks(spin,text)
         QtTest.QTest.keyClick(spin,key)
+        assert tab.view.hasFocus() and not spin.hasFocus()
         deadline=time.monotonic()+15
         while (tab.busy or tab.timer.isActive()) and time.monotonic()<deadline:
             app.processEvents()
@@ -342,6 +343,36 @@ assert abs(tab.view.transform().m11()-1.25)<1e-8
 tab.view.fit()
 assert tab.view.zoom_point is None
 print('PASS: typed zoom centres the clicked image location; Fit clears the location')
+fit_view=View()
+fit_view.display(np.zeros((800,1600,3),np.uint8),True)
+fit_view.resize(900,500)
+fit_view.show()
+QtTest.QTest.qWait(30)
+def check_fitted(view):
+    mapped=view.mapFromScene(view.item.sceneBoundingRect()).boundingRect()
+    assert view.viewport().rect().adjusted(-1,-1,1,1).contains(mapped),(mapped,view.viewport().rect())
+    scale=view.transform().m11()
+    view.fit_to_viewport()
+    assert abs(view.transform().m11()-scale)<1e-8
+check_fitted(fit_view)
+first_scale=fit_view.transform().m11()
+fit_view.resize(500,350)
+QtTest.QTest.qWait(30)
+check_fitted(fit_view)
+assert fit_view.transform().m11()<first_scale
+fit_view.set_zoom_percentage(150)
+fit_view.resize(800,500)
+QtTest.QTest.qWait(30)
+assert abs(fit_view.transform().m11()-1.5)<1e-8
+fit_view.hide()
+fit_view.fit()
+fit_view.resize(650,400)
+fit_view.show()
+QtTest.QTest.qWait(30)
+check_fitted(fit_view)
+fit_view.close()
+print('PASS: default Fit follows initial layout, resize and hidden-view activation; manual zoom is preserved')
+
 with patch.object(W.QMessageBox,'warning'):
     tab.processing_label.show()
     tab.processing_bar.show()

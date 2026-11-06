@@ -144,6 +144,14 @@ class NumberField(W.QDoubleSpinBox):
         super().__init__()
         self.setButtonSymbols(W.QAbstractSpinBox.NoButtons)
         self.allow_wheel_changes = True
+        self.focus_after_enter = None
+
+    def keyPressEvent(self,event):
+        super().keyPressEvent(event)
+        if event.key() in (C.Qt.Key_Return,C.Qt.Key_Enter) and self.focus_after_enter is not None:
+            # Enter already committed the value; focus loss must not apply it twice.
+            blocker = C.QSignalBlocker(self)
+            self.focus_after_enter.setFocus(C.Qt.OtherFocusReason)
 
     def wheelEvent(self,event):
         if not self.allow_wheel_changes:
@@ -178,6 +186,26 @@ class View(W.QGraphicsView):
         self.setRenderHint(G.QPainter.SmoothPixmapTransform)
         self.zoom_point = None
         self.zoom_press_position = None
+        self.auto_fit = True
+        self.fit_timer = C.QTimer(self)
+        self.fit_timer.setSingleShot(True)
+        self.fit_timer.timeout.connect(self.fit_to_viewport)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if getattr(self,'auto_fit',False):
+            self.fit_timer.start(0)
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if self.auto_fit:
+            self.fit_timer.start(0)
+
+    def fit_to_viewport(self):
+        if not self.auto_fit or self.item.pixmap().isNull():
+            return
+        self.fitInView(self.item,C.Qt.KeepAspectRatio)
+        self.zoom_changed.emit(self.transform().m11()*100)
 
     def mousePressEvent(self,event):
         if event.button() == C.Qt.LeftButton:
@@ -227,14 +255,16 @@ class View(W.QGraphicsView):
 
     def fit(self):
         self.zoom_point = None
-        if self.item.pixmap().isNull():
-            return
-        self.fitInView(self.item,C.Qt.KeepAspectRatio)
-        self.zoom_changed.emit(self.transform().m11()*100)
+        self.auto_fit = True
+        self.fit_to_viewport()
+        # Refit after pending layout and scrollbar changes have settled.
+        self.fit_timer.start(0)
 
     def set_zoom_percentage(self,percentage):
         if self.item.pixmap().isNull() or not np.isfinite(percentage) or not .1 <= percentage <= 10000:
             return
+        self.auto_fit = False
+        self.fit_timer.stop()
         center = self.zoom_point if self.zoom_point is not None else self.mapToScene(self.viewport().rect().center())
         self.scale(percentage/(self.transform().m11()*100),percentage/(self.transform().m11()*100))
         self.centerOn(center)
@@ -265,6 +295,8 @@ class View(W.QGraphicsView):
             return
         factor = 1.2 if event.angleDelta().y()>0 else 1/1.2
         if .001 < self.transform().m11()*factor < 100:
+            self.auto_fit = False
+            self.fit_timer.stop()
             self.scale(factor,factor)
             if not self.item.pixmap().isNull():
                 self.zoom_changed.emit(self.transform().m11()*100)
@@ -322,6 +354,7 @@ class Tab(W.QWidget):
         self.lower = self.number('Lower threshold',500,0,1e9,1)
         self.upper = self.number('Upper threshold',580,0,1e11,1)
         for spin in (self.lower, self.upper):
+            spin.focus_after_enter = self.view
             spin.allow_wheel_changes = False
             spin.setKeyboardTracking(False)
             spin.editingFinished.connect(self.apply_thresholds)
