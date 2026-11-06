@@ -293,7 +293,8 @@ with patch.object(tab,'run') as render_job:
     QtTest.QTest.keyClick(tab.view,C.Qt.Key_Period,C.Qt.ShiftModifier)
     render_job.assert_called_once()
     assert not tab.timer.isActive()
-    revision,array=render_job.call_args.args[0]()
+    revision,(images,keys)=render_job.call_args.args[0]()
+    array=images[0]
     assert revision==tab.revision
     np.testing.assert_array_equal(array,render(tab.base,tab.mask,tab.distance,tab.blur,tab.lower.value(),tab.upper.value(),tab.opacity.value()))
 old_revision=tab.revision
@@ -305,7 +306,8 @@ with patch.object(tab,'run') as render_job:
     tab.rendered((old_revision,tab.base))
     render_job.assert_called_once()
     assert not tab.timer.isActive() and not tab.immediate_preview_pending
-    revision,array=render_job.call_args.args[0]()
+    revision,(images,keys)=render_job.call_args.args[0]()
+    array=images[0]
     assert revision==tab.revision
     np.testing.assert_array_equal(array,render(tab.base,tab.mask,tab.distance,tab.blur,tab.lower.value(),tab.upper.value(),tab.opacity.value()))
 tab.opacity.setValue(saved_opacity)

@@ -48,10 +48,16 @@ Large slides can consume substantial RAM, especially with several tabs. Close un
 
 During reconstruction and heatmap rendering, the Results panel shows the current operation, elapsed time and an animated activity bar. The bar indicates ongoing work rather than a percentage complete. Blur/QC cleanup also runs in the reconstruction worker to keep the interface responsive.
 
-Verification: `.venv\Scripts\python.exe test_viewer.py`.
+Verification: `.venv\Scripts\python.exe test_viewer.py` and `.venv\Scripts\python.exe test_comparison.py`.
 
 For threshold-analysis CSVs containing `new_Labels`, the viewer uses those updated labels for blur/QC and anomaly percentage. It averages all raw distances as in `threshold_analysis.py`, without zeroing blur/QC distances. Saved `ood` and `new_ood` scores are recalculated from raw distances at the current LT/UT.
 
 Inputs in a tab must have matching WSI names. The check ignores case, known image/slide extensions, the CSV extension, and the tissue mask suffix `_mask` (for example `slide.svs.png`, `slide.svs_mask.png`, and `slide.csv`). Mismatched selections are rejected before replacing existing inputs; reconstruction also checks the names. This checks filenames, not the identity of the image contents.
 
 The Results panel reports **Non-overlapping patches**: distinct CSV coordinates on the fixed 224-pixel-spaced subgrid starting at `1_1` (every second row and column of the 112-pixel-stride input). Missing CSV patches are not invented; duplicate coordinates and skipped negative-origin border patches are excluded. This is a selected non-overlapping subset of the existing CSV, not a new extraction or tissue-area estimate. PNG metadata exports this count as `number_of_patches`, alongside `total_csv_patches` and the counting method. Heatmap reconstruction and anomaly percentage continue using the original overlapping input patches.
+
+## Compare thresholds
+
+Enable **Compare thresholds** above the image to show settings A and B side by side for the same WSI. B starts as a copy of A on first use and retains its edits when comparison is toggled off and on. Each side has independent lower and upper thresholds; opacity and overlay visibility are shared. Both heatmaps reuse the same reconstructed distance map, and editing one setting reuses the other setting's cached render. Results show the shared non-overlapping patch count and separate anomaly percentages.
+
+Zooming or panning either image synchronizes the other. Click a location in either image before typing a shared zoom percentage; **Fit / F** fits both views. L / U threshold shortcuts act on the last focused image's setting. Enter in a threshold field returns focus to its corresponding image. Comparison PNG export places A on the left and B on the right at original thumbnail resolution and includes both settings in its filename and metadata. Settings CSV export includes a row for each active setting.

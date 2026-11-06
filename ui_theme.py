@@ -18,6 +18,12 @@ QToolButton#tabClose:pressed { background: #cccccc; }
 QWidget#sidebar { background: #ffffff; border-radius: 10px; }
 QFrame#imageWorkspace { background: #e8e8e8; border: 1px solid #dedede; border-radius: 12px; }
 QWidget#imageHeader { background: transparent; border-bottom: 1px solid #d5d5d5; }
+QGraphicsView#slideView { background: #e8e8e8; border: none; outline: none; }
+QWidget#slideViewport { border: none; outline: none; }
+QGraphicsView#slideView::corner { background: #e8e8e8; border: none; }
+QFrame#comparisonDivider { background: #d5d5d5; border: none; }
+QLabel#comparisonCaption { color: #404040; font-size: 18px; font-weight: 600; }
+QLabel#comparisonThresholds { color: #666666; font-size: 12px; }
 QLabel#imageTitle { font-weight: 600; color: #505050; }
 QScrollArea#sidebarScroll { border: none; background: transparent; }
 QFrame#section { background: transparent; border: none; }
