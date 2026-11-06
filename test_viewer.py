@@ -142,6 +142,12 @@ print('PASS: opacity shortcuts respect limits and text entry; R/r triggers dev r
 window.add()
 other=window.tabs.currentWidget()
 assert other.lower.value()==500 and other.upper.value()==580 and tab.lower.value()==501
+first_close=window.tabs.tabBar().tabButton(0,W.QTabBar.RightSide).findChild(W.QToolButton,'tabClose')
+second_close=window.tabs.tabBar().tabButton(1,W.QTabBar.RightSide).findChild(W.QToolButton,'tabClose')
+assert first_close.isHidden() and not second_close.isHidden()
+window.tabs.setCurrentIndex(0)
+assert not first_close.isHidden() and second_close.isHidden()
+window.tabs.setCurrentIndex(1)
 save_action=next(action for action in window.findChild(W.QToolBar).actions() if action.text()=='Save visualization PNG')
 with patch.object(other,'save') as save_other, patch.object(tab,'save') as save_first:
     save_action.trigger()
@@ -149,6 +155,7 @@ with patch.object(other,'save') as save_other, patch.object(tab,'save') as save_
     save_first.assert_not_called()
 window.close_tab(1)
 assert window.tabs.currentWidget() is tab
+assert not first_close.isHidden()
 with patch.object(tab,'save') as save_first:
     save_action.trigger()
     save_first.assert_called_once()
