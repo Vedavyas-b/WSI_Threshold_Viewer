@@ -51,7 +51,7 @@ app.processEvents()
 assert not window.windowIcon().isNull()
 assert window.findChild(W.QLabel,'version').text()=='v'+APP_VERSION
 tab=window.tabs.currentWidget()
-for spin in (tab.lower,tab.upper):
+for spin in (tab.lower,tab.upper,tab.opacity):
     for focused in (False,True):
         (spin if focused else tab.view).setFocus()
         previous=spin.value()
@@ -59,7 +59,7 @@ for spin in (tab.lower,tab.upper):
             event=G.QWheelEvent(C.QPointF(5,5),C.QPointF(5,5),C.QPoint(),C.QPoint(0,delta),C.Qt.NoButton,C.Qt.NoModifier,C.Qt.NoScrollPhase,False)
             W.QApplication.sendEvent(spin,event)
             assert spin.value()==previous
-print('PASS: scrolling over LT/UT fields cannot change thresholds, with or without focus')
+print('PASS: LT/UT and opacity fields ignore scrolling, with or without focus')
 for slider,spin in zip(tab.sliders,(tab.lower,tab.upper)):
     previous=spin.value()
     for focused in (False,True):

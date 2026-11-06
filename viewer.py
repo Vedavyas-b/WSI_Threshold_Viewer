@@ -391,6 +391,7 @@ class Tab(W.QWidget):
             self.number_blocks[spin].addWidget(slider)
             self.sliders.append(slider)
         self.opacity = self.number('Overlay opacity',.6,0,1,.05)
+        self.opacity.allow_wheel_changes = False
         self.show_overlay = ToggleSwitch('Show overlay (H)')
         self.show_overlay.setChecked(True)
         self.form.addWidget(self.show_overlay)
