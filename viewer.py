@@ -366,10 +366,7 @@ class Tab(W.QWidget):
             self.upload_buttons[key] = button
             self.form.addWidget(button)
         self.section('Heatmap')
-        self.link = ToggleSwitch('Link thresholds')
-        self.link.setChecked(False)
-        self.form.addWidget(self.link)
-        self.ratio = self.number('UT / LT ratio',1.3,1,100, .1)
+        self.add_zoom_controls()
         self.lower = self.number('Lower threshold',500,0,1e9,1)
         self.upper = self.number('Upper threshold',580,0,1e11,1)
         for spin in (self.lower, self.upper):
@@ -401,9 +398,7 @@ class Tab(W.QWidget):
         rebuild.setMinimumHeight(24)
         rebuild.clicked.connect(self.build)
         self.form.addWidget(rebuild)
-        self.link.toggled.connect(self.thresholds)
-        self.ratio.valueChanged.connect(self.thresholds)
-        self.lower.valueChanged.connect(self.thresholds)
+        self.lower.valueChanged.connect(self.schedule)
         self.upper.valueChanged.connect(self.schedule)
         self.opacity.valueChanged.connect(self.schedule)
         self.show_overlay.toggled.connect(self.toggle_overlay)
@@ -431,7 +426,13 @@ class Tab(W.QWidget):
         self.processing_timer = C.QTimer(self)
         self.processing_timer.setInterval(100)
         self.processing_timer.timeout.connect(self.update_processing)
-        self.section('View and export')
+        self.section('Export')
+        save = W.QPushButton('Save visualization PNG')
+        save.clicked.connect(self.save)
+        self.form.addWidget(save)
+        self.panel_layout.addStretch()
+
+    def add_zoom_controls(self):
         view_controls = W.QHBoxLayout()
         view_controls.addWidget(W.QLabel('Zoom'))
         self.zoom_field = NumberField()
@@ -451,11 +452,6 @@ class Tab(W.QWidget):
         reset.clicked.connect(self.view.fit)
         view_controls.addWidget(reset)
         self.form.addLayout(view_controls)
-        save = W.QPushButton('Save visualization PNG')
-        save.clicked.connect(self.save)
-        self.form.addWidget(save)
-        self.panel_layout.addStretch()
-        self.thresholds()
 
     def sync_zoom_percentage(self,value):
         self.zoom_field.setEnabled(True)
@@ -492,19 +488,8 @@ class Tab(W.QWidget):
         self.number_blocks[spin] = block
         return spin
 
-    def thresholds(self,*args):
-        linked = self.link.isChecked()
-        self.upper.setEnabled(not linked)
-        self.sliders[1].setEnabled(not linked)
-        self.ratio.setEnabled(linked)
-        if linked:
-            self.upper.setValue(self.lower.value()*self.ratio.value())
-        if hasattr(self,'timer'):
-            self.schedule()
-
     def apply_thresholds(self):
         # Enter or focus loss commits typed values; sliders remain live.
-        self.thresholds()
         self.timer.stop()
         if self.distance is None and not self.busy:
             self.build()
@@ -791,8 +776,6 @@ class Tab(W.QWidget):
                     mapping_csv=Path(self.paths['csv']).name,
                     lower_threshold=self.lower.value(),
                     upper_threshold=self.upper.value(),
-                    thresholds_linked=self.link.isChecked(),
-                    threshold_ratio=self.ratio.value(),
                     anomaly_cutoff=ANOMALY_CUTOFF,
                     anomaly_percentage='' if anomaly is None else round(anomaly,6),
                     overlay_visible=self.show_overlay.isChecked(),
@@ -914,8 +897,6 @@ class Window(W.QMainWindow):
         tab = self.tabs.currentWidget()
         if tab is None:
             return False
-        if ctrl and key==C.Qt.Key_L:
-            tab.link.toggle(); return True
         if mods & (C.Qt.ControlModifier|C.Qt.AltModifier|C.Qt.MetaModifier):
             return False
         if shift and key in (C.Qt.Key_Less,C.Qt.Key_Greater,C.Qt.Key_Comma,C.Qt.Key_Period):
@@ -927,8 +908,6 @@ class Window(W.QMainWindow):
                 self.refresh_preview()
             return True
         if key in (C.Qt.Key_L,C.Qt.Key_U):
-            if key==C.Qt.Key_U and tab.link.isChecked():
-                return True
             spin = tab.lower if key==C.Qt.Key_L else tab.upper
             spin.setValue(spin.value()+KEYBOARD_STEP*(1 if shift else -1)); return True
         if key==C.Qt.Key_H:
@@ -944,13 +923,13 @@ class Window(W.QMainWindow):
         rows=[]
         for index in range(self.tabs.count()):
             tab=self.tabs.widget(index)
-            rows.append(dict(base=tab.paths.get('base',''),mask=tab.paths.get('mask',''),mapping=tab.paths.get('csv',''),LT=tab.lower.value(),UT=tab.upper.value(),linked=tab.link.isChecked(),ratio=tab.ratio.value(),cutoff=ANOMALY_CUTOFF,opacity=tab.opacity.value(),**MAPPING_PARAMETERS))
+            rows.append(dict(base=tab.paths.get('base',''),mask=tab.paths.get('mask',''),mapping=tab.paths.get('csv',''),LT=tab.lower.value(),UT=tab.upper.value(),cutoff=ANOMALY_CUTOFF,opacity=tab.opacity.value(),**MAPPING_PARAMETERS))
         if rows:
             with open(path,'w',newline='',encoding='utf-8') as handle:
                 writer=csv.DictWriter(handle,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
 
     def help(self):
-        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nH / h: show / hide overlay\nShift + < / >: decrease / increase opacity by 5 percentage points\nR / r: refresh development source preview\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
+        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1\nH / h: show / hide overlay\nShift + < / >: decrease / increase opacity by 5 percentage points\nR / r: refresh development source preview\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
 
     def refresh_preview(self):
         if not APP_VERSION.endswith('-dev') or getattr(sys,'frozen',False):

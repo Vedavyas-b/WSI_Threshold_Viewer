@@ -115,12 +115,10 @@ QtTest.QTest.keyClick(tab.view,C.Qt.Key_L,C.Qt.ShiftModifier)
 assert tab.lower.value()==501
 assert abs(tab.upper.value()-580)<.001
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_L,C.Qt.ControlModifier)
-assert tab.link.isChecked()
-assert abs(tab.upper.value()-651.3)<.001
-QtTest.QTest.keyClick(tab.view,C.Qt.Key_L,C.Qt.ControlModifier)
-assert not tab.link.isChecked()
+assert tab.lower.value()==501 and tab.upper.value()==580
+assert not hasattr(tab,'link') and not hasattr(tab,'ratio')
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_U,C.Qt.ShiftModifier)
-assert abs(tab.upper.value()-652.3)<.001
+assert tab.upper.value()==581 and tab.lower.value()==501
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_H)
 assert not tab.show_overlay.isChecked()
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_H,C.Qt.ShiftModifier)
@@ -153,7 +151,7 @@ tab.view.setFocus()
 print('PASS: opacity shortcuts respect limits and text entry; R/r triggers dev refresh')
 window.add()
 other=window.tabs.currentWidget()
-assert other.lower.value()==500 and other.upper.value()==580 and not other.link.isChecked() and tab.lower.value()==501
+assert other.lower.value()==500 and other.upper.value()==580 and tab.lower.value()==501
 window.close_tab(1)
 assert window.tabs.currentWidget() is tab
 tab.lower.setFocus()
@@ -167,6 +165,7 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
     tab.base=np.full((32,32,3),180,np.uint8)
     tab.mask=np.full((32,32),255,np.uint8)
     tab.paths={'base':'mapping.svs.png','mask':'mapping.svs_mask.png','csv':str(path)}
+    tab.upper.setValue(700)
     tab.build()
     assert tab.processing_timer.isActive() and not tab.processing_bar.isHidden()
     assert 'Reconstructing' in tab.processing_label.text()
@@ -234,6 +233,7 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
         metadata=next(csv.DictReader(handle))
     assert metadata['base_image']=='mapping.svs.png'
     assert metadata['application_version']==APP_VERSION
+    assert 'thresholds_linked' not in metadata and 'threshold_ratio' not in metadata
     assert metadata['lower_threshold']=='610.0' and metadata['upper_threshold']=='950.0'
     assert metadata['overlay_visible']=='False' and metadata['number_of_patches']=='2'
     tab.show_overlay.setChecked(True)
@@ -376,4 +376,4 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_sample_') as folder:
     tab.paths=saved_paths
 print('PASS: dev sample autoload selects matching inputs, handles missing files, and excludes stable/frozen builds')
 window.close()
-print('PASS: GUI creation, linked thresholds, independent UT, overlay shortcut, independent tabs, typing guard')
+print('PASS: GUI creation, independent thresholds, overlay shortcut, independent tabs, typing guard')

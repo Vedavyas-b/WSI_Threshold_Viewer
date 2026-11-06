@@ -14,7 +14,7 @@ Use **Load study folder** to detect matching input sets automatically. If a fold
 
 All studies use fixed internal settings: patch size 224, stride 112, analysis magnification 40, and mask magnification 2.5. These settings have no editable UI controls or experiment JSON loader. Loading all three inputs builds the heatmap automatically; **Build / rebuild heatmap** remains available. A CSV alone cannot establish its coordinate scale. Do not assume that matching dimensions prove slide identity: check the displayed filenames.
 
-Thresholds start unlinked at LT=500 and UT=580, so either value can be edited independently. Turn on **Link thresholds** to calculate UT from LT using the editable ratio, which starts at 1.3. Numeric fields accept decimal values; sliders provide coarse adjustment. Press Enter after typing LT or UT to apply it immediately; leaving the field also commits the value. Sliders update live. Changing thresholds recolours the cached map without rerunning inference, including changes made while reconstruction is running.
+Thresholds start at LT=500 and UT=580 and are always edited independently. Numeric fields accept decimal values; sliders provide coarse adjustment. Press Enter after typing LT or UT to apply it immediately; leaving the field also commits the value. Sliders update live. Changing thresholds recolours the cached map without rerunning inference, including changes made while reconstruction is running.
 
 ## Keyboard shortcuts
 
@@ -23,8 +23,7 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 | Shortcut                       | Action                                    |
 | ------------------------------ | ----------------------------------------- |
 | L / Shift+L                    | Decrease / increase LT by 1               |
-| U / Shift+U                    | Decrease / increase UT by 1 when unlinked |
-| Ctrl+L                         | Link / unlink thresholds                  |
+| U / Shift+U                    | Decrease / increase UT by 1                |
 | H / h                          | Toggle overlay                            |
 | Shift+< / Shift+>              | Decrease / increase opacity by 5 percentage points (Shift+comma / Shift+period) |
 | R / r                          | Refresh development source preview        |
@@ -39,7 +38,7 @@ Overlay visibility switches immediately between cached base and heatmap images, 
 
 Opacity keyboard shortcuts bypass the 180 ms debounce. If a calculation is already running, the latest requested opacity renders immediately after it finishes, without queuing intermediate shortcut values.
 
-The zoom percentage beside **Reset view** is editable: click a location on the image, then type a value and press Enter or leave the field to zoom with that location centred where image bounds allow. Dragging to pan does not select a new zoom location. Fit clears the selection; without a selection, typed zoom keeps the current view centre. The field also updates on Ctrl+wheel zoom and fit. 100% is the loaded thumbnail's native pixel scale, not the original slide's microscope magnification.
+The editable zoom percentage and **Reset view** are at the top of the Heatmap section, above LT and UT. Click a location on the image, then type a zoom value and press Enter or leave the field to zoom with that location centred where image bounds allow. Dragging to pan does not select a new zoom location. Fit clears the selection; without a selection, typed zoom keeps the current view centre. The field also updates on Ctrl+wheel zoom and fit. 100% is the loaded thumbnail's native pixel scale, not the original slide's microscope magnification.
 
 PNG export saves the full composite at base-image resolution, with the current overlay opacity. Its suggested name includes the study, LT and UT values. Each PNG also contains embedded analysis metadata and is accompanied by a readable `_metadata.csv` containing source filenames, thresholds, opacity, anomaly results and mapping parameters. Settings export writes one row per open tab. Settings are retained while tabs are open, not automatically restored after restart.
 
