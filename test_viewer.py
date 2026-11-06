@@ -217,6 +217,23 @@ for text,percentage in [('125',125),('50',50)]:
 tab.view.fit()
 assert abs(tab.zoom_field.value()-tab.view.transform().m11()*100)<=.051
 print('PASS: typed zoom percentage applies on Enter and synchronizes with fit')
+tab.view.display(np.zeros((2000,2000,3),np.uint8),True)
+app.processEvents()
+position=tab.view.mapFromScene(C.QPointF(1200,1100))
+QtTest.QTest.mouseClick(tab.view.viewport(),C.Qt.LeftButton,pos=position)
+selected=tab.view.zoom_point
+assert selected is not None
+tab.zoom_field.setFocus()
+tab.zoom_field.selectAll()
+QtTest.QTest.keyClicks(tab.zoom_field,'125')
+QtTest.QTest.keyClick(tab.zoom_field,C.Qt.Key_Return)
+app.processEvents()
+center=tab.view.mapToScene(tab.view.viewport().rect().center())
+assert abs(center.x()-selected.x())<2 and abs(center.y()-selected.y())<2,(center,selected)
+assert abs(tab.view.transform().m11()-1.25)<1e-8
+tab.view.fit()
+assert tab.view.zoom_point is None
+print('PASS: typed zoom centres the clicked image location; Fit clears the location')
 with patch.object(W.QMessageBox,'warning'):
     tab.processing_label.show()
     tab.processing_bar.show()

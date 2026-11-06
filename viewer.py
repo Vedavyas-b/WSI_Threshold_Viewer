@@ -193,6 +193,23 @@ class View(W.QGraphicsView):
         self.setDragMode(W.QGraphicsView.ScrollHandDrag)
         self.setTransformationAnchor(W.QGraphicsView.AnchorUnderMouse)
         self.setRenderHint(G.QPainter.SmoothPixmapTransform)
+        self.zoom_point = None
+        self.zoom_press_position = None
+
+    def mousePressEvent(self,event):
+        if event.button() == C.Qt.LeftButton:
+            self.zoom_press_position = event.position().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self,event):
+        if event.button() == C.Qt.LeftButton and self.zoom_press_position is not None:
+            position = event.position().toPoint()
+            if (position-self.zoom_press_position).manhattanLength() < W.QApplication.startDragDistance():
+                point = self.mapToScene(position)
+                if not self.item.pixmap().isNull() and self.item.sceneBoundingRect().contains(point):
+                    self.zoom_point = point
+            self.zoom_press_position = None
+        super().mouseReleaseEvent(event)
 
     def paintEvent(self,event):
         super().paintEvent(event)
@@ -227,6 +244,8 @@ class View(W.QGraphicsView):
             super().dropEvent(event)
 
     def display(self, array, fit=False):
+        self.zoom_point = None
+        self.zoom_press_position = None
         h,w,_ = array.shape
         image = G.QImage(array.data,w,h,array.strides[0],G.QImage.Format_RGB888).copy()
         self.item.setPixmap(G.QPixmap.fromImage(image))
@@ -244,6 +263,7 @@ class View(W.QGraphicsView):
         self.overlay_item.setVisible(visible)
 
     def fit(self):
+        self.zoom_point = None
         if self.item.pixmap().isNull():
             return
         self.fitInView(self.item,C.Qt.KeepAspectRatio)
@@ -252,9 +272,14 @@ class View(W.QGraphicsView):
     def set_zoom_percentage(self,percentage):
         if self.item.pixmap().isNull() or not np.isfinite(percentage) or not .1 <= percentage <= 10000:
             return
-        center = self.mapToScene(self.viewport().rect().center())
+        center = self.zoom_point if self.zoom_point is not None else self.mapToScene(self.viewport().rect().center())
         self.scale(percentage/(self.transform().m11()*100),percentage/(self.transform().m11()*100))
         self.centerOn(center)
+        # Scrollbars may appear after zooming and change the viewport size.
+        # Centre the chosen location again once that layout change is applied.
+        if self.zoom_point is not None:
+            C.QTimer.singleShot(0,self,lambda:self.centerOn(center)
+                               if self.zoom_point == center and abs(self.transform().m11()*100-percentage)<1e-8 else None)
         self.zoom_changed.emit(self.transform().m11()*100)
 
     def wheelEvent(self,event):
@@ -403,7 +428,7 @@ class Tab(W.QWidget):
         self.zoom_field.setKeyboardTracking(False)
         self.zoom_field.setEnabled(False)
         self.zoom_field.setAccessibleName('Zoom percentage')
-        self.zoom_field.setToolTip('Type a percentage and press Enter. 100% is the loaded thumbnail’s native pixel scale, not microscope magnification.')
+        self.zoom_field.setToolTip('Click an image location, then type a percentage and press Enter to zoom there. 100% is the thumbnail’s native pixel scale, not microscope magnification.')
         self.zoom_field.editingFinished.connect(lambda:self.view.set_zoom_percentage(self.zoom_field.value()))
         self.view.zoom_changed.connect(self.sync_zoom_percentage)
         view_controls.addWidget(self.zoom_field)
