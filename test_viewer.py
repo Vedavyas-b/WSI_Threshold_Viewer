@@ -1,4 +1,5 @@
 """Small regression checks; no input images or mapping files are modified."""
+import csv
 import os
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 import tempfile
@@ -7,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtWidgets as W, QtCore as C, QtTest
 from engine import reconstruct, scores, render
-from viewer import Window, validate_slide_names
+from viewer import Window, discover_studies, validate_slide_names
 from unittest.mock import patch
 from PIL import Image
 
@@ -76,6 +77,16 @@ with tempfile.TemporaryDirectory(prefix='wsi_names_') as folder:
     tab.paths={}
     tab.base=None
 print('PASS: filename matching and rejection before input replacement')
+with tempfile.TemporaryDirectory(prefix='wsi_folder_') as folder:
+    folder=Path(folder)
+    for study in ('study_a','study_b'):
+        Image.fromarray(np.full((16,16,3),180,np.uint8)).save(folder/f'{study}.svs.png')
+        Image.fromarray(np.full((16,16),255,np.uint8)).save(folder/f'{study}.svs_mask.png')
+        (folder/f'{study}.csv').write_text('Imgs,distance,Labels\n1_1.png,700,0\n')
+    studies=discover_studies(folder)
+    assert [identity for identity,paths in studies]==['study_a','study_b']
+    assert all(set(paths)=={'base','mask','csv'} for identity,paths in studies)
+print('PASS: folder discovery finds complete matching studies')
 tab.view.setFocus()
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_L,C.Qt.ShiftModifier)
 assert tab.lower.value()==501
@@ -158,12 +169,19 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
     assert not tab.busy and not tab.timer.isActive()
     assert tab.composite is tab.base and not tab.view.overlay_item.isVisible()
     output=Path(folder)/'hidden.png'
-    with patch.object(W.QFileDialog,'getSaveFileName',return_value=(str(output),'')):
+    with patch.object(W.QFileDialog,'getSaveFileName',return_value=(str(output),'')) as save_dialog:
         tab.save()
+    assert save_dialog.call_args.args[2]=='mapping_LT610_UT950.png'
     np.testing.assert_array_equal(np.array(Image.open(output)),tab.base)
+    metadata_path=Path(folder)/'hidden_metadata.csv'
+    with metadata_path.open(newline='',encoding='utf-8') as handle:
+        metadata=next(csv.DictReader(handle))
+    assert metadata['base_image']=='mapping.svs.png'
+    assert metadata['lower_threshold']=='610.0' and metadata['upper_threshold']=='950.0'
+    assert metadata['overlay_visible']=='False' and metadata['number_of_patches']=='2'
     tab.show_overlay.setChecked(True)
     np.testing.assert_array_equal(tab.composite,render(tab.base,tab.mask,tab.distance,tab.blur,tab.lower.value(),tab.upper.value(),tab.opacity.value()))
-    print('PASS: cached overlay toggles, visibility during rendering, hidden-overlay export')
+    print('PASS: cached overlay toggles, visibility during rendering, named export metadata')
     print('PASS: Enter commits LT/UT and renders latest thresholds')
     print('PASS: background CSV reconstruction, preview completion, threshold refresh')
 # Leaving a threshold field commits it; let that final preview finish.

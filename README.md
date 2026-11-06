@@ -4,6 +4,8 @@ Double-click **Start Viewer.bat** to open the application. Keep the `.venv` dire
 
 Each tab holds one WSI. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base and mask dimensions must match. Raw SVS reading is not included in this version.
 
+Use **Load study folder** to detect matching input sets automatically. If a folder contains more than one complete study, the viewer asks which one to open. A study folder, any one of its three inputs, or all three matching inputs can also be dropped onto the image workspace. The original individual file buttons remain available.
+
 All studies use fixed internal settings: patch size 224, stride 112, analysis magnification 40, and mask magnification 2.5. These settings have no editable UI controls or experiment JSON loader. Loading all three inputs builds the heatmap automatically; **Build / rebuild heatmap** remains available. A CSV alone cannot establish its coordinate scale. Do not assume that matching dimensions prove slide identity: check the displayed filenames.
 
 Thresholds start unlinked at LT=500 and UT=580, so either value can be edited independently. Turn on **Link thresholds** to calculate UT from LT using the editable ratio, which starts at 1.3. Numeric fields accept decimal values; sliders provide coarse adjustment. Press Enter after typing LT or UT to apply it immediately; leaving the field also commits the value. Sliders update live. Changing thresholds recolours the cached map without rerunning inference, including changes made while reconstruction is running.
@@ -25,7 +27,7 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 
 Overlay visibility switches immediately between cached base and heatmap images, without the threshold debounce or another render. Threshold and opacity changes refresh the cached heatmap in the background, even while the overlay is hidden. A newly requested heatmap must finish rendering before it can be shown.
 
-PNG export saves the full composite at base-image resolution, with the current overlay opacity. Settings export writes one row per open tab. Settings are retained while tabs are open, not automatically restored after restart.
+PNG export saves the full composite at base-image resolution, with the current overlay opacity. Its suggested name includes the study, LT and UT values. Each PNG also contains embedded analysis metadata and is accompanied by a readable `_metadata.csv` containing source filenames, thresholds, opacity, anomaly results and mapping parameters. Settings export writes one row per open tab. Settings are retained while tabs are open, not automatically restored after restart.
 
 For original inference CSVs, reconstruction follows `knn_ood_multi_input.py`: average overlapping raw distances, treating labels 3/4/5 as zero contributions; skip negative origins; normalize after averaging; use JET, grey blur/QC with a 15x15 closing kernel for two iterations, and transparency outside the tissue mask. Reported anomaly percentage is based on label-0 patches with normalized scores greater than the fixed cutoff of 0.25, not pixel area. The cutoff and mapping settings remain included in settings exports. Overlay opacity remains adjustable. Equal thresholds use a binary cutoff. The previously saved `ood` column is not used for recalculation.
 

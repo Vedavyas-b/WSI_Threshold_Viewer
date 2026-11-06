@@ -1,9 +1,11 @@
 import csv
 import sys
+from datetime import datetime
 from pathlib import Path
 import numpy as np
 import cv2
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from engine import reconstruct, render, scores
 from ui_theme import STYLE
@@ -18,6 +20,7 @@ MAPPING_PARAMETERS = {
 }
 KEYBOARD_STEP = 1
 ANOMALY_CUTOFF = .25
+IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.tif', '.tiff'}
 
 
 def slide_name(path):
@@ -46,6 +49,42 @@ def validate_slide_names(paths):
         files = '\n'.join(f'{kind}: {Path(path).name}' for kind,path in paths.items())
         raise ValueError('WSI names must match. Select a base image, tissue mask and CSV '
                          'from the same WSI.\n\n' + files)
+
+
+def classify_input(path):
+    path = Path(path)
+    if path.suffix.lower() == '.csv':
+        return 'csv'
+    if path.suffix.lower() in IMAGE_EXTENSIONS:
+        return 'mask' if slide_name(path).lower().endswith('_mask') else 'base'
+    return None
+
+
+def discover_studies(folder):
+    """Return unambiguous base/mask/CSV groups found directly in a folder."""
+    groups = {}
+    for path in Path(folder).iterdir():
+        if not path.is_file():
+            continue
+        kind = classify_input(path)
+        if kind is None:
+            continue
+        identity = input_slide_id(path,kind)
+        groups.setdefault(identity,{}).setdefault(kind,[]).append(str(path))
+    studies = []
+    for identity, candidates in groups.items():
+        if all(len(candidates.get(kind,[])) == 1 for kind in ('base','mask','csv')):
+            studies.append((identity,{kind:candidates[kind][0] for kind in ('base','mask','csv')}))
+    return sorted(studies,key=lambda item:item[0])
+
+
+def validate_mapping_csv(path):
+    with open(path,newline='',encoding='utf-8-sig') as handle:
+        reader = csv.DictReader(handle)
+        if not {'Imgs','distance','Labels'} <= set(reader.fieldnames or []):
+            raise ValueError('CSV requires Imgs, distance and Labels columns.')
+        if next(reader,None) is None:
+            raise ValueError('CSV contains no patches.')
 
 
 class Signals(C.QObject):
@@ -121,8 +160,11 @@ class NumberField(W.QDoubleSpinBox):
 
 
 class View(W.QGraphicsView):
+    files_dropped = C.Signal(list)
+
     def __init__(self):
         super().__init__()
+        self.setAcceptDrops(True)
         self.setFrameShape(W.QFrame.NoFrame)
         self.setBackgroundBrush(G.QColor('#e8edf2'))
         self.setScene(W.QGraphicsScene(self))
@@ -142,8 +184,28 @@ class View(W.QGraphicsView):
             rect = self.viewport().rect()
             painter.drawText(rect.adjusted(20,-25,-20,-25),C.Qt.AlignCenter,'Your slide workspace')
             painter.setFont(G.QFont('Segoe UI',11))
-            painter.drawText(rect.adjusted(20,35,-20,35),C.Qt.AlignCenter,'Load a base image, tissue mask and mapping CSV to begin.')
+            painter.drawText(rect.adjusted(20,35,-20,35),C.Qt.AlignCenter,'Drop a study folder or load a base image, tissue mask and mapping CSV.')
             painter.end()
+
+    def dragEnterEvent(self,event):
+        if event.mimeData().hasUrls() and all(url.isLocalFile() for url in event.mimeData().urls()):
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self,event):
+        if event.mimeData().hasUrls() and all(url.isLocalFile() for url in event.mimeData().urls()):
+            event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
+
+    def dropEvent(self,event):
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if paths:
+            self.files_dropped.emit(paths)
+            event.acceptProposedAction()
+        else:
+            super().dropEvent(event)
 
     def display(self, array, fit=False):
         h,w,_ = array.shape
@@ -187,6 +249,7 @@ class Tab(W.QWidget):
         layout.setContentsMargins(0,12,0,0)
         layout.setSpacing(16)
         self.view = View()
+        self.view.files_dropped.connect(self.load_dropped)
         layout.addWidget(self.view,1)
         panel = W.QWidget()
         panel.setObjectName('sidebar')
@@ -201,6 +264,10 @@ class Tab(W.QWidget):
         scroll.setWidget(panel)
         layout.addWidget(scroll)
         self.section('Inputs')
+        folder_button = W.QPushButton('Load study folder')
+        folder_button.clicked.connect(self.load_folder)
+        folder_button.setToolTip('Select a folder containing one or more matching base image, mask and CSV sets.')
+        self.form.addWidget(folder_button)
         self.upload_buttons = {}
         for key,title in [('base','Load base image'),('mask','Load tissue mask'),('csv','Load mapping CSV')]:
             button = W.QPushButton(title)
@@ -339,6 +406,85 @@ class Tab(W.QWidget):
         if self.base is not None:
             self.view.display(self.base)
 
+    def load_folder(self):
+        if self.busy:
+            return
+        folder = W.QFileDialog.getExistingDirectory(self,'Select study folder')
+        if folder:
+            self.load_study_folder(folder)
+
+    def load_study_folder(self,folder,preferred_identity=None):
+        try:
+            studies = discover_studies(folder)
+            if preferred_identity is not None:
+                studies = [study for study in studies if study[0] == preferred_identity]
+            if not studies:
+                raise ValueError('No complete study found. The folder must contain a matching base image, '
+                                 'tissue mask ending in _mask, and mapping CSV.')
+            if len(studies) == 1:
+                paths = studies[0][1]
+            else:
+                labels = [Path(paths['base']).name for identity,paths in studies]
+                selected,ok = W.QInputDialog.getItem(self,'Select WSI','Multiple studies found:',labels,0,False)
+                if not ok:
+                    return
+                paths = studies[labels.index(selected)][1]
+            self.load_study(paths)
+        except Exception as exc:
+            self.error(str(exc))
+
+    def load_dropped(self,paths):
+        if self.busy or not paths:
+            return
+        try:
+            if len(paths) == 1 and Path(paths[0]).is_dir():
+                self.load_study_folder(paths[0])
+                return
+            selected = {}
+            for path in paths:
+                kind = classify_input(path)
+                if kind is None or kind in selected:
+                    raise ValueError('Drop one study folder, one study file, or exactly one base image, mask and CSV.')
+                selected[kind] = path
+            if len(selected) == 3:
+                self.load_study(selected)
+                return
+            if len(paths) == 1:
+                kind = next(iter(selected))
+                identity = input_slide_id(paths[0],kind)
+                self.load_study_folder(str(Path(paths[0]).parent),identity)
+                return
+            raise ValueError('Dropped files must include exactly one base image, tissue mask and mapping CSV.')
+        except Exception as exc:
+            self.error(str(exc))
+
+    def load_study(self,paths):
+        """Validate and replace all three inputs together, then build once."""
+        validate_slide_names(paths)
+        validate_mapping_csv(paths['csv'])
+        with Image.open(paths['base']) as image:
+            base = np.array(image.convert('RGB'))
+        with Image.open(paths['mask']) as image:
+            mask = np.array(image.convert('L'))
+        if base.shape[:2] != mask.shape:
+            raise ValueError('Base image and mask dimensions must match. Use the thumbnail at mask magnification.')
+        self.base,self.mask = base,mask
+        self.paths = dict(paths)
+        for key,button in self.upload_buttons.items():
+            button.setProperty('loaded',True)
+            button.setToolTip('Loaded: ' + self.paths[key])
+            button.setAccessibleName(button.text() + ': file loaded successfully')
+            button.style().unpolish(button)
+            button.style().polish(button)
+            button.update()
+        self.invalidate()
+        self.view.display(self.base,True)
+        index = self.window.tabs.indexOf(self)
+        self.window.tabs.setTabText(index,slide_name(paths['base']))
+        self.window.tabs.setTabToolTip(index,paths['base'])
+        self.status.setText('3 of 3 inputs loaded')
+        self.build()
+
     def load(self,key):
         if self.busy:
             return
@@ -349,12 +495,7 @@ class Tab(W.QWidget):
         try:
             validate_slide_names({**self.paths,key:path})
             if key == 'csv':
-                with open(path,newline='',encoding='utf-8-sig') as handle:
-                    reader = csv.DictReader(handle)
-                    if not {'Imgs','distance','Labels'} <= set(reader.fieldnames or []):
-                        raise ValueError('CSV requires Imgs, distance and Labels columns.')
-                    if next(reader,None) is None:
-                        raise ValueError('CSV contains no patches.')
+                validate_mapping_csv(path)
             else:
                 with Image.open(path) as im:
                     array = np.array(im.convert('RGB' if key=='base' else 'L'))
@@ -466,9 +607,44 @@ class Tab(W.QWidget):
                 or (self.show_overlay.isChecked() and self.overlay_revision != self.revision)):
             self.status.setText('Wait for a valid heatmap preview before saving.')
             return
-        path,_ = W.QFileDialog.getSaveFileName(self,'Save full visualization','visualization.png','PNG (*.png)')
+        study = slide_name(self.paths.get('base','visualization'))
+        suggested = f'{study}_LT{self.lower.value():g}_UT{self.upper.value():g}.png'
+        path,_ = W.QFileDialog.getSaveFileName(self,'Save full visualization',suggested,'PNG (*.png)')
         if path:
-            Image.fromarray(self.composite).save(path,format='PNG')
+            try:
+                path = str(Path(path).with_suffix('.png'))
+                valid = self.distances[self.labels==0]
+                anomaly = 100*np.mean(scores(valid,self.lower.value(),self.upper.value())>ANOMALY_CUTOFF) if len(valid) else None
+                metadata = dict(
+                    application='WSI Anomaly Heatmap Visualizer',
+                    exported_at=datetime.now().astimezone().isoformat(timespec='seconds'),
+                    base_image=Path(self.paths['base']).name,
+                    tissue_mask=Path(self.paths['mask']).name,
+                    mapping_csv=Path(self.paths['csv']).name,
+                    lower_threshold=self.lower.value(),
+                    upper_threshold=self.upper.value(),
+                    thresholds_linked=self.link.isChecked(),
+                    threshold_ratio=self.ratio.value(),
+                    anomaly_cutoff=ANOMALY_CUTOFF,
+                    anomaly_percentage='' if anomaly is None else round(anomaly,6),
+                    overlay_visible=self.show_overlay.isChecked(),
+                    overlay_opacity=self.opacity.value(),
+                    number_of_patches=len(self.distances),
+                    skipped_border_patches=self.skipped,
+                    **{key.lower().replace(' ','_'):value for key,value in MAPPING_PARAMETERS.items()},
+                )
+                png_info = PngInfo()
+                for key,value in metadata.items():
+                    png_info.add_text(key,str(value))
+                Image.fromarray(self.composite).save(path,format='PNG',pnginfo=png_info)
+                metadata_path = str(Path(path).with_name(Path(path).stem+'_metadata.csv'))
+                with open(metadata_path,'w',newline='',encoding='utf-8') as handle:
+                    writer = csv.DictWriter(handle,fieldnames=metadata.keys())
+                    writer.writeheader()
+                    writer.writerow(metadata)
+                self.status.setText(f'Saved {Path(path).name}\nand {Path(metadata_path).name}')
+            except Exception as exc:
+                self.error('Could not save visualization: ' + str(exc))
 
 
 class Window(W.QMainWindow):
