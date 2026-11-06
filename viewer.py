@@ -22,7 +22,7 @@ MAPPING_PARAMETERS = {
 KEYBOARD_STEP = 1
 ANOMALY_CUTOFF = .25
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '0.3.0'
+APP_VERSION = '0.4.0'
 
 
 def resource_path(relative_path):
@@ -144,6 +144,14 @@ class NumberField(W.QDoubleSpinBox):
         super().__init__()
         self.setButtonSymbols(W.QAbstractSpinBox.NoButtons)
         self.allow_wheel_changes = True
+        self.focus_after_enter = None
+
+    def keyPressEvent(self,event):
+        super().keyPressEvent(event)
+        if event.key() in (C.Qt.Key_Return,C.Qt.Key_Enter) and self.focus_after_enter is not None:
+            # Enter already committed the value; focus loss must not apply it twice.
+            blocker = C.QSignalBlocker(self)
+            self.focus_after_enter.setFocus(C.Qt.OtherFocusReason)
 
     def wheelEvent(self,event):
         if not self.allow_wheel_changes:
@@ -163,10 +171,14 @@ class NumberField(W.QDoubleSpinBox):
 
 class View(W.QGraphicsView):
     zoom_changed = C.Signal(float)
+    navigation_changed = C.Signal()
+    activated = C.Signal()
 
     def __init__(self):
         super().__init__()
         self.setAcceptDrops(False)
+        self.setObjectName('slideView')
+        self.viewport().setObjectName('slideViewport')
         self.setFrameShape(W.QFrame.NoFrame)
         self.setBackgroundBrush(G.QColor('#e8e8e8'))
         self.setScene(W.QGraphicsScene(self))
@@ -178,8 +190,36 @@ class View(W.QGraphicsView):
         self.setRenderHint(G.QPainter.SmoothPixmapTransform)
         self.zoom_point = None
         self.zoom_press_position = None
+        self.auto_fit = True
+        self.fit_timer = C.QTimer(self)
+        self.fit_timer.setSingleShot(True)
+        self.fit_timer.timeout.connect(self.fit_to_viewport)
+        self.horizontalScrollBar().valueChanged.connect(lambda value:self.navigation_changed.emit())
+        self.verticalScrollBar().valueChanged.connect(lambda value:self.navigation_changed.emit())
+
+    def focusInEvent(self,event):
+        super().focusInEvent(event)
+        self.activated.emit()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if getattr(self,'auto_fit',False):
+            self.fit_timer.start(0)
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if self.auto_fit:
+            self.fit_timer.start(0)
+
+    def fit_to_viewport(self):
+        if not self.auto_fit or self.item.pixmap().isNull():
+            return
+        self.fitInView(self.item,C.Qt.KeepAspectRatio)
+        self.zoom_changed.emit(self.transform().m11()*100)
+        self.navigation_changed.emit()
 
     def mousePressEvent(self,event):
+        self.activated.emit()
         if event.button() == C.Qt.LeftButton:
             self.zoom_press_position = event.position().toPoint()
         super().mousePressEvent(event)
@@ -191,6 +231,7 @@ class View(W.QGraphicsView):
                 point = self.mapToScene(position)
                 if not self.item.pixmap().isNull() and self.item.sceneBoundingRect().contains(point):
                     self.zoom_point = point
+                    self.navigation_changed.emit()
             self.zoom_press_position = None
         super().mouseReleaseEvent(event)
 
@@ -227,14 +268,16 @@ class View(W.QGraphicsView):
 
     def fit(self):
         self.zoom_point = None
-        if self.item.pixmap().isNull():
-            return
-        self.fitInView(self.item,C.Qt.KeepAspectRatio)
-        self.zoom_changed.emit(self.transform().m11()*100)
+        self.auto_fit = True
+        self.fit_to_viewport()
+        # Refit after pending layout and scrollbar changes have settled.
+        self.fit_timer.start(0)
 
     def set_zoom_percentage(self,percentage):
         if self.item.pixmap().isNull() or not np.isfinite(percentage) or not .1 <= percentage <= 10000:
             return
+        self.auto_fit = False
+        self.fit_timer.stop()
         center = self.zoom_point if self.zoom_point is not None else self.mapToScene(self.viewport().rect().center())
         self.scale(percentage/(self.transform().m11()*100),percentage/(self.transform().m11()*100))
         self.centerOn(center)
@@ -244,8 +287,10 @@ class View(W.QGraphicsView):
             C.QTimer.singleShot(0,self,lambda:self.centerOn(center)
                                if self.zoom_point == center and abs(self.transform().m11()*100-percentage)<1e-8 else None)
         self.zoom_changed.emit(self.transform().m11()*100)
+        self.navigation_changed.emit()
 
     def wheelEvent(self,event):
+        self.activated.emit()
         if not (event.modifiers() & C.Qt.ControlModifier):
             # Touchpads can provide precise pixel deltas in both directions.
             # Fall back to wheel steps on devices that supply angle deltas.
@@ -265,9 +310,12 @@ class View(W.QGraphicsView):
             return
         factor = 1.2 if event.angleDelta().y()>0 else 1/1.2
         if .001 < self.transform().m11()*factor < 100:
+            self.auto_fit = False
+            self.fit_timer.stop()
             self.scale(factor,factor)
             if not self.item.pixmap().isNull():
                 self.zoom_changed.emit(self.transform().m11()*100)
+                self.navigation_changed.emit()
         event.accept()
 
 
@@ -285,16 +333,67 @@ class Tab(W.QWidget):
         self.input_revision = 0
         self.job = None
         self.number_blocks = {}
+        self.overlay_b = None
+        self.cache_key_a = self.cache_key_b = None
+        self.comparison_initialized = False
+        self.syncing_views = False
         layout = W.QHBoxLayout(self)
         layout.setContentsMargins(0,4,0,0)
         layout.setSpacing(16)
         self.view = View()
+        self.view_b = View()
+        self.active_view = self.view
         workspace_frame = W.QFrame()
         workspace_frame.setObjectName('imageWorkspace')
         workspace_layout = W.QVBoxLayout(workspace_frame)
         workspace_layout.setContentsMargins(6,6,6,6)
         workspace_layout.setSpacing(0)
-        workspace_layout.addWidget(self.view)
+        workspace_layout.addWidget(self.add_zoom_controls())
+        image_row = W.QHBoxLayout()
+        image_row.setSpacing(8)
+        self.image_labels = []
+        self.image_details = []
+        self.image_headers = []
+        self.image_frames = []
+        for name,view in [('Setting A',self.view),('Setting B',self.view_b)]:
+            frame = W.QWidget()
+            column = W.QVBoxLayout(frame)
+            column.setContentsMargins(0,0,0,0)
+            column.setSpacing(6)
+            caption = W.QWidget()
+            caption.setFixedHeight(68)
+            caption_layout = W.QVBoxLayout(caption)
+            caption_layout.setContentsMargins(8,8,8,8)
+            caption_layout.setSpacing(3)
+            caption_layout.addStretch()
+            label = W.QLabel(name)
+            label.setObjectName('comparisonCaption')
+            label.setAlignment(C.Qt.AlignCenter)
+            caption_layout.addWidget(label)
+            details = W.QLabel()
+            details.setObjectName('comparisonThresholds')
+            details.setAlignment(C.Qt.AlignCenter)
+            caption_layout.addWidget(details)
+            caption_layout.addStretch()
+            caption.hide()
+            column.addWidget(caption)
+            self.image_headers.append(caption)
+            self.image_details.append(details)
+            column.addWidget(view,1)
+            if self.image_frames:
+                self.comparison_divider = W.QFrame()
+                self.comparison_divider.setObjectName('comparisonDivider')
+                self.comparison_divider.setFrameShape(W.QFrame.NoFrame)
+                self.comparison_divider.setFixedWidth(1)
+                self.comparison_divider.hide()
+                image_row.addWidget(self.comparison_divider)
+            image_row.addWidget(frame,1)
+            self.image_labels.append(label)
+            self.image_frames.append(frame)
+            view.activated.connect(lambda v=view:self.set_active_view(v))
+            view.navigation_changed.connect(lambda v=view:self.sync_views(v))
+        self.image_frames[1].hide()
+        workspace_layout.addLayout(image_row,1)
         layout.addWidget(workspace_frame,1)
         panel = W.QWidget()
         panel.setObjectName('sidebar')
@@ -318,15 +417,32 @@ class Tab(W.QWidget):
             self.upload_buttons[key] = button
             self.form.addWidget(button)
         self.section('Heatmap')
-        self.add_zoom_controls()
+        self.setting_a_label = W.QLabel('SETTING A')
+        self.setting_a_label.setObjectName('helpSection')
+        self.setting_a_label.hide()
+        self.form.addWidget(self.setting_a_label)
         self.lower = self.number('Lower threshold',500,0,1e9,1)
         self.upper = self.number('Upper threshold',580,0,1e11,1)
-        for spin in (self.lower, self.upper):
+        main_form = self.form
+        self.setting_b_group = W.QWidget()
+        self.form = W.QVBoxLayout(self.setting_b_group)
+        self.form.setContentsMargins(0,8,0,8)
+        self.form.setSpacing(6)
+        label_b = W.QLabel('SETTING B')
+        label_b.setObjectName('helpSection')
+        self.form.addWidget(label_b)
+        self.lower_b = self.number('Lower threshold',500,0,1e9,1)
+        self.upper_b = self.number('Upper threshold',580,0,1e11,1)
+        main_form.addWidget(self.setting_b_group)
+        self.setting_b_group.hide()
+        self.form = main_form
+        for spin in (self.lower,self.upper,self.lower_b,self.upper_b):
+            spin.focus_after_enter = self.view_b if spin in (self.lower_b,self.upper_b) else self.view
             spin.allow_wheel_changes = False
             spin.setKeyboardTracking(False)
             spin.editingFinished.connect(self.apply_thresholds)
         self.sliders = []
-        for spin in (self.lower,self.upper):
+        for spin in (self.lower,self.upper,self.lower_b,self.upper_b):
             slider = ThresholdSlider(C.Qt.Horizontal)
             slider.setRange(0,2000)
             slider.setValue(int(spin.value()))
@@ -352,6 +468,8 @@ class Tab(W.QWidget):
         self.form.addWidget(rebuild)
         self.lower.valueChanged.connect(self.schedule)
         self.upper.valueChanged.connect(self.schedule)
+        self.lower_b.valueChanged.connect(self.schedule)
+        self.upper_b.valueChanged.connect(self.schedule)
         self.opacity.valueChanged.connect(self.schedule)
         self.show_overlay.toggled.connect(self.toggle_overlay)
         self.timer = C.QTimer(self)
@@ -381,9 +499,23 @@ class Tab(W.QWidget):
         self.panel_layout.addStretch()
 
     def add_zoom_controls(self):
-        view_controls = W.QHBoxLayout()
+        header = W.QWidget()
+        header.setObjectName('imageHeader')
+        view_controls = W.QHBoxLayout(header)
+        view_controls.setContentsMargins(8,4,8,8)
+        view_controls.setSpacing(8)
+        title = W.QLabel('Slide image')
+        title.setObjectName('imageTitle')
+        view_controls.addWidget(title)
+        view_controls.addStretch()
+        self.compare = ToggleSwitch('Compare thresholds')
+        self.compare.setToolTip('Compare two settings on the same WSI with linked zoom and pan')
+        self.compare.toggled.connect(self.set_comparison)
+        view_controls.addWidget(self.compare)
+        view_controls.addSpacing(12)
         view_controls.addWidget(W.QLabel('Zoom'))
         self.zoom_field = NumberField()
+        self.zoom_field.focus_after_enter = self.view
         self.zoom_field.setRange(.1,10000)
         self.zoom_field.setDecimals(1)
         self.zoom_field.setSuffix('%')
@@ -393,13 +525,77 @@ class Tab(W.QWidget):
         self.zoom_field.setEnabled(False)
         self.zoom_field.setAccessibleName('Zoom percentage')
         self.zoom_field.setToolTip('Click an image location, then type a percentage and press Enter to zoom there. 100% is the thumbnail’s native pixel scale, not microscope magnification.')
-        self.zoom_field.editingFinished.connect(lambda:self.view.set_zoom_percentage(self.zoom_field.value()))
+        self.zoom_field.editingFinished.connect(lambda:self.active_view.set_zoom_percentage(self.zoom_field.value()))
         self.view.zoom_changed.connect(self.sync_zoom_percentage)
+        self.view_b.zoom_changed.connect(self.sync_zoom_percentage)
         view_controls.addWidget(self.zoom_field)
-        reset = W.QPushButton('Reset view (F)')
-        reset.clicked.connect(self.view.fit)
+        reset = W.QPushButton('Fit')
+        reset.setToolTip('Fit image to workspace (F)')
+        reset.setAccessibleName('Fit image to workspace')
+        reset.clicked.connect(self.fit_views)
         view_controls.addWidget(reset)
-        self.form.addLayout(view_controls)
+        return header
+
+    def set_active_view(self,view):
+        self.active_view = view
+        self.zoom_field.focus_after_enter = view
+
+    def fit_views(self):
+        self.view.fit()
+        if self.compare.isChecked():
+            self.view_b.fit()
+
+    def sync_views(self,source):
+        if self.syncing_views or not self.compare.isChecked() or self.base is None:
+            return
+        target = self.view_b if source is self.view else self.view
+        if target.item.pixmap().isNull():
+            return
+        self.syncing_views = True
+        try:
+            target.fit_timer.stop()
+            target.auto_fit = source.auto_fit
+            target.zoom_point = source.zoom_point
+            target.setTransform(source.transform())
+            target.centerOn(source.mapToScene(source.viewport().rect().center()))
+            self.sync_zoom_percentage(source.transform().m11()*100)
+        finally:
+            self.syncing_views = False
+
+    def display_base(self,fit=False):
+        self.view.display(self.base,fit)
+        if self.compare.isChecked():
+            self.view_b.display(self.base,fit)
+
+    def set_comparison(self,enabled):
+        center = self.view.mapToScene(self.view.viewport().rect().center())
+        auto_fit = self.view.auto_fit
+        self.view_b.auto_fit = auto_fit
+        self.view_b.fit_timer.stop()
+        if enabled and not self.comparison_initialized:
+            for source,target in [(self.lower,self.lower_b),(self.upper,self.upper_b)]:
+                target.setValue(source.value())
+            self.comparison_initialized = True
+        self.setting_a_label.setVisible(enabled)
+        self.setting_b_group.setVisible(enabled)
+        self.image_frames[1].setVisible(enabled)
+        self.comparison_divider.setVisible(enabled)
+        for header in self.image_headers:
+            header.setVisible(enabled)
+        if enabled and self.base is not None:
+            self.view_b.display(self.base)
+            if self.overlay_b is not None:
+                self.view_b.cache_overlay(self.overlay_b,self.show_overlay.isChecked())
+        if not enabled:
+            self.set_active_view(self.view)
+        def restore_view():
+            if auto_fit:
+                self.fit_views()
+            else:
+                self.view.centerOn(center)
+                self.sync_views(self.view)
+        C.QTimer.singleShot(0,self,restore_view)
+        self.schedule()
 
     def sync_zoom_percentage(self,value):
         self.zoom_field.setEnabled(True)
@@ -460,6 +656,7 @@ class Tab(W.QWidget):
     def toggle_overlay(self,checked):
         ready = self.overlay_revision == self.revision and self.overlay_composite is not None
         self.view.overlay_item.setVisible(checked and ready)
+        self.view_b.overlay_item.setVisible(checked and ready and self.overlay_b is not None)
         self.composite = self.overlay_composite if checked and ready else self.base
 
     def invalidate(self,*args):
@@ -469,11 +666,13 @@ class Tab(W.QWidget):
         self.composite = None
         self.overlay_composite = None
         self.overlay_revision = -1
+        self.overlay_b = None
+        self.cache_key_a = self.cache_key_b = None
         self.revision += 1
         if hasattr(self,'status'):
             self.status.setText('Inputs changed. Build the heatmap to apply them.')
         if self.base is not None:
-            self.view.display(self.base)
+            self.display_base()
 
     def load_study(self,paths):
         """Validate and replace all three inputs together, then build once."""
@@ -495,10 +694,10 @@ class Tab(W.QWidget):
             button.style().polish(button)
             button.update()
         self.invalidate()
-        self.view.display(self.base,True)
+        self.display_base(True)
         index = self.window.tabs.indexOf(self)
         self.window.tabs.setTabText(index,slide_name(paths['base']))
-        self.window.tabs.setTabToolTip(index,paths['base'])
+        self.window.tabs.setTabToolTip(index,slide_name(paths['base'])+'\nClick to copy')
         self.status.setText('3 of 3 inputs loaded')
         self.build()
 
@@ -527,10 +726,10 @@ class Tab(W.QWidget):
             button.update()
             self.invalidate()
             if key=='base':
-                self.view.display(self.base,True)
+                self.display_base(True)
                 index = self.window.tabs.indexOf(self)
                 self.window.tabs.setTabText(index,slide_name(path))
-                self.window.tabs.setTabToolTip(index,path)
+                self.window.tabs.setTabToolTip(index,slide_name(path)+'\nClick to copy')
             self.status.setText(f'{len(self.paths)} of 3 inputs loaded')
             if len(self.paths)==3:
                 self.build()
@@ -576,10 +775,13 @@ class Tab(W.QWidget):
         self.overlay_composite = None
         self.overlay_revision = -1
         self.view.overlay_item.setVisible(False)
+        self.view_b.overlay_item.setVisible(False)
+        self.overlay_b = None
+        self.cache_key_a = self.cache_key_b = None
         try:
             validate_slide_names(self.paths)
         except ValueError as exc:
-            self.view.display(self.base)
+            self.display_base()
             self.error(str(exc))
             return
         if self.base.shape[:2] != self.mask.shape:
@@ -594,10 +796,10 @@ class Tab(W.QWidget):
         self.build_revision = self.input_revision
         mask = self.mask
         def reconstruct_with_qc():
-            distance,raw_blur,distances,labels,skipped = reconstruct(path,shape,int(values[0]),int(values[1]),*values[2:])
+            distance,raw_blur,distances,labels,skipped,nonoverlapping = reconstruct(path,shape,int(values[0]),int(values[1]),*values[2:])
             raw_blur[mask==0] = False
             blur = cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((15,15),np.uint8),iterations=2)>0
-            return distance,blur,distances,labels,skipped
+            return distance,blur,distances,labels,skipped,nonoverlapping
         self.run(reconstruct_with_qc,self.built,'Reconstructing distance map and QC regions')
 
     def built(self,result):
@@ -606,7 +808,7 @@ class Tab(W.QWidget):
             self.busy = False
             self.status.setText('Settings changed during reconstruction. Click Build again.')
             return
-        self.distance,self.blur,self.distances,self.labels,self.skipped = result
+        self.distance,self.blur,self.distances,self.labels,self.skipped,self.nonoverlapping_patches = result
         self.busy = False
         if self.immediate_preview_pending:
             self.preview()
@@ -621,41 +823,94 @@ class Tab(W.QWidget):
         self.immediate_preview_pending = False
         if self.distance is None:
             return
-        lower,upper = self.lower.value(),self.upper.value()
-        if upper < lower:
-            self.status.setText('UT must be at least LT.')
-            self.composite = None
-            return
+        settings = [(self.lower.value(),self.upper.value())]
+        if self.compare.isChecked():
+            settings.append((self.lower_b.value(),self.upper_b.value()))
+        for index,(lower,upper) in enumerate(settings):
+            if upper < lower:
+                side = (' for setting ' + ('A' if index == 0 else 'B')) if self.compare.isChecked() else ''
+                self.status.setText('UT must be at least LT' + side + '.')
+                self.composite = None
+                return
         rev = self.revision
         opacity = self.opacity.value()
-        self.run(lambda:(rev,render(self.base,self.mask,self.distance,self.blur,lower,upper,opacity)),self.rendered,'Rendering heatmap')
+        keys = [(self.input_revision,lower,upper,opacity) for lower,upper in settings]
+        cached = [(self.cache_key_a,self.overlay_composite),(self.cache_key_b,self.overlay_b)]
+        base,mask,distance,blur = self.base,self.mask,self.distance,self.blur
+        def render_settings():
+            images = []
+            for index,((lower,upper),key) in enumerate(zip(settings,keys)):
+                cached_key,array = cached[index]
+                if key != cached_key or array is None:
+                    # Identical A/B settings can share the same rendered array.
+                    array = images[0] if index == 1 and key == keys[0] else render(base,mask,distance,blur,lower,upper,opacity)
+                images.append(array)
+            return rev,(images,keys)
+        stage = 'Rendering comparison heatmaps' if len(settings) == 2 else 'Rendering heatmap'
+        self.run(render_settings,self.rendered,stage)
+
+    def anomaly_percentage(self,lower,upper):
+        valid = self.distances[self.labels==0]
+        return 100*np.mean(scores(valid,lower,upper)>ANOMALY_CUTOFF) if len(valid) else None
+
+    def update_results(self):
+        def percentage(lower,upper):
+            value = self.anomaly_percentage(lower,upper)
+            return f'{value:.3f}%' if value is not None else 'N/A'
+        pct_a = percentage(self.lower.value(),self.upper.value())
+        text = f'Non-overlapping patches: {self.nonoverlapping_patches:,}'
+        if self.compare.isChecked():
+            pct_b = percentage(self.lower_b.value(),self.upper_b.value())
+            text += f'\n\nAnomaly percentage\nSetting A: {pct_a}\nSetting B: {pct_b}'
+        else:
+            text += f'\nAnomaly Percentage: {pct_a}'
+        self.status.setText(text)
+        self.status.setToolTip(f'224 x 224 patches from a fixed non-overlapping CSV subgrid (every second row and column, starting at 1_1).\n{len(self.distances):,} total CSV patches; {self.skipped:,} border patches skipped.\nAnomaly percentage uses all label-0 CSV patches for each setting.')
 
     def rendered(self,result):
         self.busy = False
         self.finish_processing()
-        rev,array = result
+        rev,payload = result
         if rev != self.revision:
             if self.immediate_preview_pending:
                 self.preview()
             else:
                 self.timer.start()
             return
-        self.overlay_composite = array
+        images,keys = payload
+        previous_a = self.overlay_composite
+        self.overlay_composite = images[0]
+        self.cache_key_a = keys[0]
         self.overlay_revision = rev
-        self.view.cache_overlay(array,self.show_overlay.isChecked())
-        self.composite = array if self.show_overlay.isChecked() else self.base
-        valid = self.distances[self.labels==0]
-        pct = f'{100*np.mean(scores(valid,self.lower.value(),self.upper.value())>ANOMALY_CUTOFF):.3f}%' if len(valid) else 'N/A'
-        self.status.setText(f'Number of Patches: {len(self.distances):,}\nAnomaly Percentage: {pct}')
-        self.status.setToolTip(f'{self.skipped:,} border patches skipped (pipeline rule).')
+        if images[0] is not previous_a or self.view.overlay_item.pixmap().isNull():
+            self.view.cache_overlay(images[0],self.show_overlay.isChecked())
+        else:
+            self.view.overlay_item.setVisible(self.show_overlay.isChecked())
+        if len(images) == 2:
+            previous_b = self.overlay_b
+            self.overlay_b = images[1]
+            self.cache_key_b = keys[1]
+            if images[1] is not previous_b or self.view_b.overlay_item.pixmap().isNull():
+                self.view_b.cache_overlay(images[1],self.show_overlay.isChecked())
+            else:
+                self.view_b.overlay_item.setVisible(self.show_overlay.isChecked())
+        self.composite = images[0] if self.show_overlay.isChecked() else self.base
+        for label,details,key in zip(self.image_labels,self.image_details,keys):
+            name = 'A' if label is self.image_labels[0] else 'B'
+            label.setText(f'Setting {name}')
+            details.setText(f'Lower threshold: {key[1]:g}   |   Upper threshold: {key[2]:g}')
+        self.update_results()
 
     def save(self):
         if (self.busy or self.timer.isActive() or self.composite is None
-                or (self.show_overlay.isChecked() and self.overlay_revision != self.revision)):
+                or (self.show_overlay.isChecked() and self.overlay_revision != self.revision)
+                or (self.compare.isChecked() and (self.overlay_b is None or self.overlay_revision != self.revision))):
             self.status.setText('Wait for a valid heatmap preview before saving.')
             return
         study = slide_name(self.paths.get('base','visualization'))
         suggested = f'{study}_LT{self.lower.value():g}_UT{self.upper.value():g}.png'
+        if self.compare.isChecked():
+            suggested = f'{study}_A_LT{self.lower.value():g}_UT{self.upper.value():g}_B_LT{self.lower_b.value():g}_UT{self.upper_b.value():g}.png'
         path,_ = W.QFileDialog.getSaveFileName(self,'Save full visualization',suggested,'PNG (*.png)')
         if path:
             try:
@@ -675,14 +930,25 @@ class Tab(W.QWidget):
                     anomaly_percentage='' if anomaly is None else round(anomaly,6),
                     overlay_visible=self.show_overlay.isChecked(),
                     overlay_opacity=self.opacity.value(),
-                    number_of_patches=len(self.distances),
+                    number_of_patches=self.nonoverlapping_patches,
+                    total_csv_patches=len(self.distances),
+                    patch_count_method='non-overlapping CSV subgrid anchored at 1_1; grid step 2',
                     skipped_border_patches=self.skipped,
                     **{key.lower().replace(' ','_'):value for key,value in MAPPING_PARAMETERS.items()},
                 )
+                if self.compare.isChecked():
+                    anomaly_b = self.anomaly_percentage(self.lower_b.value(),self.upper_b.value())
+                    metadata.update(comparison_layout='Setting A left; Setting B right',
+                                    lower_threshold_b=self.lower_b.value(),upper_threshold_b=self.upper_b.value(),
+                                    anomaly_percentage_b='' if anomaly_b is None else round(anomaly_b,6))
                 png_info = PngInfo()
                 for key,value in metadata.items():
                     png_info.add_text(key,str(value))
-                Image.fromarray(self.composite).save(path,format='PNG',pnginfo=png_info)
+                output = self.composite
+                if self.compare.isChecked():
+                    other = self.overlay_b if self.show_overlay.isChecked() else self.base
+                    output = np.concatenate((self.composite,other),axis=1)
+                Image.fromarray(output).save(path,format='PNG',pnginfo=png_info)
                 metadata_path = str(Path(path).with_name(Path(path).stem+'_metadata.csv'))
                 with open(metadata_path,'w',newline='',encoding='utf-8') as handle:
                     writer = csv.DictWriter(handle,fieldnames=metadata.keys())
@@ -693,6 +959,201 @@ class Tab(W.QWidget):
                 self.error('Could not save visualization: ' + str(exc))
 
 
+class WsiTabBar(W.QTabBar):
+    def __init__(self,window):
+        super().__init__()
+        self.window = window
+        self.setMouseTracking(True)
+        self.hovered_tab = -1
+        self.hover_amount = 0.
+        self.hover_animation = C.QVariantAnimation(self)
+        self.hover_animation.setDuration(150)
+        self.hover_animation.valueChanged.connect(self.animate_hover)
+
+    def animate_hover(self,value):
+        self.hover_amount = float(value)
+        self.update()
+
+    def mouseMoveEvent(self,event):
+        index = self.tabAt(event.position().toPoint())
+        tab = self.window.tabs.widget(index)
+        if tab is None or not tab.paths.get('base'):
+            index = -1
+        if index != self.hovered_tab or (index >= 0 and self.hover_animation.endValue() == 0.):
+            self.hover_animation.stop()
+            self.hovered_tab = index
+            self.hover_amount = 0.
+            self.hover_animation.setStartValue(0.)
+            self.hover_animation.setEndValue(1. if index >= 0 else 0.)
+            self.hover_animation.start()
+        self.setCursor(C.Qt.PointingHandCursor if index >= 0 else C.Qt.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self,event):
+        self.hover_animation.stop()
+        self.hover_animation.setStartValue(self.hover_amount)
+        self.hover_animation.setEndValue(0.)
+        self.hover_animation.start()
+        self.unsetCursor()
+        super().leaveEvent(event)
+
+    def paintEvent(self,event):
+        painter = W.QStylePainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        for index in range(self.count()):
+            option = W.QStyleOptionTab()
+            self.initStyleOption(option,index)
+            painter.drawControl(W.QStyle.CE_TabBarTabShape,option)
+            # Keep names left-aligned independently of their length or selection.
+            text_rect = self.tabRect(index).adjusted(14,0,-14,0)
+            close_slot = self.tabButton(index,W.QTabBar.RightSide)
+            if close_slot is not None:
+                text_rect.setRight(close_slot.geometry().left()-8)
+            text = self.fontMetrics().elidedText(self.tabText(index),C.Qt.ElideMiddle,max(0,text_rect.width()))
+            painter.setPen(G.QColor('#242424' if index == self.currentIndex() else '#666666'))
+            painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,text)
+        if self.hovered_tab < 0 or not self.hover_amount:
+            painter.end()
+            return
+        rect = self.tabRect(self.hovered_tab).adjusted(14,0,-22,-4)
+        color = G.QColor('#707070')
+        color.setAlphaF(self.hover_amount)
+        painter.setPen(G.QPen(color,2,C.Qt.SolidLine,C.Qt.RoundCap))
+        half_width = rect.width() * self.hover_amount / 2
+        center = rect.center().x()
+        painter.drawLine(C.QPointF(center-half_width,rect.bottom()),C.QPointF(center+half_width,rect.bottom()))
+        painter.end()
+
+
+class CopyNotice(W.QLabel):
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.setObjectName('copyNotice')
+        self.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+        self.setTextFormat(C.Qt.PlainText)
+        self.opacity = W.QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self.opacity)
+        self.animation = C.QPropertyAnimation(self.opacity,b'opacity',self)
+        self.animation.setDuration(150)
+        self.animation.finished.connect(self.finish_animation)
+        self.timer = C.QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(lambda:self.fade_to(0.))
+        self.hide()
+
+    def fade_to(self,value):
+        self.animation.stop()
+        self.animation.setStartValue(self.opacity.opacity())
+        self.animation.setEndValue(value)
+        self.animation.start()
+
+    def finish_animation(self):
+        if self.opacity.opacity() == 0:
+            self.hide()
+
+    def reposition(self):
+        parent = self.parentWidget()
+        self.move(max(0,(parent.width()-self.width())//2),max(0,parent.height()-self.height()-24))
+
+    def notify(self,message):
+        self.setText(message)
+        self.adjustSize()
+        self.reposition()
+        if self.isHidden():
+            self.opacity.setOpacity(0.)
+        self.show()
+        self.raise_()
+        self.fade_to(1.)
+        self.timer.start(1800)
+
+
+class KeyboardHelpDialog(W.QDialog):
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.setObjectName('keyboardHelp')
+        self.setWindowTitle('Keyboard shortcuts')
+        self.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
+        self.setMinimumWidth(720)
+        self.resize(1000,540)
+        layout = W.QVBoxLayout(self)
+        layout.setContentsMargins(24,20,24,20)
+        layout.setSpacing(10)
+        title = W.QLabel('Keyboard shortcuts')
+        title.setObjectName('helpTitle')
+        layout.addWidget(title)
+        subtitle = W.QLabel('Quick controls for your slide workspace')
+        subtitle.setObjectName('helpMuted')
+        layout.addWidget(subtitle)
+        scroll = W.QScrollArea()
+        scroll.setObjectName('helpScroll')
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
+        content = W.QWidget()
+        groups = W.QGridLayout(content)
+        groups.setContentsMargins(0,0,8,0)
+        groups.setHorizontalSpacing(30)
+        groups.setVerticalSpacing(20)
+        groups.setColumnStretch(0,1)
+        groups.setColumnStretch(1,1)
+        sections = [
+            ('Heatmap',[
+                ('L / Shift + L','Lower threshold: decrease / increase by 1'),
+                ('U / Shift + U','Upper threshold: decrease / increase by 1'),
+                ('H','Show / hide overlay'),
+                ('Shift + < / >','Opacity: decrease / increase by 5 percentage points'),
+            ]),
+            ('Image navigation',[
+                ('Ctrl + scroll','Zoom in / out'),
+                ('Scroll / drag','Pan without changing zoom'),
+                ('Shift + scroll','Pan horizontally'),
+                ('F','Fit image to workspace'),
+            ]),
+            ('Tabs',[
+                ('Ctrl + T / Ctrl + W','New tab / close current tab'),
+                ('Ctrl + Tab','Next tab'),
+                ('Ctrl + Shift + Tab','Previous tab'),
+            ]),
+        ]
+        if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+            sections.append(('Dev preview',[('R','Refresh preview')]))
+        for section_index,(heading,rows) in enumerate(sections):
+            group = W.QVBoxLayout()
+            group.setSpacing(8)
+            label = W.QLabel(heading.upper())
+            label.setObjectName('helpSection')
+            group.addWidget(label)
+            grid = W.QGridLayout()
+            grid.setHorizontalSpacing(16)
+            grid.setVerticalSpacing(6)
+            grid.setColumnStretch(1,1)
+            for row,(keys,description) in enumerate(rows):
+                key = W.QLabel(keys)
+                key.setObjectName('shortcutKey')
+                key.setAlignment(C.Qt.AlignCenter)
+                key.setFixedWidth(160)
+                action = W.QLabel(description)
+                action.setWordWrap(True)
+                grid.addWidget(key,row,0)
+                grid.addWidget(action,row,1)
+            group.addLayout(grid)
+            groups.addLayout(group,section_index//2,section_index%2,C.Qt.AlignTop)
+        groups.setRowStretch(2,1)
+        scroll.setWidget(content)
+        layout.addWidget(scroll,1)
+        note = W.QLabel('Click the image before using letter shortcuts. Text and number fields keep normal typing. Shift + < / > also works with Shift + comma / period.')
+        note.setObjectName('helpNote')
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        buttons = W.QDialogButtonBox(W.QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        screen = self.screen()
+        if screen:
+            available = screen.availableGeometry()
+            self.setMinimumWidth(min(720,available.width()-80))
+            self.resize(min(self.width(),available.width()-80),min(self.height(),available.height()-80))
+
+
 class Window(W.QMainWindow):
     def __init__(self):
         super().__init__()
@@ -701,11 +1162,13 @@ class Window(W.QMainWindow):
         self.resize(1400,940)
         self.setStyleSheet(STYLE)
         self.tabs = W.QTabWidget()
+        self.tabs.setTabBar(WsiTabBar(self))
         self.tabs.setDocumentMode(True)
         self.tabs.setMovable(True)
         self.tabs.setTabsClosable(False)
         self.tabs.tabBar().setElideMode(C.Qt.ElideMiddle)
         self.tabs.tabBar().setDrawBase(False)
+        self.tabs.tabBarClicked.connect(self.copy_tab_name)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self.update_tab_close_buttons)
         self.tabs.tabBar().tabMoved.connect(self.update_tab_close_buttons)
@@ -733,17 +1196,14 @@ class Window(W.QMainWindow):
             refresh = bar.addAction('Refresh preview')
             refresh.setToolTip('Restart with the latest source code. Open inputs and settings will reset.')
             refresh.triggered.connect(self.refresh_preview)
+        self.copy_notice = CopyNotice(self)
         self.add()
         W.QApplication.instance().installEventFilter(self)
 
     def add(self):
         tab = Tab(self)
         index = self.tabs.addTab(tab,'New WSI')
-        # Keep border clearance independent of the compact tab width in the theme.
-        # Matching side slots center titles when the close icon is hidden.
-        title_inset = W.QWidget(self.tabs)
-        title_inset.setFixedSize(34,22)
-        self.tabs.tabBar().setTabButton(index,W.QTabBar.LeftSide,title_inset)
+        # Reserve the same close area on every tab, including inactive ones.
         close_slot = W.QWidget(self.tabs)
         close_slot.setFixedSize(34,22)
         close_layout = W.QHBoxLayout(close_slot)
@@ -770,6 +1230,19 @@ class Window(W.QMainWindow):
         self.tabs.tabBar().setTabButton(index,W.QTabBar.RightSide,close_slot)
         self.tabs.setCurrentIndex(index)
         self.update_tab_close_buttons()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,'copy_notice'):
+            self.copy_notice.reposition()
+
+    def copy_tab_name(self,index):
+        tab = self.tabs.widget(index)
+        if tab is not None and tab.paths.get('base'):
+            name = slide_name(tab.paths['base'])
+            clipboard = W.QApplication.clipboard()
+            clipboard.setText(name)
+            self.copy_notice.notify('WSI name copied' if clipboard.text() == name else 'Could not copy WSI name')
 
     def update_tab_close_buttons(self,*args):
         for index in range(self.tabs.count()):
@@ -817,12 +1290,13 @@ class Window(W.QMainWindow):
                 self.refresh_preview()
             return True
         if key in (C.Qt.Key_L,C.Qt.Key_U):
-            spin = tab.lower if key==C.Qt.Key_L else tab.upper
+            controls = (tab.lower_b,tab.upper_b) if tab.compare.isChecked() and tab.active_view is tab.view_b else (tab.lower,tab.upper)
+            spin = controls[0] if key==C.Qt.Key_L else controls[1]
             spin.setValue(spin.value()+KEYBOARD_STEP*(1 if shift else -1)); return True
         if key==C.Qt.Key_H:
             tab.show_overlay.toggle(); return True
         if key==C.Qt.Key_F:
-            tab.view.fit(); return True
+            tab.fit_views(); return True
         return False
 
     def save_visualization(self):
@@ -837,14 +1311,19 @@ class Window(W.QMainWindow):
         rows=[]
         for index in range(self.tabs.count()):
             tab=self.tabs.widget(index)
-            rows.append(dict(base=tab.paths.get('base',''),mask=tab.paths.get('mask',''),mapping=tab.paths.get('csv',''),LT=tab.lower.value(),UT=tab.upper.value(),cutoff=ANOMALY_CUTOFF,opacity=tab.opacity.value(),**MAPPING_PARAMETERS))
+            settings = [('A',tab.lower,tab.upper)]
+            if tab.compare.isChecked():
+                settings.append(('B',tab.lower_b,tab.upper_b))
+            for name,lower,upper in settings:
+                rows.append(dict(base=tab.paths.get('base',''),mask=tab.paths.get('mask',''),mapping=tab.paths.get('csv',''),setting=name,LT=lower.value(),UT=upper.value(),cutoff=ANOMALY_CUTOFF,opacity=tab.opacity.value(),**MAPPING_PARAMETERS))
         if rows:
             with open(path,'w',newline='',encoding='utf-8') as handle:
                 writer=csv.DictWriter(handle,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
 
     def help(self):
-        preview_shortcut = 'R / r: refresh development source preview\n' if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False) else ''
-        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1\nH / h: show / hide overlay\nShift + < / >: decrease / increase opacity by 5 percentage points\n' + preview_shortcut + 'F: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
+        dialog = KeyboardHelpDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def refresh_preview(self):
         if not APP_VERSION.endswith('-dev') or getattr(sys,'frozen',False):
@@ -882,15 +1361,60 @@ class Window(W.QMainWindow):
             tab.error('Could not load preview sample: ' + str(exc))
 
     def about(self):
-        dialog = W.QMessageBox(self)
+        dialog = W.QDialog(self)
+        dialog.setObjectName('aboutDialog')
         dialog.setWindowTitle('About ' + APP_NAME)
         dialog.setWindowIcon(self.windowIcon())
-        dialog.setIconPixmap(self.windowIcon().pixmap(72,72))
-        dialog.setText(f'<b>{APP_NAME}</b><br>Version {APP_VERSION}')
-        dialog.setInformativeText('Interactive reconstruction, threshold exploration and export of WSI anomaly heatmaps.\n\n'
-                                  'Inputs: base thumbnail, tissue mask and mapping CSV.')
-        dialog.setStandardButtons(W.QMessageBox.Ok)
+        dialog.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
+        layout = W.QVBoxLayout(dialog)
+        layout.setContentsMargins(24,24,24,20)
+        layout.setSpacing(18)
+        header = W.QHBoxLayout()
+        header.setSpacing(18)
+        icon = W.QLabel()
+        icon.setPixmap(self.windowIcon().pixmap(64,64))
+        icon.setFixedSize(64,64)
+        header.addWidget(icon,0,C.Qt.AlignTop)
+        identity = W.QVBoxLayout()
+        identity.setSpacing(8)
+        title = W.QLabel(APP_NAME)
+        title.setObjectName('aboutTitle')
+        title.setWordWrap(True)
+        identity.addWidget(title)
+        version_row = W.QHBoxLayout()
+        version = W.QLabel('Version ' + APP_VERSION)
+        version.setObjectName('version')
+        version_row.addWidget(version)
+        version_row.addStretch()
+        identity.addLayout(version_row)
+        header.addLayout(identity,1)
+        layout.addLayout(header)
+        divider = W.QFrame()
+        divider.setObjectName('aboutDivider')
+        divider.setFixedHeight(1)
+        layout.addWidget(divider)
+        description = W.QLabel('Explore WSI anomaly heatmaps, adjust thresholds and export visualizations with their analysis settings.')
+        description.setObjectName('aboutDescription')
+        description.setWordWrap(True)
+        layout.addWidget(description)
+        inputs = W.QVBoxLayout()
+        inputs.setSpacing(6)
+        heading = W.QLabel('REQUIRED INPUTS')
+        heading.setObjectName('helpSection')
+        inputs.addWidget(heading)
+        files = W.QLabel('Base thumbnail  |  Tissue mask  |  Mapping CSV')
+        files.setWordWrap(True)
+        inputs.addWidget(files)
+        layout.addLayout(inputs)
+        buttons = W.QDialogButtonBox(W.QDialogButtonBox.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        screen = dialog.screen()
+        width = min(640,screen.availableGeometry().width()-80) if screen else 640
+        dialog.setFixedWidth(width)
+        dialog.adjustSize()
         dialog.exec()
+        dialog.deleteLater()
 
     def closeEvent(self,event):
         if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
