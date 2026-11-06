@@ -213,5 +213,23 @@ with patch.object(W.QMessageBox,'warning'):
     tab.processing_timer.start()
     tab.error('Test processing error')
     assert not tab.processing_timer.isActive() and tab.processing_bar.isHidden()
+with patch.object(C.QProcess,'startDetached',return_value=(True,123)) as restart, patch.object(window,'close') as close_preview:
+    window.refresh_preview()
+    restart.assert_called_once()
+    close_preview.assert_called_once()
+with patch.object(C.QProcess,'startDetached',return_value=(False,0)), patch.object(window,'close') as close_preview, patch.object(W.QMessageBox,'warning') as warning:
+    window.refresh_preview()
+    close_preview.assert_not_called()
+    warning.assert_called_once()
+with patch('viewer.APP_VERSION','0.2.0'), patch.object(C.QProcess,'startDetached') as restart:
+    window.refresh_preview()
+    restart.assert_not_called()
+with patch.object(C.QProcess,'startDetached') as restart, patch.object(W.QMessageBox,'information') as info:
+    tab.busy=True
+    window.refresh_preview()
+    restart.assert_not_called()
+    info.assert_called_once()
+    tab.busy=False
+print('PASS: dev refresh restarts safely, handles launch failure, and respects stable/busy guards')
 window.close()
 print('PASS: GUI creation, linked thresholds, independent UT, overlay shortcut, independent tabs, typing guard')

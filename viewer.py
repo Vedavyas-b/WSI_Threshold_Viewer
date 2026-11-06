@@ -756,6 +756,10 @@ class Window(W.QMainWindow):
         for title,callback in [('New WSI tab',self.add),('Export settings CSV',self.export),('Keyboard help',self.help),('About',self.about)]:
             action = bar.addAction(title)
             action.triggered.connect(callback)
+        if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+            refresh = bar.addAction('Refresh preview')
+            refresh.setToolTip('Restart with the latest source code. Open inputs and settings will reset.')
+            refresh.triggered.connect(self.refresh_preview)
         self.add()
         W.QApplication.instance().installEventFilter(self)
 
@@ -846,6 +850,19 @@ class Window(W.QMainWindow):
 
     def help(self):
         W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nH / h: show / hide overlay\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using threshold shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
+
+    def refresh_preview(self):
+        if not APP_VERSION.endswith('-dev') or getattr(sys,'frozen',False):
+            return
+        if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
+            W.QMessageBox.information(self,'Please wait','Image processing is still running. Refresh after it finishes.')
+            return
+        source = Path(__file__).resolve()
+        started,_ = C.QProcess.startDetached(sys.executable,[str(source)],str(source.parent))
+        if started:
+            self.close()
+        else:
+            W.QMessageBox.warning(self,'Refresh preview','Could not restart the preview. Open Start_Viewer.bat to try again.')
 
     def about(self):
         dialog = W.QMessageBox(self)
