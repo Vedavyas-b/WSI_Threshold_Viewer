@@ -174,6 +174,11 @@ class View(W.QGraphicsView):
         self.fitInView(self.item,C.Qt.KeepAspectRatio)
 
     def wheelEvent(self,event):
+        # Consume ordinary scrolling so accidental wheel gestures cannot zoom
+        # or move the image. Zoom requires an explicit Ctrl modifier.
+        if not (event.modifiers() & C.Qt.ControlModifier) or event.angleDelta().y() == 0:
+            event.accept()
+            return
         factor = 1.2 if event.angleDelta().y()>0 else 1/1.2
         if .001 < self.transform().m11()*factor < 100:
             self.scale(factor,factor)
@@ -640,7 +645,7 @@ class Window(W.QMainWindow):
                 writer=csv.DictWriter(handle,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
 
     def help(self):
-        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nSpace: show / hide overlay\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using threshold shortcuts. They do not intercept text entry. Mouse wheel zooms; drag to pan.')
+        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nSpace: show / hide overlay\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using threshold shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms; drag to pan. Ordinary wheel scrolling over the image does nothing.')
 
     def about(self):
         dialog = W.QMessageBox(self)
