@@ -201,9 +201,9 @@ class View(W.QGraphicsView):
             painter.setPen(G.QColor('#666666'))
             painter.setFont(G.QFont('Segoe UI',18))
             rect = self.viewport().rect()
-            painter.drawText(rect.adjusted(20,-25,-20,-25),C.Qt.AlignCenter,'Your slide workspace')
+            painter.drawText(rect.adjusted(20,-18,-20,-18),C.Qt.AlignCenter,'Your slide workspace')
             painter.setFont(G.QFont('Segoe UI',11))
-            painter.drawText(rect.adjusted(20,35,-20,35),C.Qt.AlignCenter,'Load a base image, tissue mask and mapping CSV to begin.')
+            painter.drawText(rect.adjusted(20,18,-20,18),C.Qt.AlignCenter,'Load a base image, tissue mask and mapping CSV to begin.')
             painter.end()
 
     def display(self, array, fit=False):
