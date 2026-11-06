@@ -4,7 +4,7 @@ Current development version: **0.2.0-dev**. The toolbar and **About** dialog dis
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files.
 
-The development source preview includes **Refresh preview** in the toolbar. It restarts the preview to load saved code changes and resets open inputs and settings. Wait for processing to finish before refreshing. This action is excluded from stable versions and packaged executables.
+The development source preview includes **Refresh preview** in the toolbar. It restarts the preview to load saved code changes, preserving window size, position and maximized state. Open inputs and settings reset. Wait for processing to finish before refreshing. This action is excluded from stable versions and packaged executables.
 
 Each tab holds one WSI. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base and mask dimensions must match. Raw SVS reading is not included in this version.
 

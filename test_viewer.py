@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtWidgets as W, QtCore as C, QtTest
 from engine import reconstruct, scores, render
-from viewer import APP_VERSION, Window, discover_studies, validate_slide_names
+from viewer import APP_VERSION, Window, discover_studies, show_preview_window, validate_slide_names
 from unittest.mock import patch
 from PIL import Image
 
@@ -216,6 +216,9 @@ with patch.object(W.QMessageBox,'warning'):
 with patch.object(C.QProcess,'startDetached',return_value=(True,123)) as restart, patch.object(window,'close') as close_preview:
     window.refresh_preview()
     restart.assert_called_once()
+    args=restart.call_args.args[1]
+    assert args[1]=='--preview-geometry'
+    assert C.QByteArray.fromBase64(args[2].encode('ascii'))==window.saveGeometry()
     close_preview.assert_called_once()
 with patch.object(C.QProcess,'startDetached',return_value=(False,0)), patch.object(window,'close') as close_preview, patch.object(W.QMessageBox,'warning') as warning:
     window.refresh_preview()
@@ -231,5 +234,24 @@ with patch.object(C.QProcess,'startDetached') as restart, patch.object(W.QMessag
     info.assert_called_once()
     tab.busy=False
 print('PASS: dev refresh restarts safely, handles launch failure, and respects stable/busy guards')
+for maximized in (False,True):
+    original=W.QMainWindow()
+    original.setGeometry(40,50,500,400)
+    if maximized:
+        original.showMaximized()
+    else:
+        original.show()
+    app.processEvents()
+    encoded=bytes(original.saveGeometry().toBase64()).decode('ascii')
+    restored=W.QMainWindow()
+    show_preview_window(restored,encoded)
+    app.processEvents()
+    assert restored.isMaximized()==maximized
+    if not maximized:
+        assert restored.size()==original.size()
+        assert restored.pos()==original.pos()
+    original.close()
+    restored.close()
+print('PASS: refresh restores normal window geometry and maximized state')
 window.close()
 print('PASS: GUI creation, linked thresholds, independent UT, overlay shortcut, independent tabs, typing guard')

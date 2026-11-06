@@ -1,5 +1,6 @@
 import csv
 import sys
+import argparse
 from datetime import datetime
 from pathlib import Path
 import numpy as np
@@ -29,6 +30,15 @@ def resource_path(relative_path):
     """Resolve bundled assets in both source previews and PyInstaller builds."""
     root = Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
     return root/relative_path
+
+
+def show_preview_window(window,geometry=None):
+    if geometry and APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+        window.restoreGeometry(C.QByteArray.fromBase64(geometry.encode('ascii')))
+    if window.isMaximized():
+        window.showMaximized()
+    else:
+        window.show()
 
 
 def slide_name(path):
@@ -858,7 +868,8 @@ class Window(W.QMainWindow):
             W.QMessageBox.information(self,'Please wait','Image processing is still running. Refresh after it finishes.')
             return
         source = Path(__file__).resolve()
-        started,_ = C.QProcess.startDetached(sys.executable,[str(source)],str(source.parent))
+        geometry = bytes(self.saveGeometry().toBase64()).decode('ascii')
+        started,_ = C.QProcess.startDetached(sys.executable,[str(source),'--preview-geometry',geometry],str(source.parent))
         if started:
             self.close()
         else:
@@ -884,11 +895,14 @@ class Window(W.QMainWindow):
 
 
 if __name__=='__main__':
-    app=W.QApplication(sys.argv)
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--preview-geometry')
+    preview_options,qt_args = parser.parse_known_args(sys.argv[1:])
+    app=W.QApplication([sys.argv[0],*qt_args])
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setWindowIcon(G.QIcon(str(resource_path('assets/app_icon.png'))))
     app.setStyle('Fusion')
     window=Window()
-    window.show()
+    show_preview_window(window,preview_options.preview_geometry)
     sys.exit(app.exec())
