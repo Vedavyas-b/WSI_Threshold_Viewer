@@ -286,7 +286,7 @@ class Tab(W.QWidget):
         self.job = None
         self.number_blocks = {}
         layout = W.QHBoxLayout(self)
-        layout.setContentsMargins(0,12,0,0)
+        layout.setContentsMargins(0,4,0,0)
         layout.setSpacing(16)
         self.view = View()
         workspace_frame = W.QFrame()
@@ -300,7 +300,7 @@ class Tab(W.QWidget):
         panel.setObjectName('sidebar')
         self.panel_layout = W.QVBoxLayout(panel)
         self.panel_layout.setContentsMargins(14,14,14,14)
-        self.panel_layout.setSpacing(10)
+        self.panel_layout.setSpacing(18)
         scroll = W.QScrollArea()
         scroll.setObjectName('sidebarScroll')
         scroll.setWidgetResizable(True)
@@ -709,7 +709,7 @@ class Window(W.QMainWindow):
         self.tabs.tabCloseRequested.connect(self.close_tab)
         workspace = W.QWidget()
         workspace_layout = W.QVBoxLayout(workspace)
-        workspace_layout.setContentsMargins(16,12,16,16)
+        workspace_layout.setContentsMargins(16,4,16,16)
         workspace_layout.setSpacing(0)
         workspace_layout.addWidget(self.tabs)
         self.setCentralWidget(workspace)
