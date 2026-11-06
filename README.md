@@ -10,7 +10,7 @@ At startup (including after Refresh), the development source preview automatical
 
 Each tab holds one WSI. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base and mask dimensions must match. Raw SVS reading is not included in this version.
 
-Use **Load study folder** to detect matching input sets automatically. If a folder contains more than one complete study, the viewer asks which one to open. A study folder, any one of its three inputs, or all three matching inputs can also be dropped onto the image workspace. The original individual file buttons remain available.
+Use the three individual input buttons to select the base image, tissue mask and mapping CSV. These files can be in separate folders; their WSI names must match.
 
 All studies use fixed internal settings: patch size 224, stride 112, analysis magnification 40, and mask magnification 2.5. These settings have no editable UI controls or experiment JSON loader. Loading all three inputs builds the heatmap automatically; **Build / rebuild heatmap** remains available. A CSV alone cannot establish its coordinate scale. Do not assume that matching dimensions prove slide identity: check the displayed filenames.
 

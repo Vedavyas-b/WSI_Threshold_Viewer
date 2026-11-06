@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtWidgets as W, QtCore as C, QtGui as G, QtTest
 from engine import reconstruct, scores, render
-from viewer import APP_VERSION, Window, discover_studies, show_preview_window, validate_slide_names
+from viewer import APP_VERSION, Window, show_preview_window, validate_slide_names
 from unittest.mock import patch
 from PIL import Image
 
@@ -100,16 +100,6 @@ with tempfile.TemporaryDirectory(prefix='wsi_names_') as folder:
     tab.paths={}
     tab.base=None
 print('PASS: filename matching and rejection before input replacement')
-with tempfile.TemporaryDirectory(prefix='wsi_folder_') as folder:
-    folder=Path(folder)
-    for study in ('study_a','study_b'):
-        Image.fromarray(np.full((16,16,3),180,np.uint8)).save(folder/f'{study}.svs.png')
-        Image.fromarray(np.full((16,16),255,np.uint8)).save(folder/f'{study}.svs_mask.png')
-        (folder/f'{study}.csv').write_text('Imgs,distance,Labels\n1_1.png,700,0\n')
-    studies=discover_studies(folder)
-    assert [identity for identity,paths in studies]==['study_a','study_b']
-    assert all(set(paths)=={'base','mask','csv'} for identity,paths in studies)
-print('PASS: folder discovery finds complete matching studies')
 tab.view.setFocus()
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_L,C.Qt.ShiftModifier)
 assert tab.lower.value()==501

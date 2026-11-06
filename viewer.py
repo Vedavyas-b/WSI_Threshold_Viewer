@@ -21,7 +21,6 @@ MAPPING_PARAMETERS = {
 }
 KEYBOARD_STEP = 1
 ANOMALY_CUTOFF = .25
-IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.tif', '.tiff'}
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
 APP_VERSION = '0.2.0-dev'
 
@@ -67,33 +66,6 @@ def validate_slide_names(paths):
         files = '\n'.join(f'{kind}: {Path(path).name}' for kind,path in paths.items())
         raise ValueError('WSI names must match. Select a base image, tissue mask and CSV '
                          'from the same WSI.\n\n' + files)
-
-
-def classify_input(path):
-    path = Path(path)
-    if path.suffix.lower() == '.csv':
-        return 'csv'
-    if path.suffix.lower() in IMAGE_EXTENSIONS:
-        return 'mask' if slide_name(path).lower().endswith('_mask') else 'base'
-    return None
-
-
-def discover_studies(folder):
-    """Return unambiguous base/mask/CSV groups found directly in a folder."""
-    groups = {}
-    for path in Path(folder).iterdir():
-        if not path.is_file():
-            continue
-        kind = classify_input(path)
-        if kind is None:
-            continue
-        identity = input_slide_id(path,kind)
-        groups.setdefault(identity,{}).setdefault(kind,[]).append(str(path))
-    studies = []
-    for identity, candidates in groups.items():
-        if all(len(candidates.get(kind,[])) == 1 for kind in ('base','mask','csv')):
-            studies.append((identity,{kind:candidates[kind][0] for kind in ('base','mask','csv')}))
-    return sorted(studies,key=lambda item:item[0])
 
 
 def validate_mapping_csv(path):
@@ -190,12 +162,11 @@ class NumberField(W.QDoubleSpinBox):
 
 
 class View(W.QGraphicsView):
-    files_dropped = C.Signal(list)
     zoom_changed = C.Signal(float)
 
     def __init__(self):
         super().__init__()
-        self.setAcceptDrops(True)
+        self.setAcceptDrops(False)
         self.setFrameShape(W.QFrame.NoFrame)
         self.setBackgroundBrush(G.QColor('#e8edf2'))
         self.setScene(W.QGraphicsScene(self))
@@ -232,28 +203,8 @@ class View(W.QGraphicsView):
             rect = self.viewport().rect()
             painter.drawText(rect.adjusted(20,-25,-20,-25),C.Qt.AlignCenter,'Your slide workspace')
             painter.setFont(G.QFont('Segoe UI',11))
-            painter.drawText(rect.adjusted(20,35,-20,35),C.Qt.AlignCenter,'Drop a study folder or load a base image, tissue mask and mapping CSV.')
+            painter.drawText(rect.adjusted(20,35,-20,35),C.Qt.AlignCenter,'Load a base image, tissue mask and mapping CSV to begin.')
             painter.end()
-
-    def dragEnterEvent(self,event):
-        if event.mimeData().hasUrls() and all(url.isLocalFile() for url in event.mimeData().urls()):
-            event.acceptProposedAction()
-        else:
-            super().dragEnterEvent(event)
-
-    def dragMoveEvent(self,event):
-        if event.mimeData().hasUrls() and all(url.isLocalFile() for url in event.mimeData().urls()):
-            event.acceptProposedAction()
-        else:
-            super().dragMoveEvent(event)
-
-    def dropEvent(self,event):
-        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
-        if paths:
-            self.files_dropped.emit(paths)
-            event.acceptProposedAction()
-        else:
-            super().dropEvent(event)
 
     def display(self, array, fit=False):
         self.zoom_point = None
@@ -338,7 +289,6 @@ class Tab(W.QWidget):
         layout.setContentsMargins(0,12,0,0)
         layout.setSpacing(16)
         self.view = View()
-        self.view.files_dropped.connect(self.load_dropped)
         layout.addWidget(self.view,1)
         panel = W.QWidget()
         panel.setObjectName('sidebar')
@@ -353,10 +303,6 @@ class Tab(W.QWidget):
         scroll.setWidget(panel)
         layout.addWidget(scroll)
         self.section('Inputs')
-        folder_button = W.QPushButton('Load study folder')
-        folder_button.clicked.connect(self.load_folder)
-        folder_button.setToolTip('Select a folder containing one or more matching base image, mask and CSV sets.')
-        self.form.addWidget(folder_button)
         self.upload_buttons = {}
         for key,title in [('base','Load base image'),('mask','Load tissue mask'),('csv','Load mapping CSV')]:
             button = W.QPushButton(title)
@@ -527,58 +473,6 @@ class Tab(W.QWidget):
             self.status.setText('Inputs changed. Build the heatmap to apply them.')
         if self.base is not None:
             self.view.display(self.base)
-
-    def load_folder(self):
-        if self.busy:
-            return
-        folder = W.QFileDialog.getExistingDirectory(self,'Select study folder')
-        if folder:
-            self.load_study_folder(folder)
-
-    def load_study_folder(self,folder,preferred_identity=None):
-        try:
-            studies = discover_studies(folder)
-            if preferred_identity is not None:
-                studies = [study for study in studies if study[0] == preferred_identity]
-            if not studies:
-                raise ValueError('No complete study found. The folder must contain a matching base image, '
-                                 'tissue mask ending in _mask, and mapping CSV.')
-            if len(studies) == 1:
-                paths = studies[0][1]
-            else:
-                labels = [Path(paths['base']).name for identity,paths in studies]
-                selected,ok = W.QInputDialog.getItem(self,'Select WSI','Multiple studies found:',labels,0,False)
-                if not ok:
-                    return
-                paths = studies[labels.index(selected)][1]
-            self.load_study(paths)
-        except Exception as exc:
-            self.error(str(exc))
-
-    def load_dropped(self,paths):
-        if self.busy or not paths:
-            return
-        try:
-            if len(paths) == 1 and Path(paths[0]).is_dir():
-                self.load_study_folder(paths[0])
-                return
-            selected = {}
-            for path in paths:
-                kind = classify_input(path)
-                if kind is None or kind in selected:
-                    raise ValueError('Drop one study folder, one study file, or exactly one base image, mask and CSV.')
-                selected[kind] = path
-            if len(selected) == 3:
-                self.load_study(selected)
-                return
-            if len(paths) == 1:
-                kind = next(iter(selected))
-                identity = input_slide_id(paths[0],kind)
-                self.load_study_folder(str(Path(paths[0]).parent),identity)
-                return
-            raise ValueError('Dropped files must include exactly one base image, tissue mask and mapping CSV.')
-        except Exception as exc:
-            self.error(str(exc))
 
     def load_study(self,paths):
         """Validate and replace all three inputs together, then build once."""
