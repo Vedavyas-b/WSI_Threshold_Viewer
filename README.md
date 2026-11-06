@@ -19,7 +19,7 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 | L / Shift+L               | Decrease / increase LT by 1               |
 | U / Shift+U               | Decrease / increase UT by 1 when unlinked |
 | Ctrl+L                    | Link / unlink thresholds                  |
-| Space                     | Toggle overlay                            |
+| H / h                     | Toggle overlay                            |
 | F                         | Fit image                                 |
 | Ctrl+T / Ctrl+W           | New / close tab                           |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab                       |

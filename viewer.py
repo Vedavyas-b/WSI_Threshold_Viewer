@@ -261,7 +261,7 @@ class Tab(W.QWidget):
             self.number_blocks[spin].addWidget(slider)
             self.sliders.append(slider)
         self.opacity = self.number('Overlay opacity',.6,0,1,.05)
-        self.show_overlay = ToggleSwitch('Show overlay (Space)')
+        self.show_overlay = ToggleSwitch('Show overlay (H)')
         self.show_overlay.setChecked(True)
         self.form.addWidget(self.show_overlay)
         self.form.addSpacing(8)
@@ -638,7 +638,7 @@ class Window(W.QMainWindow):
                 return True
             spin = tab.lower if key==C.Qt.Key_L else tab.upper
             spin.setValue(spin.value()+KEYBOARD_STEP*(1 if shift else -1)); return True
-        if key==C.Qt.Key_Space:
+        if key==C.Qt.Key_H:
             tab.show_overlay.toggle(); return True
         if key==C.Qt.Key_F:
             tab.view.fit(); return True
@@ -657,7 +657,7 @@ class Window(W.QMainWindow):
                 writer=csv.DictWriter(handle,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
 
     def help(self):
-        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nSpace: show / hide overlay\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using threshold shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
+        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nH / h: show / hide overlay\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using threshold shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
 
     def about(self):
         dialog = W.QMessageBox(self)
