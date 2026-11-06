@@ -15,6 +15,7 @@ QToolButton#tabClose { background: transparent; border: none; border-radius: 5px
 QToolButton#tabClose:hover { background: #e2e2e2; }
 QToolButton#tabClose:pressed { background: #cccccc; }
 QWidget#sidebar { background: #ffffff; border-radius: 10px; }
+QFrame#imageWorkspace { background: #e8e8e8; border: 1px solid #dedede; border-radius: 12px; }
 QScrollArea#sidebarScroll { border: none; background: transparent; }
 QFrame#section { background: transparent; border: none; }
 QLabel#sectionTitle { color: #707070; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
