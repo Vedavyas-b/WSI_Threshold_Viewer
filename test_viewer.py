@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtWidgets as W, QtCore as C, QtTest
 from engine import reconstruct, scores, render
-from viewer import Window, discover_studies, validate_slide_names
+from viewer import APP_VERSION, Window, discover_studies, validate_slide_names
 from unittest.mock import patch
 from PIL import Image
 
@@ -48,6 +48,8 @@ app=W.QApplication([])
 window=Window()
 window.show()
 app.processEvents()
+assert not window.windowIcon().isNull()
+assert window.findChild(W.QLabel,'version').text()=='v'+APP_VERSION
 tab=window.tabs.currentWidget()
 # Filename matching accepts stacked extensions and the mask suffix, in any order.
 validate_slide_names({'base':'Study.01.SVS.PNG','mask':'study.01.svs_mask.png','csv':'study.01.csv'})
@@ -177,6 +179,7 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
     with metadata_path.open(newline='',encoding='utf-8') as handle:
         metadata=next(csv.DictReader(handle))
     assert metadata['base_image']=='mapping.svs.png'
+    assert metadata['application_version']==APP_VERSION
     assert metadata['lower_threshold']=='610.0' and metadata['upper_threshold']=='950.0'
     assert metadata['overlay_visible']=='False' and metadata['number_of_patches']=='2'
     tab.show_overlay.setChecked(True)
