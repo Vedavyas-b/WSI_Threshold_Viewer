@@ -351,6 +351,20 @@ class Tab(W.QWidget):
         self.status.setTextFormat(C.Qt.PlainText)
         self.status.setWordWrap(True)
         self.form.addWidget(self.status)
+        self.processing_label = W.QLabel()
+        self.processing_label.setWordWrap(True)
+        self.form.addWidget(self.processing_label)
+        self.processing_bar = W.QProgressBar()
+        self.processing_bar.setRange(0,0)
+        self.processing_bar.setTextVisible(False)
+        self.processing_bar.setFixedHeight(6)
+        self.form.addWidget(self.processing_bar)
+        self.processing_label.hide()
+        self.processing_bar.hide()
+        self.processing_clock = C.QElapsedTimer()
+        self.processing_timer = C.QTimer(self)
+        self.processing_timer.setInterval(100)
+        self.processing_timer.timeout.connect(self.update_processing)
         self.section('View and export')
         reset = W.QPushButton('Reset view (F)')
         reset.clicked.connect(self.view.fit)
@@ -545,8 +559,22 @@ class Tab(W.QWidget):
         except Exception as exc:
             self.error(str(exc))
 
-    def run(self,function,callback):
+    def update_processing(self):
+        self.processing_label.setText(f'{self.processing_stage} — {self.processing_clock.elapsed()/1000:.1f} s elapsed')
+
+    def finish_processing(self):
+        self.processing_timer.stop()
+        self.processing_label.hide()
+        self.processing_bar.hide()
+
+    def run(self,function,callback,stage='Processing'):
         self.busy = True
+        self.processing_stage = stage
+        self.processing_clock.start()
+        self.update_processing()
+        self.processing_label.show()
+        self.processing_bar.show()
+        self.processing_timer.start()
         self.job = Job(function)
         self.job.signals.done.connect(callback)
         self.job.signals.error.connect(self.error)
@@ -554,6 +582,7 @@ class Tab(W.QWidget):
 
     def error(self,message):
         self.busy = False
+        self.finish_processing()
         self.status.setText(message)
         W.QMessageBox.warning(self,APP_NAME,message)
 
@@ -584,16 +613,21 @@ class Tab(W.QWidget):
         path,shape = self.paths['csv'],self.mask.shape
         self.status.setText('Reconstructing distance map…')
         self.build_revision = self.input_revision
-        self.run(lambda: reconstruct(path,shape,int(values[0]),int(values[1]),*values[2:]),self.built)
+        mask = self.mask
+        def reconstruct_with_qc():
+            distance,raw_blur,distances,labels,skipped = reconstruct(path,shape,int(values[0]),int(values[1]),*values[2:])
+            raw_blur[mask==0] = False
+            blur = cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((15,15),np.uint8),iterations=2)>0
+            return distance,blur,distances,labels,skipped
+        self.run(reconstruct_with_qc,self.built,'Reconstructing distance map and QC regions')
 
     def built(self,result):
+        self.finish_processing()
         if self.input_revision != self.build_revision:
             self.busy = False
             self.status.setText('Settings changed during reconstruction. Click Build again.')
             return
-        self.distance, raw_blur,self.distances,self.labels,self.skipped = result
-        raw_blur[self.mask==0] = False
-        self.blur = cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((15,15),np.uint8),iterations=2)>0
+        self.distance,self.blur,self.distances,self.labels,self.skipped = result
         self.busy = False
         self.schedule()
 
@@ -610,10 +644,11 @@ class Tab(W.QWidget):
             return
         rev = self.revision
         opacity = self.opacity.value()
-        self.run(lambda:(rev,render(self.base,self.mask,self.distance,self.blur,lower,upper,opacity)),self.rendered)
+        self.run(lambda:(rev,render(self.base,self.mask,self.distance,self.blur,lower,upper,opacity)),self.rendered,'Rendering heatmap')
 
     def rendered(self,result):
         self.busy = False
+        self.finish_processing()
         rev,array = result
         if rev != self.revision:
             self.timer.start()

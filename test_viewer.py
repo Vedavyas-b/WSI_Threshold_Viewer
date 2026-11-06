@@ -125,6 +125,8 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
     tab.mask=np.full((32,32),255,np.uint8)
     tab.paths={'base':'mapping.svs.png','mask':'mapping.svs_mask.png','csv':str(path)}
     tab.build()
+    assert tab.processing_timer.isActive() and not tab.processing_bar.isHidden()
+    assert 'Reconstructing' in tab.processing_label.text()
     tab.lower.setValue(640)  # Threshold edits must not discard an in-flight build.
     deadline=time.monotonic()+15
     while (tab.busy or tab.timer.isActive() or tab.composite is None) and time.monotonic()<deadline:
@@ -132,6 +134,7 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
         QtTest.QTest.qWait(20)
     assert tab.composite is not None,tab.status.text()
     assert not tab.busy
+    assert not tab.processing_timer.isActive() and tab.processing_bar.isHidden()
     assert 'Number of Patches: 2' in tab.status.text()
     tab.lower.setValue(650)
     deadline=time.monotonic()+15
@@ -168,6 +171,8 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
     tab.timer.stop()
     tab.preview()
     assert tab.busy
+    assert 'Rendering heatmap' in tab.processing_label.text()
+    assert not tab.processing_label.isHidden()
     tab.show_overlay.setChecked(False)
     assert tab.composite is tab.base and not tab.view.overlay_item.isVisible()
     deadline=time.monotonic()+15
@@ -201,5 +206,12 @@ while (tab.busy or tab.timer.isActive()) and time.monotonic()<deadline:
     app.processEvents()
     QtTest.QTest.qWait(20)
 assert not tab.busy and not tab.timer.isActive()
+assert not tab.processing_timer.isActive() and tab.processing_bar.isHidden()
+with patch.object(W.QMessageBox,'warning'):
+    tab.processing_label.show()
+    tab.processing_bar.show()
+    tab.processing_timer.start()
+    tab.error('Test processing error')
+    assert not tab.processing_timer.isActive() and tab.processing_bar.isHidden()
 window.close()
 print('PASS: GUI creation, linked thresholds, independent UT, overlay shortcut, independent tabs, typing guard')
