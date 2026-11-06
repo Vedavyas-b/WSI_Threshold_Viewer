@@ -249,6 +249,14 @@ class View(W.QGraphicsView):
         self.fitInView(self.item,C.Qt.KeepAspectRatio)
         self.zoom_changed.emit(self.transform().m11()*100)
 
+    def set_zoom_percentage(self,percentage):
+        if self.item.pixmap().isNull() or not np.isfinite(percentage) or not .1 <= percentage <= 10000:
+            return
+        center = self.mapToScene(self.viewport().rect().center())
+        self.scale(percentage/(self.transform().m11()*100),percentage/(self.transform().m11()*100))
+        self.centerOn(center)
+        self.zoom_changed.emit(self.transform().m11()*100)
+
     def wheelEvent(self,event):
         if not (event.modifiers() & C.Qt.ControlModifier):
             # Touchpads can provide precise pixel deltas in both directions.
@@ -385,10 +393,20 @@ class Tab(W.QWidget):
         self.processing_timer.timeout.connect(self.update_processing)
         self.section('View and export')
         view_controls = W.QHBoxLayout()
-        self.zoom_label = W.QLabel('Zoom —')
-        self.zoom_label.setToolTip('100% shows the loaded thumbnail at its native pixel scale. This is not microscope magnification.')
-        self.view.zoom_changed.connect(lambda value:self.zoom_label.setText(f'Zoom {value:.1f}%'))
-        view_controls.addWidget(self.zoom_label)
+        view_controls.addWidget(W.QLabel('Zoom'))
+        self.zoom_field = NumberField()
+        self.zoom_field.setRange(.1,10000)
+        self.zoom_field.setDecimals(1)
+        self.zoom_field.setSuffix('%')
+        self.zoom_field.setValue(100)
+        self.zoom_field.setFixedWidth(92)
+        self.zoom_field.setKeyboardTracking(False)
+        self.zoom_field.setEnabled(False)
+        self.zoom_field.setAccessibleName('Zoom percentage')
+        self.zoom_field.setToolTip('Type a percentage and press Enter. 100% is the loaded thumbnail’s native pixel scale, not microscope magnification.')
+        self.zoom_field.editingFinished.connect(lambda:self.view.set_zoom_percentage(self.zoom_field.value()))
+        self.view.zoom_changed.connect(self.sync_zoom_percentage)
+        view_controls.addWidget(self.zoom_field)
         reset = W.QPushButton('Reset view (F)')
         reset.clicked.connect(self.view.fit)
         view_controls.addWidget(reset)
@@ -398,6 +416,11 @@ class Tab(W.QWidget):
         self.form.addWidget(save)
         self.panel_layout.addStretch()
         self.thresholds()
+
+    def sync_zoom_percentage(self,value):
+        self.zoom_field.setEnabled(True)
+        blocker = C.QSignalBlocker(self.zoom_field)
+        self.zoom_field.setValue(value)
 
     def section(self,title):
         group = W.QFrame()

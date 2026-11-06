@@ -207,6 +207,16 @@ while (tab.busy or tab.timer.isActive()) and time.monotonic()<deadline:
     QtTest.QTest.qWait(20)
 assert not tab.busy and not tab.timer.isActive()
 assert not tab.processing_timer.isActive() and tab.processing_bar.isHidden()
+for text,percentage in [('125',125),('50',50)]:
+    tab.zoom_field.setFocus()
+    tab.zoom_field.selectAll()
+    QtTest.QTest.keyClicks(tab.zoom_field,text)
+    QtTest.QTest.keyClick(tab.zoom_field,C.Qt.Key_Return)
+    assert abs(tab.view.transform().m11()*100-percentage)<1e-8
+    assert tab.zoom_field.value()==percentage
+tab.view.fit()
+assert abs(tab.zoom_field.value()-tab.view.transform().m11()*100)<=.051
+print('PASS: typed zoom percentage applies on Enter and synchronizes with fit')
 with patch.object(W.QMessageBox,'warning'):
     tab.processing_label.show()
     tab.processing_bar.show()
