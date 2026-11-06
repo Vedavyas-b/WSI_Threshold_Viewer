@@ -229,6 +229,35 @@ while (tab.busy or tab.timer.isActive()) and time.monotonic()<deadline:
     QtTest.QTest.qWait(20)
 assert not tab.busy and not tab.timer.isActive()
 assert not tab.processing_timer.isActive() and tab.processing_bar.isHidden()
+saved_opacity=tab.opacity.value()
+tab.view.setFocus()
+with patch.object(tab,'run') as render_job:
+    QtTest.QTest.keyClick(tab.view,C.Qt.Key_Period,C.Qt.ShiftModifier)
+    render_job.assert_called_once()
+    assert not tab.timer.isActive()
+    revision,array=render_job.call_args.args[0]()
+    assert revision==tab.revision
+    np.testing.assert_array_equal(array,render(tab.base,tab.mask,tab.distance,tab.blur,tab.lower.value(),tab.upper.value(),tab.opacity.value()))
+old_revision=tab.revision
+tab.busy=True
+tab.step_opacity(-1)
+tab.step_opacity(-1)
+assert tab.immediate_preview_pending and not tab.timer.isActive()
+with patch.object(tab,'run') as render_job:
+    tab.rendered((old_revision,tab.base))
+    render_job.assert_called_once()
+    assert not tab.timer.isActive() and not tab.immediate_preview_pending
+    revision,array=render_job.call_args.args[0]()
+    assert revision==tab.revision
+    np.testing.assert_array_equal(array,render(tab.base,tab.mask,tab.distance,tab.blur,tab.lower.value(),tab.upper.value(),tab.opacity.value()))
+tab.opacity.setValue(saved_opacity)
+tab.preview()
+deadline=time.monotonic()+15
+while tab.busy and time.monotonic()<deadline:
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+assert not tab.busy
+print('PASS: opacity shortcut starts immediately and renders latest queued opacity without debounce')
 for text,percentage in [('125',125),('50',50)]:
     tab.zoom_field.setFocus()
     tab.zoom_field.selectAll()

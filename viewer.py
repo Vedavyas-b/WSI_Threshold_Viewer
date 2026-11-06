@@ -317,6 +317,7 @@ class Tab(W.QWidget):
         self.overlay_composite = None
         self.overlay_revision = -1
         self.busy = False
+        self.immediate_preview_pending = False
         self.revision = 0
         self.input_revision = 0
         self.job = None
@@ -500,12 +501,23 @@ class Tab(W.QWidget):
         self.revision += 1
         self.timer.start()
 
+    def step_opacity(self,direction):
+        previous = self.opacity.value()
+        self.opacity.setValue(round(previous+direction*.05,3))
+        if self.opacity.value() == previous:
+            return
+        self.timer.stop()
+        self.immediate_preview_pending = True
+        if not self.busy:
+            self.preview()
+
     def toggle_overlay(self,checked):
         ready = self.overlay_revision == self.revision and self.overlay_composite is not None
         self.view.overlay_item.setVisible(checked and ready)
         self.composite = self.overlay_composite if checked and ready else self.base
 
     def invalidate(self,*args):
+        self.immediate_preview_pending = False
         self.input_revision += 1
         self.distance = None
         self.composite = None
@@ -654,6 +666,7 @@ class Tab(W.QWidget):
 
     def error(self,message):
         self.busy = False
+        self.immediate_preview_pending = False
         self.finish_processing()
         self.status.setText(message)
         W.QMessageBox.warning(self,APP_NAME,message)
@@ -701,12 +714,17 @@ class Tab(W.QWidget):
             return
         self.distance,self.blur,self.distances,self.labels,self.skipped = result
         self.busy = False
-        self.schedule()
+        if self.immediate_preview_pending:
+            self.preview()
+        else:
+            self.schedule()
 
     def preview(self):
         if self.busy:
             self.timer.start()
             return
+        self.timer.stop()
+        self.immediate_preview_pending = False
         if self.distance is None:
             return
         lower,upper = self.lower.value(),self.upper.value()
@@ -723,7 +741,10 @@ class Tab(W.QWidget):
         self.finish_processing()
         rev,array = result
         if rev != self.revision:
-            self.timer.start()
+            if self.immediate_preview_pending:
+                self.preview()
+            else:
+                self.timer.start()
             return
         self.overlay_composite = array
         self.overlay_revision = rev
@@ -885,7 +906,7 @@ class Window(W.QMainWindow):
             return False
         if shift and key in (C.Qt.Key_Less,C.Qt.Key_Greater,C.Qt.Key_Comma,C.Qt.Key_Period):
             direction = -1 if key in (C.Qt.Key_Less,C.Qt.Key_Comma) else 1
-            tab.opacity.setValue(round(tab.opacity.value()+direction*.05,3))
+            tab.step_opacity(direction)
             return True
         if key==C.Qt.Key_R and APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
             if not event.isAutoRepeat():
