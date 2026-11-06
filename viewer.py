@@ -174,9 +174,21 @@ class View(W.QGraphicsView):
         self.fitInView(self.item,C.Qt.KeepAspectRatio)
 
     def wheelEvent(self,event):
-        # Consume ordinary scrolling so accidental wheel gestures cannot zoom
-        # or move the image. Zoom requires an explicit Ctrl modifier.
-        if not (event.modifiers() & C.Qt.ControlModifier) or event.angleDelta().y() == 0:
+        if not (event.modifiers() & C.Qt.ControlModifier):
+            # Touchpads can provide precise pixel deltas in both directions.
+            # Fall back to wheel steps on devices that supply angle deltas.
+            delta = event.pixelDelta()
+            if delta.isNull():
+                angle = event.angleDelta()
+                delta = C.QPoint(round(angle.x()/120*self.horizontalScrollBar().singleStep()*3),
+                                 round(angle.y()/120*self.verticalScrollBar().singleStep()*3))
+            if event.modifiers() & C.Qt.ShiftModifier and delta.x() == 0:
+                delta = C.QPoint(delta.y(),0)
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value()-delta.x())
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value()-delta.y())
+            event.accept()
+            return
+        if event.angleDelta().y() == 0:
             event.accept()
             return
         factor = 1.2 if event.angleDelta().y()>0 else 1/1.2
@@ -645,7 +657,7 @@ class Window(W.QMainWindow):
                 writer=csv.DictWriter(handle,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
 
     def help(self):
-        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nSpace: show / hide overlay\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using threshold shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms; drag to pan. Ordinary wheel scrolling over the image does nothing.')
+        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1 (unlinked)\nCtrl+L: link / unlink\nSpace: show / hide overlay\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using threshold shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
 
     def about(self):
         dialog = W.QMessageBox(self)
