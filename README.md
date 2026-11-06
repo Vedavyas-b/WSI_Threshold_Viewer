@@ -1,39 +1,52 @@
 # WSI Anomaly Heatmap Visualizer
 
-Current version: **0.2.0**. The toolbar and **About** dialog display the version and application identity. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
+Current stable version: **0.3.0**. The toolbar and **About** dialog display the version and application identity. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files.
 
+On the `dev` branch, the development source preview includes **Refresh preview** in the toolbar. It restarts the preview to load saved code changes, preserving window size, position and maximized state. Open inputs and settings reset. Wait for processing to finish before refreshing. This action is excluded from stable versions and packaged executables.
+
+On `dev`, at startup (including after Refresh), the development source preview automatically loads `1ebbf9f3-d427-28d0-d08e-acb971b99668_144927` from the project's `Masks` folder and builds its heatmap. If its three input files are unavailable, the preview remains open for manual loading. Stable versions and packaged executables do not auto-load this sample.
+
 Each tab holds one WSI. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base and mask dimensions must match. Raw SVS reading is not included in this version.
+
+Use the three individual input buttons to select the base image, tissue mask and mapping CSV. These files can be in separate folders; their WSI names must match.
 
 All studies use fixed internal settings: patch size 224, stride 112, analysis magnification 40, and mask magnification 2.5. These settings have no editable UI controls or experiment JSON loader. Loading all three inputs builds the heatmap automatically; **Build / rebuild heatmap** remains available. A CSV alone cannot establish its coordinate scale. Do not assume that matching dimensions prove slide identity: check the displayed filenames.
 
-Thresholds start unlinked at LT=500 and UT=580, so either value can be edited independently. Turn on **Link thresholds** to calculate UT from LT using the editable ratio, which starts at 1.3. Numeric fields accept decimal values; sliders provide coarse adjustment. Press Enter after typing LT or UT to apply it immediately; leaving the field also commits the value. Sliders update live. Changing thresholds recolours the cached map without rerunning inference, including changes made while reconstruction is running.
+Thresholds start at LT=500 and UT=580 and are always edited independently. Numeric fields accept decimal values; sliders provide coarse adjustment. Press Enter after typing LT or UT to apply it immediately; leaving the field also commits the value. Sliders update live. Changing thresholds recolours the cached map without rerunning inference, including changes made while reconstruction is running.
 
 ## Keyboard shortcuts
 
 Click the image first. Threshold shortcuts are suspended while editing text or numbers.
 
-| Shortcut                  | Action                                    |
-| ------------------------- | ----------------------------------------- |
-| L / Shift+L               | Decrease / increase LT by 1               |
-| U / Shift+U               | Decrease / increase UT by 1 when unlinked |
-| Ctrl+L                    | Link / unlink thresholds                  |
-| H / h                     | Toggle overlay                            |
-| F                         | Fit image                                 |
-| Ctrl+T / Ctrl+W           | New / close tab                           |
-| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab                       |
-| Ctrl+wheel                | Zoom                                      |
-| Touchpad scroll / wheel / drag | Pan without changing zoom             |
-| Shift+wheel               | Pan horizontally                          |
+| Shortcut                       | Action                                    |
+| ------------------------------ | ----------------------------------------- |
+| L / Shift+L                    | Decrease / increase LT by 1               |
+| U / Shift+U                    | Decrease / increase UT by 1                |
+| H / h                          | Toggle overlay                            |
+| Shift+< / Shift+>              | Decrease / increase opacity by 5 percentage points (Shift+comma / Shift+period) |
+| R / r (dev only)               | Refresh development source preview        |
+| F                              | Fit image                                 |
+| Ctrl+T / Ctrl+W                | New / close tab                           |
+| Ctrl+Tab / Ctrl+Shift+Tab      | Next / previous tab                       |
+| Ctrl+wheel                     | Zoom                                      |
+| Touchpad scroll / wheel / drag | Pan without changing zoom                 |
+| Shift+wheel                    | Pan horizontally                          |
 
 Overlay visibility switches immediately between cached base and heatmap images, without the threshold debounce or another render. Threshold and opacity changes refresh the cached heatmap in the background, even while the overlay is hidden. A newly requested heatmap must finish rendering before it can be shown.
 
-PNG export saves the full composite at base-image resolution, with the current overlay opacity. Its suggested name includes the study, LT and UT values. Each PNG also contains embedded analysis metadata and is accompanied by a readable `_metadata.csv` containing source filenames, thresholds, opacity, anomaly results and mapping parameters. Settings export writes one row per open tab. Settings are retained while tabs are open, not automatically restored after restart.
+Opacity keyboard shortcuts bypass the 180 ms debounce. If a calculation is already running, the latest requested opacity renders immediately after it finishes, without queuing intermediate shortcut values.
+
+The editable zoom percentage and **Reset view** are at the top of the Heatmap section, above LT and UT. Click a location on the image, then type a zoom value and press Enter or leave the field to zoom with that location centred where image bounds allow. Dragging to pan does not select a new zoom location. Fit clears the selection; without a selection, typed zoom keeps the current view centre. The field also updates on Ctrl+wheel zoom and fit. 100% is the loaded thumbnail's native pixel scale, not the original slide's microscope magnification.
+
+**Save visualization PNG** in the top toolbar exports the active WSI tab's full composite at base-image resolution, with the current overlay opacity. Its suggested name includes the study, LT and UT values. Each PNG also contains embedded analysis metadata and is accompanied by a readable `_metadata.csv` containing source filenames, thresholds, opacity, anomaly results and mapping parameters. Settings export writes one row per open tab. Settings are retained while tabs are open, not automatically restored after restart.
 
 For original inference CSVs, reconstruction follows `knn_ood_multi_input.py`: average overlapping raw distances, treating labels 3/4/5 as zero contributions; skip negative origins; normalize after averaging; use JET, grey blur/QC with a 15x15 closing kernel for two iterations, and transparency outside the tissue mask. Reported anomaly percentage is based on label-0 patches with normalized scores greater than the fixed cutoff of 0.25, not pixel area. The cutoff and mapping settings remain included in settings exports. Overlay opacity remains adjustable. Equal thresholds use a binary cutoff. The previously saved `ood` column is not used for recalculation.
 
 Large slides can consume substantial RAM, especially with several tabs. Close unused tabs to release their arrays. Image loading is synchronous; reconstruction and recolouring run in background workers. New inputs and tab closing are blocked while their worker is running.
+
+During reconstruction and heatmap rendering, the Results panel shows the current operation, elapsed time and an animated activity bar. The bar indicates ongoing work rather than a percentage complete. Blur/QC cleanup also runs in the reconstruction worker to keep the interface responsive.
 
 Verification: `.venv\Scripts\python.exe test_viewer.py`.
 
