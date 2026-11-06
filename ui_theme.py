@@ -8,7 +8,7 @@ QLabel#version { color: #666666; font-size: 11px; padding: 2px 8px; background: 
 QToolButton { background: transparent; border: none; border-radius: 6px; padding: 6px 8px; }
 QToolButton:hover { background: #eeeeee; }
 QTabWidget::pane { border: none; }
-QTabBar::tab { background: #e8e8e8; color: #666666; padding: 9px 8px; margin: 0 6px 0 0; border: 1px solid transparent; border-radius: 7px; min-width: 80px; max-width: 250px; }
+QTabBar::tab { background: #e8e8e8; color: #666666; padding: 9px 8px; margin: 0 6px 0 0; border: 1px solid transparent; border-radius: 7px; min-width: 60px; max-width: 200px; }
 QTabBar::tab:selected { background: #ffffff; color: #242424; border-color: #cccccc; }
 QTabBar::tab:hover { background: #fafafa; }
 QToolButton#tabClose { background: transparent; border: none; border-radius: 5px; padding: 0; }

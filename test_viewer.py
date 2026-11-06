@@ -46,6 +46,15 @@ with tempfile.TemporaryDirectory(prefix='wsi_viewer_test_') as folder:
 
 app=W.QApplication([])
 window=Window()
+refresh_actions=[action for action in window.findChild(W.QToolBar).actions() if action.text()=='Refresh preview']
+assert bool(refresh_actions)==APP_VERSION.endswith('-dev')
+with patch('viewer.APP_VERSION','0.2.0'), patch.object(W.QMessageBox,'information') as help_dialog:
+    window.help()
+    assert 'refresh development' not in help_dialog.call_args.args[2]
+with patch('viewer.APP_VERSION','0.2.0'), patch.object(window,'refresh_preview') as refresh:
+    QtTest.QTest.keyClick(window.tabs.currentWidget().view,C.Qt.Key_R)
+    refresh.assert_not_called()
+
 window.show()
 app.processEvents()
 assert not window.windowIcon().isNull()
@@ -129,7 +138,7 @@ tab.opacity.setValue(1)
 QtTest.QTest.keyClick(tab.view,C.Qt.Key_Greater,C.Qt.ShiftModifier)
 assert tab.opacity.value()==1
 tab.opacity.setValue(opacity)
-with patch.object(window,'refresh_preview') as refresh:
+with patch('viewer.APP_VERSION','0.2.0-dev'), patch.object(window,'refresh_preview') as refresh:
     QtTest.QTest.keyClick(tab.view,C.Qt.Key_R)
     QtTest.QTest.keyClick(tab.view,C.Qt.Key_R,C.Qt.ShiftModifier)
     assert refresh.call_count==2
@@ -318,21 +327,21 @@ with patch.object(W.QMessageBox,'warning'):
     tab.processing_timer.start()
     tab.error('Test processing error')
     assert not tab.processing_timer.isActive() and tab.processing_bar.isHidden()
-with patch.object(C.QProcess,'startDetached',return_value=(True,123)) as restart, patch.object(window,'close') as close_preview:
+with patch('viewer.APP_VERSION','0.2.0-dev'), patch.object(C.QProcess,'startDetached',return_value=(True,123)) as restart, patch.object(window,'close') as close_preview:
     window.refresh_preview()
     restart.assert_called_once()
     args=restart.call_args.args[1]
     assert args[1]=='--preview-geometry'
     assert C.QByteArray.fromBase64(args[2].encode('ascii'))==window.saveGeometry()
     close_preview.assert_called_once()
-with patch.object(C.QProcess,'startDetached',return_value=(False,0)), patch.object(window,'close') as close_preview, patch.object(W.QMessageBox,'warning') as warning:
+with patch('viewer.APP_VERSION','0.2.0-dev'), patch.object(C.QProcess,'startDetached',return_value=(False,0)), patch.object(window,'close') as close_preview, patch.object(W.QMessageBox,'warning') as warning:
     window.refresh_preview()
     close_preview.assert_not_called()
     warning.assert_called_once()
 with patch('viewer.APP_VERSION','0.2.0'), patch.object(C.QProcess,'startDetached') as restart:
     window.refresh_preview()
     restart.assert_not_called()
-with patch.object(C.QProcess,'startDetached') as restart, patch.object(W.QMessageBox,'information') as info:
+with patch('viewer.APP_VERSION','0.2.0-dev'), patch.object(C.QProcess,'startDetached') as restart, patch.object(W.QMessageBox,'information') as info:
     tab.busy=True
     window.refresh_preview()
     restart.assert_not_called()
@@ -349,7 +358,8 @@ for maximized in (False,True):
     app.processEvents()
     encoded=bytes(original.saveGeometry().toBase64()).decode('ascii')
     restored=W.QMainWindow()
-    show_preview_window(restored,encoded)
+    with patch('viewer.APP_VERSION','0.2.0-dev'):
+        show_preview_window(restored,encoded)
     app.processEvents()
     assert restored.isMaximized()==maximized
     if not maximized:
@@ -358,7 +368,7 @@ for maximized in (False,True):
     original.close()
     restored.close()
 print('PASS: refresh restores normal window geometry and maximized state')
-with tempfile.TemporaryDirectory(prefix='wsi_preview_sample_') as folder:
+with patch('viewer.APP_VERSION','0.2.0-dev'), tempfile.TemporaryDirectory(prefix='wsi_preview_sample_') as folder:
     folder=Path(folder)
     study='1ebbf9f3-d427-28d0-d08e-acb971b99668_144927'
     for suffix in ('.svs.png','.svs_mask.png','.csv'):

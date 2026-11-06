@@ -739,11 +739,15 @@ class Window(W.QMainWindow):
     def add(self):
         tab = Tab(self)
         index = self.tabs.addTab(tab,'New WSI')
-        # Keep a small inset so the icon clears the rounded tab border.
+        # Keep border clearance independent of the compact tab width in the theme.
+        # Matching side slots center titles when the close icon is hidden.
+        title_inset = W.QWidget(self.tabs)
+        title_inset.setFixedSize(34,22)
+        self.tabs.tabBar().setTabButton(index,W.QTabBar.LeftSide,title_inset)
         close_slot = W.QWidget(self.tabs)
-        close_slot.setFixedSize(26,22)
+        close_slot.setFixedSize(34,22)
         close_layout = W.QHBoxLayout(close_slot)
-        close_layout.setContentsMargins(0,0,4,0)
+        close_layout.setContentsMargins(0,0,12,0)
         close_layout.setSpacing(0)
         close = W.QToolButton(close_slot)
         close.setObjectName('tabClose')
@@ -839,7 +843,8 @@ class Window(W.QMainWindow):
                 writer=csv.DictWriter(handle,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
 
     def help(self):
-        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1\nH / h: show / hide overlay\nShift + < / >: decrease / increase opacity by 5 percentage points\nR / r: refresh development source preview\nF: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
+        preview_shortcut = 'R / r: refresh development source preview\n' if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False) else ''
+        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1\nH / h: show / hide overlay\nShift + < / >: decrease / increase opacity by 5 percentage points\n' + preview_shortcut + 'F: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
 
     def refresh_preview(self):
         if not APP_VERSION.endswith('-dev') or getattr(sys,'frozen',False):
