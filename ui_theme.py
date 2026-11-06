@@ -2,10 +2,10 @@
 STYLE = """
 QMainWindow, QTabWidget::pane { background: #f2f2f2; }
 QWidget { color: #303030; font-family: "Segoe UI"; font-size: 13px; }
-QToolBar { background: #ffffff; border: none; border-bottom: 1px solid #dedede; spacing: 8px; padding: 12px 16px; }
-QLabel#brand { font-size: 18px; font-weight: 600; color: #242424; padding-right: 24px; }
+QToolBar { background: #ffffff; border: none; border-bottom: 1px solid #dedede; spacing: 4px; padding: 8px 12px; }
+QLabel#brand { font-size: 18px; font-weight: 600; color: #242424; padding-right: 12px; }
 QLabel#version { color: #666666; font-size: 11px; padding: 2px 8px; background: #eeeeee; border-radius: 8px; }
-QToolButton { background: transparent; border: none; border-radius: 6px; padding: 8px 12px; }
+QToolButton { background: transparent; border: none; border-radius: 6px; padding: 6px 8px; }
 QToolButton:hover { background: #eeeeee; }
 QTabWidget::pane { border: none; }
 QTabBar::tab { background: #e8e8e8; color: #666666; padding: 9px 12px; margin: 0 6px 0 0; border: 1px solid transparent; border-radius: 7px; min-width: 80px; max-width: 250px; }
@@ -18,7 +18,7 @@ QWidget#sidebar { background: #ffffff; border-radius: 10px; }
 QScrollArea#sidebarScroll { border: none; background: transparent; }
 QFrame#section { background: transparent; border: none; }
 QLabel#sectionTitle { color: #707070; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
-QLabel#status { background: #f2f2f2; color: #383838; border-radius: 8px; padding: 14px; line-height: 1.6; }
+QLabel#status { background: #f2f2f2; color: #383838; border-radius: 8px; padding: 10px; line-height: 1.6; }
 QPushButton { background: #ffffff; border: 1px solid #d8d8d8; border-radius: 6px; padding: 6px 12px; min-height: 18px; }
 QPushButton:hover { background: #f5f5f5; border-color: #aaaaaa; }
 QPushButton:pressed { background: #e8e8e8; }

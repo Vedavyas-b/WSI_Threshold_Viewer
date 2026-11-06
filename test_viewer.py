@@ -142,8 +142,17 @@ print('PASS: opacity shortcuts respect limits and text entry; R/r triggers dev r
 window.add()
 other=window.tabs.currentWidget()
 assert other.lower.value()==500 and other.upper.value()==580 and tab.lower.value()==501
+save_action=next(action for action in window.findChild(W.QToolBar).actions() if action.text()=='Save visualization PNG')
+with patch.object(other,'save') as save_other, patch.object(tab,'save') as save_first:
+    save_action.trigger()
+    save_other.assert_called_once()
+    save_first.assert_not_called()
 window.close_tab(1)
 assert window.tabs.currentWidget() is tab
+with patch.object(tab,'save') as save_first:
+    save_action.trigger()
+    save_first.assert_called_once()
+print('PASS: toolbar PNG export always targets the active WSI tab')
 tab.lower.setFocus()
 old=tab.lower.value()
 QtTest.QTest.keyClick(tab.lower,C.Qt.Key_L)

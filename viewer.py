@@ -293,8 +293,8 @@ class Tab(W.QWidget):
         panel = W.QWidget()
         panel.setObjectName('sidebar')
         self.panel_layout = W.QVBoxLayout(panel)
-        self.panel_layout.setContentsMargins(20,20,20,20)
-        self.panel_layout.setSpacing(18)
+        self.panel_layout.setContentsMargins(14,14,14,14)
+        self.panel_layout.setSpacing(10)
         scroll = W.QScrollArea()
         scroll.setObjectName('sidebarScroll')
         scroll.setWidgetResizable(True)
@@ -330,7 +330,7 @@ class Tab(W.QWidget):
                 control.setMaximum(max(2000,int(value*1.2)))
                 control.setValue(round(value))
             spin.valueChanged.connect(sync)
-            slider.setFixedHeight(20)
+            slider.setFixedHeight(16)
             self.number_blocks[spin].addWidget(slider)
             self.sliders.append(slider)
         self.opacity = self.number('Overlay opacity',.6,0,1,.05)
@@ -338,7 +338,7 @@ class Tab(W.QWidget):
         self.show_overlay = ToggleSwitch('Show overlay (H)')
         self.show_overlay.setChecked(True)
         self.form.addWidget(self.show_overlay)
-        self.form.addSpacing(8)
+        self.form.addSpacing(2)
         rebuild = W.QPushButton('Build heatmap')
         rebuild.setObjectName('primary')
         rebuild.setMinimumHeight(24)
@@ -372,10 +372,6 @@ class Tab(W.QWidget):
         self.processing_timer = C.QTimer(self)
         self.processing_timer.setInterval(100)
         self.processing_timer.timeout.connect(self.update_processing)
-        self.section('Export')
-        save = W.QPushButton('Save visualization PNG')
-        save.clicked.connect(self.save)
-        self.form.addWidget(save)
         self.panel_layout.addStretch()
 
     def add_zoom_controls(self):
@@ -409,11 +405,10 @@ class Tab(W.QWidget):
         group.setObjectName('section')
         self.form = W.QVBoxLayout(group)
         self.form.setContentsMargins(0,0,0,0)
-        self.form.setSpacing(8)
+        self.form.setSpacing(6)
         heading = W.QLabel(title.upper())
         heading.setObjectName('sectionTitle')
         self.form.addWidget(heading)
-        self.form.addSpacing(2)
         self.panel_layout.addWidget(group)
 
     def number(self,title,value,minimum,maximum,step):
@@ -428,7 +423,7 @@ class Tab(W.QWidget):
         spin.setValue(value)
         row.addWidget(spin)
         block = W.QVBoxLayout()
-        block.setSpacing(3)
+        block.setSpacing(2)
         block.addLayout(row)
         self.form.addLayout(block)
         self.number_blocks[spin] = block
@@ -723,7 +718,7 @@ class Window(W.QMainWindow):
         spacer = W.QWidget()
         spacer.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Preferred)
         bar.addWidget(spacer)
-        for title,callback in [('New WSI tab',self.add),('Export settings CSV',self.export),('Keyboard help',self.help),('About',self.about)]:
+        for title,callback in [('New WSI tab',self.add),('Save visualization PNG',self.save_visualization),('Export settings CSV',self.export),('Keyboard help',self.help),('About',self.about)]:
             action = bar.addAction(title)
             action.triggered.connect(callback)
         if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
@@ -809,6 +804,11 @@ class Window(W.QMainWindow):
         if key==C.Qt.Key_F:
             tab.view.fit(); return True
         return False
+
+    def save_visualization(self):
+        tab = self.tabs.currentWidget()
+        if tab is not None:
+            tab.save()
 
     def export(self):
         path,_ = W.QFileDialog.getSaveFileName(self,'Export settings','threshold_settings.csv','CSV (*.csv)')
