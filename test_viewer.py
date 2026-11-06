@@ -60,6 +60,18 @@ for spin in (tab.lower,tab.upper):
             W.QApplication.sendEvent(spin,event)
             assert spin.value()==previous
 print('PASS: scrolling over LT/UT fields cannot change thresholds, with or without focus')
+for slider,spin in zip(tab.sliders,(tab.lower,tab.upper)):
+    previous=spin.value()
+    for focused in (False,True):
+        (slider if focused else tab.view).setFocus()
+        for delta in (-120,120):
+            event=G.QWheelEvent(C.QPointF(5,5),C.QPointF(5,5),C.QPoint(),C.QPoint(0,delta),C.Qt.NoButton,C.Qt.NoModifier,C.Qt.NoScrollPhase,False)
+            W.QApplication.sendEvent(slider,event)
+            assert spin.value()==previous and slider.value()==round(previous)
+    QtTest.QTest.keyClick(slider,C.Qt.Key_Right)
+    assert spin.value()==previous+1
+    slider.setValue(round(previous))
+print('PASS: threshold sliders ignore wheel input and retain keyboard adjustment')
 # Filename matching accepts stacked extensions and the mask suffix, in any order.
 validate_slide_names({'base':'Study.01.SVS.PNG','mask':'study.01.svs_mask.png','csv':'study.01.csv'})
 validate_slide_names({'csv':'study.csv','mask':'study_mask.tiff','base':'study.svs.png'})

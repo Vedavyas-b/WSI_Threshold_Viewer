@@ -162,6 +162,11 @@ class ToggleSwitch(W.QCheckBox):
         painter.end()
 
 
+class ThresholdSlider(W.QSlider):
+    def wheelEvent(self,event):
+        event.ignore()
+
+
 class NumberField(W.QDoubleSpinBox):
     def __init__(self):
         super().__init__()
@@ -373,7 +378,7 @@ class Tab(W.QWidget):
             spin.editingFinished.connect(self.apply_thresholds)
         self.sliders = []
         for spin in (self.lower,self.upper):
-            slider = W.QSlider(C.Qt.Horizontal)
+            slider = ThresholdSlider(C.Qt.Horizontal)
             slider.setRange(0,2000)
             slider.setValue(int(spin.value()))
             slider.valueChanged.connect(lambda value,s=spin:s.setValue(value))
