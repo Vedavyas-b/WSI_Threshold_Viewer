@@ -280,5 +280,28 @@ for maximized in (False,True):
     original.close()
     restored.close()
 print('PASS: refresh restores normal window geometry and maximized state')
+with tempfile.TemporaryDirectory(prefix='wsi_preview_sample_') as folder:
+    folder=Path(folder)
+    study='1ebbf9f3-d427-28d0-d08e-acb971b99668_144927'
+    for suffix in ('.svs.png','.svs_mask.png','.csv'):
+        (folder/(study+suffix)).touch()
+    saved_paths=tab.paths
+    tab.paths={}
+    with patch('viewer.resource_path',return_value=folder), patch.object(tab,'load_study') as load_sample:
+        window.load_preview_sample()
+        load_sample.assert_called_once_with({'base':str(folder/(study+'.svs.png')),'mask':str(folder/(study+'.svs_mask.png')),'csv':str(folder/(study+'.csv'))})
+    with patch('viewer.APP_VERSION','0.2.0'), patch.object(tab,'load_study') as load_sample:
+        window.load_preview_sample()
+        load_sample.assert_not_called()
+    with patch('viewer.sys.frozen',True,create=True), patch.object(tab,'load_study') as load_sample:
+        window.load_preview_sample()
+        load_sample.assert_not_called()
+    (folder/(study+'.csv')).unlink()
+    with patch('viewer.resource_path',return_value=folder), patch.object(tab,'load_study') as load_sample:
+        window.load_preview_sample()
+        load_sample.assert_not_called()
+        assert 'unavailable' in tab.status.text()
+    tab.paths=saved_paths
+print('PASS: dev sample autoload selects matching inputs, handles missing files, and excludes stable/frozen builds')
 window.close()
 print('PASS: GUI creation, linked thresholds, independent UT, overlay shortcut, independent tabs, typing guard')

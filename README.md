@@ -6,6 +6,8 @@ Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` dire
 
 The development source preview includes **Refresh preview** in the toolbar. It restarts the preview to load saved code changes, preserving window size, position and maximized state. Open inputs and settings reset. Wait for processing to finish before refreshing. This action is excluded from stable versions and packaged executables.
 
+At startup (including after Refresh), the development source preview automatically loads `1ebbf9f3-d427-28d0-d08e-acb971b99668_144927` from the project's `Masks` folder and builds its heatmap. If its three input files are unavailable, the preview remains open for manual loading. Stable versions and packaged executables do not auto-load this sample.
+
 Each tab holds one WSI. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base and mask dimensions must match. Raw SVS reading is not included in this version.
 
 Use **Load study folder** to detect matching input sets automatically. If a folder contains more than one complete study, the viewer asks which one to open. A study folder, any one of its three inputs, or all three matching inputs can also be dropped onto the image workspace. The original individual file buttons remain available.

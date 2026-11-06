@@ -923,6 +923,27 @@ class Window(W.QMainWindow):
         else:
             W.QMessageBox.warning(self,'Refresh preview','Could not restart the preview. Open Start_Viewer.bat to try again.')
 
+    def load_preview_sample(self):
+        if not APP_VERSION.endswith('-dev') or getattr(sys,'frozen',False):
+            return
+        tab = self.tabs.currentWidget()
+        if tab is None or tab.busy or tab.paths:
+            return
+        folder = resource_path('Masks')
+        study = '1ebbf9f3-d427-28d0-d08e-acb971b99668_144927'
+        paths = {
+            'base':str(folder/(study+'.svs.png')),
+            'mask':str(folder/(study+'.svs_mask.png')),
+            'csv':str(folder/(study+'.csv')),
+        }
+        if not all(Path(path).is_file() for path in paths.values()):
+            tab.status.setText('Preview sample unavailable in Masks. Load a study manually.')
+            return
+        try:
+            tab.load_study(paths)
+        except Exception as exc:
+            tab.error('Could not load preview sample: ' + str(exc))
+
     def about(self):
         dialog = W.QMessageBox(self)
         dialog.setWindowTitle('About ' + APP_NAME)
@@ -953,4 +974,6 @@ if __name__=='__main__':
     app.setStyle('Fusion')
     window=Window()
     show_preview_window(window,preview_options.preview_geometry)
+    if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+        C.QTimer.singleShot(0,window.load_preview_sample)
     sys.exit(app.exec())
