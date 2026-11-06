@@ -6,7 +6,7 @@ import tempfile
 import time
 from pathlib import Path
 import numpy as np
-from PySide6 import QtWidgets as W, QtCore as C, QtTest
+from PySide6 import QtWidgets as W, QtCore as C, QtGui as G, QtTest
 from engine import reconstruct, scores, render
 from viewer import APP_VERSION, Window, discover_studies, show_preview_window, validate_slide_names
 from unittest.mock import patch
@@ -51,6 +51,15 @@ app.processEvents()
 assert not window.windowIcon().isNull()
 assert window.findChild(W.QLabel,'version').text()=='v'+APP_VERSION
 tab=window.tabs.currentWidget()
+for spin in (tab.lower,tab.upper):
+    for focused in (False,True):
+        (spin if focused else tab.view).setFocus()
+        previous=spin.value()
+        for delta in (-120,120):
+            event=G.QWheelEvent(C.QPointF(5,5),C.QPointF(5,5),C.QPoint(),C.QPoint(0,delta),C.Qt.NoButton,C.Qt.NoModifier,C.Qt.NoScrollPhase,False)
+            W.QApplication.sendEvent(spin,event)
+            assert spin.value()==previous
+print('PASS: scrolling over LT/UT fields cannot change thresholds, with or without focus')
 # Filename matching accepts stacked extensions and the mask suffix, in any order.
 validate_slide_names({'base':'Study.01.SVS.PNG','mask':'study.01.svs_mask.png','csv':'study.01.csv'})
 validate_slide_names({'csv':'study.csv','mask':'study_mask.tiff','base':'study.svs.png'})

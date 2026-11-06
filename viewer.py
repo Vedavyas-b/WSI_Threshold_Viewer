@@ -166,6 +166,13 @@ class NumberField(W.QDoubleSpinBox):
     def __init__(self):
         super().__init__()
         self.setButtonSymbols(W.QAbstractSpinBox.NoButtons)
+        self.allow_wheel_changes = True
+
+    def wheelEvent(self,event):
+        if not self.allow_wheel_changes:
+            event.ignore()
+            return
+        super().wheelEvent(event)
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -361,6 +368,7 @@ class Tab(W.QWidget):
         self.lower = self.number('Lower threshold',500,0,1e9,1)
         self.upper = self.number('Upper threshold',580,0,1e11,1)
         for spin in (self.lower, self.upper):
+            spin.allow_wheel_changes = False
             spin.setKeyboardTracking(False)
             spin.editingFinished.connect(self.apply_thresholds)
         self.sliders = []
