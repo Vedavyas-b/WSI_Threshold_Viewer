@@ -169,6 +169,7 @@ class NumberField(W.QDoubleSpinBox):
 
 class View(W.QGraphicsView):
     files_dropped = C.Signal(list)
+    zoom_changed = C.Signal(float)
 
     def __init__(self):
         super().__init__()
@@ -223,6 +224,8 @@ class View(W.QGraphicsView):
         self.scene().setSceneRect(self.item.boundingRect())
         if fit:
             self.fit()
+        else:
+            self.zoom_changed.emit(self.transform().m11()*100)
 
     def cache_overlay(self,array,visible):
         h,w,_ = array.shape
@@ -231,7 +234,10 @@ class View(W.QGraphicsView):
         self.overlay_item.setVisible(visible)
 
     def fit(self):
+        if self.item.pixmap().isNull():
+            return
         self.fitInView(self.item,C.Qt.KeepAspectRatio)
+        self.zoom_changed.emit(self.transform().m11()*100)
 
     def wheelEvent(self,event):
         if not (event.modifiers() & C.Qt.ControlModifier):
@@ -254,6 +260,8 @@ class View(W.QGraphicsView):
         factor = 1.2 if event.angleDelta().y()>0 else 1/1.2
         if .001 < self.transform().m11()*factor < 100:
             self.scale(factor,factor)
+            if not self.item.pixmap().isNull():
+                self.zoom_changed.emit(self.transform().m11()*100)
         event.accept()
 
 
@@ -366,9 +374,15 @@ class Tab(W.QWidget):
         self.processing_timer.setInterval(100)
         self.processing_timer.timeout.connect(self.update_processing)
         self.section('View and export')
+        view_controls = W.QHBoxLayout()
+        self.zoom_label = W.QLabel('Zoom —')
+        self.zoom_label.setToolTip('100% shows the loaded thumbnail at its native pixel scale. This is not microscope magnification.')
+        self.view.zoom_changed.connect(lambda value:self.zoom_label.setText(f'Zoom {value:.1f}%'))
+        view_controls.addWidget(self.zoom_label)
         reset = W.QPushButton('Reset view (F)')
         reset.clicked.connect(self.view.fit)
-        self.form.addWidget(reset)
+        view_controls.addWidget(reset)
+        self.form.addLayout(view_controls)
         save = W.QPushButton('Save visualization PNG')
         save.clicked.connect(self.save)
         self.form.addWidget(save)
