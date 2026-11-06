@@ -25,7 +25,9 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 | F                         | Fit image                                 |
 | Ctrl+T / Ctrl+W           | New / close tab                           |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab                       |
-| Ctrl+wheel / drag         | Zoom / pan; ordinary wheel scrolling does nothing |
+| Ctrl+wheel                | Zoom                                      |
+| Touchpad scroll / wheel / drag | Pan without changing zoom             |
+| Shift+wheel               | Pan horizontally                          |
 
 Overlay visibility switches immediately between cached base and heatmap images, without the threshold debounce or another render. Threshold and opacity changes refresh the cached heatmap in the background, even while the overlay is hidden. A newly requested heatmap must finish rendering before it can be shown.
 
