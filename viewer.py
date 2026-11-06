@@ -118,17 +118,17 @@ class ToggleSwitch(W.QCheckBox):
         painter.setRenderHint(G.QPainter.Antialiasing)
         y = (self.height()-20)/2
         track = C.QRectF(1,y,34,20)
-        color = '#137d85' if self.isChecked() else '#c7d1dd'
+        color = '#444444' if self.isChecked() else '#cccccc'
         if not self.isEnabled():
-            color = '#e1e6ed'
+            color = '#e2e2e2'
         elif self.underMouse():
-            color = '#106c73' if self.isChecked() else '#b6c3d2'
+            color = '#303030' if self.isChecked() else '#b8b8b8'
         painter.setPen(C.Qt.NoPen)
         painter.setBrush(G.QColor(color))
         painter.drawRoundedRect(track,10,10)
         painter.setBrush(G.QColor('#ffffff'))
         painter.drawEllipse(C.QRectF(18 if self.isChecked() else 4,y+3,14,14))
-        painter.setPen(G.QColor('#263449' if self.isEnabled() else '#8e9aab'))
+        painter.setPen(G.QColor('#303030' if self.isEnabled() else '#888888'))
         painter.setFont(self.font())
         painter.drawText(self.rect().adjusted(48,0,-2,0),C.Qt.AlignLeft | C.Qt.AlignVCenter,self.text())
         painter.end()
@@ -168,7 +168,7 @@ class View(W.QGraphicsView):
         super().__init__()
         self.setAcceptDrops(False)
         self.setFrameShape(W.QFrame.NoFrame)
-        self.setBackgroundBrush(G.QColor('#e8edf2'))
+        self.setBackgroundBrush(G.QColor('#e8e8e8'))
         self.setScene(W.QGraphicsScene(self))
         self.item = self.scene().addPixmap(G.QPixmap())
         self.overlay_item = self.scene().addPixmap(G.QPixmap())
@@ -198,7 +198,7 @@ class View(W.QGraphicsView):
         super().paintEvent(event)
         if self.item.pixmap().isNull():
             painter = G.QPainter(self.viewport())
-            painter.setPen(G.QColor('#62748a'))
+            painter.setPen(G.QColor('#666666'))
             painter.setFont(G.QFont('Segoe UI',18))
             rect = self.viewport().rect()
             painter.drawText(rect.adjusted(20,-25,-20,-25),C.Qt.AlignCenter,'Your slide workspace')
@@ -753,7 +753,7 @@ class Window(W.QMainWindow):
         icon.fill(C.Qt.transparent)
         painter = G.QPainter(icon)
         painter.setRenderHint(G.QPainter.Antialiasing)
-        painter.setPen(G.QPen(G.QColor('#718096'),1.5,C.Qt.SolidLine,C.Qt.RoundCap))
+        painter.setPen(G.QPen(G.QColor('#707070'),1.5,C.Qt.SolidLine,C.Qt.RoundCap))
         painter.drawLine(C.QPointF(3.5,3.5),C.QPointF(12.5,12.5))
         painter.drawLine(C.QPointF(12.5,3.5),C.QPointF(3.5,12.5))
         painter.end()
