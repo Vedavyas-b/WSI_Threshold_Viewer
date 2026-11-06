@@ -604,10 +604,10 @@ class Tab(W.QWidget):
         self.build_revision = self.input_revision
         mask = self.mask
         def reconstruct_with_qc():
-            distance,raw_blur,distances,labels,skipped = reconstruct(path,shape,int(values[0]),int(values[1]),*values[2:])
+            distance,raw_blur,distances,labels,skipped,nonoverlapping = reconstruct(path,shape,int(values[0]),int(values[1]),*values[2:])
             raw_blur[mask==0] = False
             blur = cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((15,15),np.uint8),iterations=2)>0
-            return distance,blur,distances,labels,skipped
+            return distance,blur,distances,labels,skipped,nonoverlapping
         self.run(reconstruct_with_qc,self.built,'Reconstructing distance map and QC regions')
 
     def built(self,result):
@@ -616,7 +616,7 @@ class Tab(W.QWidget):
             self.busy = False
             self.status.setText('Settings changed during reconstruction. Click Build again.')
             return
-        self.distance,self.blur,self.distances,self.labels,self.skipped = result
+        self.distance,self.blur,self.distances,self.labels,self.skipped,self.nonoverlapping_patches = result
         self.busy = False
         if self.immediate_preview_pending:
             self.preview()
@@ -656,8 +656,8 @@ class Tab(W.QWidget):
         self.composite = array if self.show_overlay.isChecked() else self.base
         valid = self.distances[self.labels==0]
         pct = f'{100*np.mean(scores(valid,self.lower.value(),self.upper.value())>ANOMALY_CUTOFF):.3f}%' if len(valid) else 'N/A'
-        self.status.setText(f'Number of Patches: {len(self.distances):,}\nAnomaly Percentage: {pct}')
-        self.status.setToolTip(f'{self.skipped:,} border patches skipped (pipeline rule).')
+        self.status.setText(f'Non-overlapping patches: {self.nonoverlapping_patches:,}\nAnomaly Percentage: {pct}')
+        self.status.setToolTip(f'224 x 224 patches from a fixed non-overlapping CSV subgrid (every second row and column, starting at 1_1).\n{len(self.distances):,} total CSV patches; {self.skipped:,} border patches skipped.\nAnomaly percentage still uses all label-0 CSV patches.')
 
     def save(self):
         if (self.busy or self.timer.isActive() or self.composite is None
@@ -685,7 +685,9 @@ class Tab(W.QWidget):
                     anomaly_percentage='' if anomaly is None else round(anomaly,6),
                     overlay_visible=self.show_overlay.isChecked(),
                     overlay_opacity=self.opacity.value(),
-                    number_of_patches=len(self.distances),
+                    number_of_patches=self.nonoverlapping_patches,
+                    total_csv_patches=len(self.distances),
+                    patch_count_method='non-overlapping CSV subgrid anchored at 1_1; grid step 2',
                     skipped_border_patches=self.skipped,
                     **{key.lower().replace(' ','_'):value for key,value in MAPPING_PARAMETERS.items()},
                 )
@@ -809,6 +811,93 @@ class CopyNotice(W.QLabel):
         self.raise_()
         self.fade_to(1.)
         self.timer.start(1800)
+
+
+class KeyboardHelpDialog(W.QDialog):
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.setObjectName('keyboardHelp')
+        self.setWindowTitle('Keyboard shortcuts')
+        self.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
+        self.setMinimumWidth(720)
+        self.resize(1000,540)
+        layout = W.QVBoxLayout(self)
+        layout.setContentsMargins(24,20,24,20)
+        layout.setSpacing(10)
+        title = W.QLabel('Keyboard shortcuts')
+        title.setObjectName('helpTitle')
+        layout.addWidget(title)
+        subtitle = W.QLabel('Quick controls for your slide workspace')
+        subtitle.setObjectName('helpMuted')
+        layout.addWidget(subtitle)
+        scroll = W.QScrollArea()
+        scroll.setObjectName('helpScroll')
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
+        content = W.QWidget()
+        groups = W.QGridLayout(content)
+        groups.setContentsMargins(0,0,8,0)
+        groups.setHorizontalSpacing(30)
+        groups.setVerticalSpacing(20)
+        groups.setColumnStretch(0,1)
+        groups.setColumnStretch(1,1)
+        sections = [
+            ('Heatmap',[
+                ('L / Shift + L','Lower threshold: decrease / increase by 1'),
+                ('U / Shift + U','Upper threshold: decrease / increase by 1'),
+                ('H','Show / hide overlay'),
+                ('Shift + < / >','Opacity: decrease / increase by 5 percentage points'),
+            ]),
+            ('Image navigation',[
+                ('Ctrl + scroll','Zoom in / out'),
+                ('Scroll / drag','Pan without changing zoom'),
+                ('Shift + scroll','Pan horizontally'),
+                ('F','Fit image to workspace'),
+            ]),
+            ('Tabs',[
+                ('Ctrl + T / Ctrl + W','New tab / close current tab'),
+                ('Ctrl + Tab','Next tab'),
+                ('Ctrl + Shift + Tab','Previous tab'),
+            ]),
+        ]
+        if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+            sections.append(('Dev preview',[('R','Refresh preview')]))
+        for section_index,(heading,rows) in enumerate(sections):
+            group = W.QVBoxLayout()
+            group.setSpacing(8)
+            label = W.QLabel(heading.upper())
+            label.setObjectName('helpSection')
+            group.addWidget(label)
+            grid = W.QGridLayout()
+            grid.setHorizontalSpacing(16)
+            grid.setVerticalSpacing(6)
+            grid.setColumnStretch(1,1)
+            for row,(keys,description) in enumerate(rows):
+                key = W.QLabel(keys)
+                key.setObjectName('shortcutKey')
+                key.setAlignment(C.Qt.AlignCenter)
+                key.setFixedWidth(160)
+                action = W.QLabel(description)
+                action.setWordWrap(True)
+                grid.addWidget(key,row,0)
+                grid.addWidget(action,row,1)
+            group.addLayout(grid)
+            groups.addLayout(group,section_index//2,section_index%2,C.Qt.AlignTop)
+        groups.setRowStretch(2,1)
+        scroll.setWidget(content)
+        layout.addWidget(scroll,1)
+        note = W.QLabel('Click the image before using letter shortcuts. Text and number fields keep normal typing. Shift + < / > also works with Shift + comma / period.')
+        note.setObjectName('helpNote')
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        buttons = W.QDialogButtonBox(W.QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        screen = self.screen()
+        if screen:
+            available = screen.availableGeometry()
+            self.setMinimumWidth(min(720,available.width()-80))
+            self.resize(min(self.width(),available.width()-80),min(self.height(),available.height()-80))
 
 
 class Window(W.QMainWindow):
@@ -973,8 +1062,9 @@ class Window(W.QMainWindow):
                 writer=csv.DictWriter(handle,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
 
     def help(self):
-        preview_shortcut = 'R / r: refresh development source preview\n' if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False) else ''
-        W.QMessageBox.information(self,'Keyboard shortcuts','L / Shift+L: decrease / increase LT by 1\nU / Shift+U: decrease / increase UT by 1\nH / h: show / hide overlay\nShift + < / >: decrease / increase opacity by 5 percentage points\n' + preview_shortcut + 'F: fit image\nCtrl+T: new tab\nCtrl+W: close tab\nCtrl+Tab / Ctrl+Shift+Tab: switch tabs\n\nClick the image before using shortcuts. They do not intercept text entry. Ctrl + mouse wheel zooms. Two-finger touchpad scrolling, mouse wheel or dragging pans without changing zoom. Shift + wheel pans horizontally.')
+        dialog = KeyboardHelpDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def refresh_preview(self):
         if not APP_VERSION.endswith('-dev') or getattr(sys,'frozen',False):
@@ -1012,15 +1102,60 @@ class Window(W.QMainWindow):
             tab.error('Could not load preview sample: ' + str(exc))
 
     def about(self):
-        dialog = W.QMessageBox(self)
+        dialog = W.QDialog(self)
+        dialog.setObjectName('aboutDialog')
         dialog.setWindowTitle('About ' + APP_NAME)
         dialog.setWindowIcon(self.windowIcon())
-        dialog.setIconPixmap(self.windowIcon().pixmap(72,72))
-        dialog.setText(f'<b>{APP_NAME}</b><br>Version {APP_VERSION}')
-        dialog.setInformativeText('Interactive reconstruction, threshold exploration and export of WSI anomaly heatmaps.\n\n'
-                                  'Inputs: base thumbnail, tissue mask and mapping CSV.')
-        dialog.setStandardButtons(W.QMessageBox.Ok)
+        dialog.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
+        layout = W.QVBoxLayout(dialog)
+        layout.setContentsMargins(24,24,24,20)
+        layout.setSpacing(18)
+        header = W.QHBoxLayout()
+        header.setSpacing(18)
+        icon = W.QLabel()
+        icon.setPixmap(self.windowIcon().pixmap(64,64))
+        icon.setFixedSize(64,64)
+        header.addWidget(icon,0,C.Qt.AlignTop)
+        identity = W.QVBoxLayout()
+        identity.setSpacing(8)
+        title = W.QLabel(APP_NAME)
+        title.setObjectName('aboutTitle')
+        title.setWordWrap(True)
+        identity.addWidget(title)
+        version_row = W.QHBoxLayout()
+        version = W.QLabel('Version ' + APP_VERSION)
+        version.setObjectName('version')
+        version_row.addWidget(version)
+        version_row.addStretch()
+        identity.addLayout(version_row)
+        header.addLayout(identity,1)
+        layout.addLayout(header)
+        divider = W.QFrame()
+        divider.setObjectName('aboutDivider')
+        divider.setFixedHeight(1)
+        layout.addWidget(divider)
+        description = W.QLabel('Explore WSI anomaly heatmaps, adjust thresholds and export visualizations with their analysis settings.')
+        description.setObjectName('aboutDescription')
+        description.setWordWrap(True)
+        layout.addWidget(description)
+        inputs = W.QVBoxLayout()
+        inputs.setSpacing(6)
+        heading = W.QLabel('REQUIRED INPUTS')
+        heading.setObjectName('helpSection')
+        inputs.addWidget(heading)
+        files = W.QLabel('Base thumbnail  |  Tissue mask  |  Mapping CSV')
+        files.setWordWrap(True)
+        inputs.addWidget(files)
+        layout.addLayout(inputs)
+        buttons = W.QDialogButtonBox(W.QDialogButtonBox.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        screen = dialog.screen()
+        width = min(640,screen.availableGeometry().width()-80) if screen else 640
+        dialog.setFixedWidth(width)
+        dialog.adjustSize()
         dialog.exec()
+        dialog.deleteLater()
 
     def closeEvent(self,event):
         if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):

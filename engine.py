@@ -19,6 +19,11 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5):
     blur = np.zeros((H+1, W+1), np.int32)
     distances, labels = [], []
     skipped = 0
+    # Anchor a non-overlapping subgrid at the first non-negative patch origin.
+    offset = (patch-stride)//2
+    first_index = (offset+stride-1)//stride
+    grid_step = (patch+stride-1)//stride
+    nonoverlapping = set()
     with open(path, newline='', encoding='utf-8-sig') as handle:
         reader = csv.DictReader(handle)
         if not {'Imgs', 'distance', 'Labels'} <= set(reader.fieldnames or []):
@@ -37,6 +42,7 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5):
                 raise ValueError(f'Invalid CSV row {line}: {exc}') from exc
             distances.append(d)
             labels.append(label)
+            grid_y,grid_x = y,x
             y = int((y*stride-int((patch-stride)/2))*scale)
             x = int((x*stride-int((patch-stride)/2))*scale)
             if min(y,x) < 0:
@@ -44,6 +50,10 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5):
                 continue
             if y+tile > H or x+tile > W:
                 raise ValueError('CSV coordinates exceed the image. Check patch, stride and magnifications.')
+            if (grid_y >= first_index and grid_x >= first_index
+                    and (grid_y-first_index) % grid_step == 0
+                    and (grid_x-first_index) % grid_step == 0):
+                nonoverlapping.add((grid_y,grid_x))
             bad = label in (3,4,5)
             for array, value in ((total, 0. if bad and not revised else d), (count, 1), (blur, int(bad))):
                 array[y,x] += value
@@ -56,7 +66,7 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5):
         np.cumsum(array, axis=0, out=array)
         np.cumsum(array, axis=1, out=array)
     np.divide(total, np.maximum(count,1), out=total)
-    return total[:h,:w].copy(), (blur[:h,:w]>0).copy(), np.array(distances), np.array(labels), skipped
+    return total[:h,:w].copy(), (blur[:h,:w]>0).copy(), np.array(distances), np.array(labels), skipped, len(nonoverlapping)
 
 
 def scores(values, lower, upper):

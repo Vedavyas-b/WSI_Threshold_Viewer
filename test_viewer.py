@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtWidgets as W, QtCore as C, QtGui as G, QtTest
 from engine import reconstruct, scores, render
-from viewer import APP_VERSION, Window, show_preview_window, validate_slide_names
+from viewer import APP_VERSION, KeyboardHelpDialog, Window, show_preview_window, validate_slide_names
 from unittest.mock import patch
 from PIL import Image
 
@@ -16,7 +16,7 @@ from PIL import Image
 with tempfile.TemporaryDirectory(prefix='wsi_viewer_test_') as folder:
     path = Path(folder)/'mapping.csv'
     path.write_text('Imgs,distance,Labels\n1_1.png,100,0\n1_2.png,300,0\n2_1.png,900,3\n0_0.png,800,0\n')
-    actual,blur,distances,labels,skipped = reconstruct(path,(32,32),224,112,40,2.5)
+    actual,blur,distances,labels,skipped,nonoverlapping = reconstruct(path,(32,32),224,112,40,2.5)
     total = np.zeros((32,32))
     count = np.zeros((32,32))
     expected_blur = np.zeros((32,32),bool)
@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix='wsi_viewer_test_') as folder:
             expected_blur[y:y+14,x:x+14] = True
     np.testing.assert_allclose(actual,total/np.maximum(count,1),atol=1e-10)
     np.testing.assert_array_equal(blur,expected_blur)
-    assert skipped==1
+    assert skipped==1 and nonoverlapping==1
     np.testing.assert_array_equal(scores(np.array([5,10,15]),10,10),[0,1,1])
     np.testing.assert_allclose(scores(np.array([0,15,30]),10,20),[0,.5,1])
     base=np.full((32,32,3),200,np.uint8)
@@ -37,20 +37,40 @@ with tempfile.TemporaryDirectory(prefix='wsi_viewer_test_') as folder:
     image=render(base,mask,actual,blur,100,300,.6)
     np.testing.assert_array_equal(image[mask==0],base[mask==0])
     path.write_text('Imgs,distance,Labels,new_Labels\n1_1.png,100,4,0\n1_2.png,300,0,4\n')
-    revised, revised_blur, _, revised_labels, _ = reconstruct(path,(32,32))
+    revised, revised_blur, _, revised_labels, _, _ = reconstruct(path,(32,32))
     assert revised[4,11] == 200  # Revised blur labels do not zero raw distances.
     assert not revised_blur[4,4] and revised_blur[4,11]
     np.testing.assert_array_equal(revised_labels,[0,4])
     print('PASS: revised labels and threshold-analysis distance averaging')
     print('PASS: overlapping rectangles, blur contributions, border skip, thresholds, tissue masking')
 
+with tempfile.TemporaryDirectory(prefix='wsi_patch_count_') as folder:
+    path=Path(folder)/'grid.csv'
+    rows=[(row,col) for row in range(4) for col in range(4)]
+    rows += [(1,1),(3,3)]  # Repeated coordinates must not inflate the count.
+    path.write_text('Imgs,distance,Labels\n'+''.join(f'{row}_{col}.png,700,0\n' for row,col in rows))
+    *_,count=reconstruct(path,(64,64))
+    assert count==4  # 1_1, 1_3, 3_1, 3_3: adjacent tiles are 224 px apart.
+    rows=[(1,1),(1,2),(2,1),(3,3),(3,3),(0,1)]
+    path.write_text('Imgs,distance,Labels\n'+''.join(f'{row}_{col}.png,700,0\n' for row,col in rows))
+    *_,count=reconstruct(path,(64,64))
+    assert count==2  # Sparse tissue, duplicates and skipped borders.
+    path.write_text('Imgs,distance,Labels\n0_0.png,700,0\n0_1.png,700,0\n1_0.png,700,0\n1_1.png,700,0\n')
+    *_,count=reconstruct(path,(64,64),224,224)
+    assert count==4  # Already non-overlapping input.
+print('PASS: non-overlapping grid count handles overlap, sparse tissue, duplicates, borders and full stride')
+
 app=W.QApplication([])
 window=Window()
 refresh_actions=[action for action in window.findChild(W.QToolBar).actions() if action.text()=='Refresh preview']
 assert bool(refresh_actions)==APP_VERSION.endswith('-dev')
-with patch('viewer.APP_VERSION','0.2.0'), patch.object(W.QMessageBox,'information') as help_dialog:
+with patch('viewer.APP_VERSION','0.2.0'):
+    help_dialog=KeyboardHelpDialog(window)
+    assert not any('Refresh' in label.text() for label in help_dialog.findChildren(W.QLabel))
+    help_dialog.deleteLater()
+with patch.object(KeyboardHelpDialog,'exec',return_value=0) as open_help:
     window.help()
-    assert 'refresh development' not in help_dialog.call_args.args[2]
+    open_help.assert_called_once()
 with patch('viewer.APP_VERSION','0.2.0'), patch.object(window,'refresh_preview') as refresh:
     QtTest.QTest.keyClick(window.tabs.currentWidget().view,C.Qt.Key_R)
     refresh.assert_not_called()
@@ -192,7 +212,7 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
     assert tab.composite is not None,tab.status.text()
     assert not tab.busy
     assert not tab.processing_timer.isActive() and tab.processing_bar.isHidden()
-    assert 'Number of Patches: 2' in tab.status.text()
+    assert 'Non-overlapping patches: 1' in tab.status.text()
     tab.lower.setValue(650)
     deadline=time.monotonic()+15
     while (tab.busy or tab.timer.isActive()) and time.monotonic()<deadline:
@@ -250,7 +270,8 @@ with tempfile.TemporaryDirectory(prefix='wsi_preview_test_') as folder:
     assert metadata['application_version']==APP_VERSION
     assert 'thresholds_linked' not in metadata and 'threshold_ratio' not in metadata
     assert metadata['lower_threshold']=='610.0' and metadata['upper_threshold']=='950.0'
-    assert metadata['overlay_visible']=='False' and metadata['number_of_patches']=='2'
+    assert metadata['overlay_visible']=='False' and metadata['number_of_patches']=='1'
+    assert metadata['total_csv_patches']=='2'
     tab.show_overlay.setChecked(True)
     np.testing.assert_array_equal(tab.composite,render(tab.base,tab.mask,tab.distance,tab.blur,tab.lower.value(),tab.upper.value(),tab.opacity.value()))
     print('PASS: cached overlay toggles, visibility during rendering, named export metadata')

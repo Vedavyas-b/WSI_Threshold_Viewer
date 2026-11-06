@@ -58,6 +58,18 @@ QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; }
 QScrollBar::handle:horizontal { background: #c4c4c4; border-radius: 4px; min-width: 28px; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }
+QDialog#aboutDialog { background: #ffffff; }
+QLabel#aboutTitle { font-size: 18px; font-weight: 600; color: #242424; }
+QLabel#aboutDescription { color: #606060; }
+QFrame#aboutDivider { background: #e2e2e2; border: none; }
+QDialog#keyboardHelp { background: #ffffff; }
+QLabel#helpTitle { font-size: 21px; font-weight: 600; color: #242424; }
+QLabel#helpMuted { color: #707070; }
+QLabel#helpSection { color: #707070; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
+QLabel#shortcutKey { background: #f2f2f2; border: 1px solid #e2e2e2; border-radius: 5px; padding: 4px 0; font-size: 12px; }
+QLabel#helpNote { background: #f5f5f5; color: #666666; border-radius: 7px; padding: 10px 12px; font-size: 12px; }
+QScrollArea#helpScroll { border: none; background: transparent; }
+QScrollArea#helpScroll > QWidget > QWidget { background: #ffffff; }
 QMessageBox { background-color: #ffffff; color: #303030; }
 QMessageBox QLabel { background-color: transparent; color: #303030; }
 QMessageBox QPushButton { background-color: #363636; color: #ffffff; border: 1px solid #363636; min-width: 64px; }
