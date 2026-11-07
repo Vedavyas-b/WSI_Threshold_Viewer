@@ -8,7 +8,6 @@ WSI_Sample_Outputs/
 
 # PyInstaller output is reproducible from the tracked packaging configuration.
 build/
-dist/
 Release/
 
 # Local editor and operating-system files.
