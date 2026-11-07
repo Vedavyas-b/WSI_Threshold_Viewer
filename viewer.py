@@ -1142,7 +1142,7 @@ class KeyboardHelpDialog(W.QDialog):
         self.setWindowTitle('Keyboard shortcuts')
         self.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
         self.setMinimumWidth(720)
-        self.resize(1000,540)
+        self.resize(880,490)
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(24,20,24,20)
         layout.setSpacing(10)
@@ -1157,12 +1157,13 @@ class KeyboardHelpDialog(W.QDialog):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
         content = W.QWidget()
-        groups = W.QGridLayout(content)
+        groups = W.QHBoxLayout(content)
         groups.setContentsMargins(0,0,8,0)
-        groups.setHorizontalSpacing(30)
-        groups.setVerticalSpacing(20)
-        groups.setColumnStretch(0,1)
-        groups.setColumnStretch(1,1)
+        groups.setSpacing(24)
+        columns = [W.QVBoxLayout(),W.QVBoxLayout()]
+        for column in columns:
+            column.setSpacing(18)
+            groups.addLayout(column,1)
         sections = [
             ('Heatmap',[
                 ('L / Shift + L','Lower threshold: decrease / increase by 1'),
@@ -1185,7 +1186,7 @@ class KeyboardHelpDialog(W.QDialog):
         ]
         if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
             sections.append(('Dev preview',[('R','Refresh preview')]))
-        for section_index,(heading,rows) in enumerate(sections):
+        for heading,rows in sections:
             group = W.QVBoxLayout()
             group.setSpacing(8)
             label = W.QLabel(heading.upper())
@@ -1199,14 +1200,16 @@ class KeyboardHelpDialog(W.QDialog):
                 key = W.QLabel(keys)
                 key.setObjectName('shortcutKey')
                 key.setAlignment(C.Qt.AlignCenter)
-                key.setFixedWidth(160)
+                key.setFixedWidth(144)
                 action = W.QLabel(description)
                 action.setWordWrap(True)
                 grid.addWidget(key,row,0)
                 grid.addWidget(action,row,1)
             group.addLayout(grid)
-            groups.addLayout(group,section_index//2,section_index%2,C.Qt.AlignTop)
-        groups.setRowStretch(2,1)
+            column = columns[0] if heading in ('Heatmap','Dev preview') else columns[1]
+            column.addLayout(group)
+        for column in columns:
+            column.addStretch()
         scroll.setWidget(content)
         layout.addWidget(scroll,1)
         note = W.QLabel('Click the image before using letter shortcuts. Text and number fields keep normal typing. Shift + < / > also works with Shift + comma / period.')
