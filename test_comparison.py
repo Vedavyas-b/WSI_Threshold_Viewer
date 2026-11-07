@@ -100,6 +100,27 @@ with tempfile.TemporaryDirectory(prefix='wsi_comparison_') as folder:
         assert not tab.view.overlay_item.isVisible() and not tab.view_b.overlay_item.isVisible()
         tab.show_overlay.setChecked(True)
         assert tab.view.overlay_item.isVisible() and tab.view_b.overlay_item.isVisible()
+    tab.view_b.setFocus()
+    tab.opacity.setFocus()
+    tab.opacity.selectAll()
+    with patch('viewer.render',wraps=render) as typed_render:
+        for fragment in ('0','.','7','5'):
+            QtTest.QTest.keyClicks(tab.opacity,fragment)
+            QtTest.QTest.qWait(220)
+            assert typed_render.call_count==0
+        QtTest.QTest.keyClick(tab.opacity,C.Qt.Key_Return)
+        assert tab.view_b.hasFocus() and not tab.opacity.hasFocus()
+        settle()
+        assert typed_render.call_count==2
+    assert tab.opacity.value()==.75
+    with patch.object(tab,'preview',wraps=tab.preview) as immediate_preview:
+        QtTest.QTest.keyClick(tab.view_b,C.Qt.Key_Period,C.Qt.ShiftModifier)
+        immediate_preview.assert_called_once()
+        assert not tab.timer.isActive()
+    settle()
+    assert tab.opacity.value()==.8
+    print('PASS: typed opacity waits for Enter and returns focus to B; opacity shortcut still applies immediately')
+
     tab.opacity.setValue(.4)
     settle()
     for view,lower,upper in [(tab.view,tab.lower,tab.upper),(tab.view_b,tab.lower_b,tab.upper_b)]:
@@ -110,6 +131,22 @@ with tempfile.TemporaryDirectory(prefix='wsi_comparison_') as folder:
     output = folder/'comparison.png'
     with patch.object(W.QFileDialog,'getSaveFileName',return_value=(str(output),'')):
         tab.save()
+    notice=window.copy_notice
+    assert notice.isVisible() and notice.text()=='Visualization and metadata saved'
+    assert notice.timer.isActive() and notice.timer.interval()==5000
+    results=tab.status.text()
+    assert 'Setting A:' in results and 'Setting B:' in results
+    QtTest.QTest.qWait(5300)
+    assert notice.isHidden() and tab.status.text()==results
+    with patch.object(W.QFileDialog,'getSaveFileName',return_value=(str(output),'')):
+        tab.save()
+    tab.status.setText('A newer status message')
+    notice.timer.stop()
+    notice.fade_to(0.)
+    QtTest.QTest.qWait(200)
+    assert tab.status.text()=='A newer status message'
+    tab.update_results()
+    print('PASS: five-second save popup preserves results and newer status messages')
     image = np.array(Image.open(output))
     np.testing.assert_array_equal(image[:,:960],tab.overlay_composite)
     np.testing.assert_array_equal(image[:,960:],tab.overlay_b)
@@ -201,4 +238,16 @@ with tempfile.TemporaryDirectory(prefix='wsi_comparison_') as folder:
     assert tab.compare.isChecked()
     settle()
     print('PASS: C/c toggles comparison, respects text editing and ignores auto-repeat')
+    tab.compare.setChecked(False)
+    settle()
+    tab.opacity.setFocus()
+    tab.opacity.selectAll()
+    QtTest.QTest.keyClicks(tab.opacity,'0.65')
+    QtTest.QTest.keyClick(tab.opacity,C.Qt.Key_Enter)
+    assert tab.view.hasFocus() and not tab.opacity.hasFocus()
+    settle()
+    assert tab.opacity.value()==.65
+    np.testing.assert_array_equal(tab.overlay_composite,render(tab.base,tab.mask,tab.distance,tab.blur,tab.lower.value(),tab.upper.value(),.65))
+    print('PASS: typed opacity also commits on keypad Enter and returns focus in single-view mode')
+
 window.close()

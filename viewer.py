@@ -22,7 +22,7 @@ MAPPING_PARAMETERS = {
 KEYBOARD_STEP = 1
 ANOMALY_CUTOFF = .25
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '0.4.1'
+APP_VERSION = '0.4.2'
 
 
 def resource_path(relative_path):
@@ -457,6 +457,9 @@ class Tab(W.QWidget):
             self.sliders.append(slider)
         self.opacity = self.number('Overlay opacity',.6,0,1,.05)
         self.opacity.allow_wheel_changes = False
+        self.opacity.setKeyboardTracking(False)
+        self.opacity.focus_after_enter = self.view
+        self.opacity.editingFinished.connect(self.apply_opacity)
         self.show_overlay = ToggleSwitch('Show overlay (H)')
         self.show_overlay.setChecked(True)
         self.form.addWidget(self.show_overlay)
@@ -508,7 +511,7 @@ class Tab(W.QWidget):
         title.setObjectName('imageTitle')
         view_controls.addWidget(title)
         view_controls.addStretch()
-        self.compare = ToggleSwitch('Compare thresholds')
+        self.compare = ToggleSwitch('Compare thresholds (C)')
         self.compare.setToolTip('Compare two settings on the same WSI with linked zoom and pan (C)')
         self.compare.toggled.connect(self.set_comparison)
         view_controls.addWidget(self.compare)
@@ -539,6 +542,7 @@ class Tab(W.QWidget):
     def set_active_view(self,view):
         self.active_view = view
         self.zoom_field.focus_after_enter = view
+        self.opacity.focus_after_enter = view
 
     def fit_views(self):
         self.view.fit()
@@ -648,6 +652,9 @@ class Tab(W.QWidget):
         self.opacity.setValue(round(previous+direction*.05,3))
         if self.opacity.value() == previous:
             return
+        self.apply_opacity()
+
+    def apply_opacity(self):
         self.timer.stop()
         self.immediate_preview_pending = True
         if not self.busy:
@@ -954,7 +961,7 @@ class Tab(W.QWidget):
                     writer = csv.DictWriter(handle,fieldnames=metadata.keys())
                     writer.writeheader()
                     writer.writerow(metadata)
-                self.status.setText(f'Saved {Path(path).name}\nand {Path(metadata_path).name}')
+                self.window.copy_notice.notify('Visualization and metadata saved',5000)
             except Exception as exc:
                 self.error('Could not save visualization: ' + str(exc))
 
@@ -1055,7 +1062,7 @@ class CopyNotice(W.QLabel):
         parent = self.parentWidget()
         self.move(max(0,(parent.width()-self.width())//2),max(0,parent.height()-self.height()-24))
 
-    def notify(self,message):
+    def notify(self,message,duration_ms=1800):
         self.setText(message)
         self.adjustSize()
         self.reposition()
@@ -1064,7 +1071,7 @@ class CopyNotice(W.QLabel):
         self.show()
         self.raise_()
         self.fade_to(1.)
-        self.timer.start(1800)
+        self.timer.start(duration_ms)
 
 
 class KeyboardHelpDialog(W.QDialog):
