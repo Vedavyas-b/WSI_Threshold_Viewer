@@ -22,7 +22,7 @@ MAPPING_PARAMETERS = {
 KEYBOARD_STEP = 1
 ANOMALY_CUTOFF = .25
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '0.2.0-dev'
+APP_VERSION = '0.4.4-dev'
 
 
 def resource_path(relative_path):
