@@ -25,6 +25,7 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 | L / Shift+L                    | Decrease / increase LT by 1               |
 | U / Shift+U                    | Decrease / increase UT by 1                |
 | H / h                          | Toggle overlay                            |
+| C / c                          | Toggle threshold comparison               |
 | Shift+< / Shift+>              | Decrease / increase opacity by 5 percentage points (Shift+comma / Shift+period) |
 | R / r                          | Refresh development source preview        |
 | F                              | Fit image                                 |
