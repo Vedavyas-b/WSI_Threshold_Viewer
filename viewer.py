@@ -22,7 +22,7 @@ MAPPING_PARAMETERS = {
 KEYBOARD_STEP = 1
 ANOMALY_CUTOFF = .25
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '0.4.0'
+APP_VERSION = '0.4.1'
 
 
 def resource_path(relative_path):
@@ -509,7 +509,7 @@ class Tab(W.QWidget):
         view_controls.addWidget(title)
         view_controls.addStretch()
         self.compare = ToggleSwitch('Compare thresholds')
-        self.compare.setToolTip('Compare two settings on the same WSI with linked zoom and pan')
+        self.compare.setToolTip('Compare two settings on the same WSI with linked zoom and pan (C)')
         self.compare.toggled.connect(self.set_comparison)
         view_controls.addWidget(self.compare)
         view_controls.addSpacing(12)
@@ -1100,6 +1100,7 @@ class KeyboardHelpDialog(W.QDialog):
                 ('L / Shift + L','Lower threshold: decrease / increase by 1'),
                 ('U / Shift + U','Upper threshold: decrease / increase by 1'),
                 ('H','Show / hide overlay'),
+                ('C','Toggle threshold comparison'),
                 ('Shift + < / >','Opacity: decrease / increase by 5 percentage points'),
             ]),
             ('Image navigation',[
@@ -1293,6 +1294,10 @@ class Window(W.QMainWindow):
             controls = (tab.lower_b,tab.upper_b) if tab.compare.isChecked() and tab.active_view is tab.view_b else (tab.lower,tab.upper)
             spin = controls[0] if key==C.Qt.Key_L else controls[1]
             spin.setValue(spin.value()+KEYBOARD_STEP*(1 if shift else -1)); return True
+        if key==C.Qt.Key_C:
+            if not event.isAutoRepeat():
+                tab.compare.toggle()
+            return True
         if key==C.Qt.Key_H:
             tab.show_overlay.toggle(); return True
         if key==C.Qt.Key_F:

@@ -1,6 +1,6 @@
 # WSI Anomaly Heatmap Visualizer
 
-Current stable version: **0.4.0**. The toolbar and **About** dialog display the version and application identity. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
+Current stable version: **0.4.1**. The toolbar and **About** dialog display the version and application identity. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files.
 
@@ -25,6 +25,7 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 | L / Shift+L                    | Decrease / increase LT by 1               |
 | U / Shift+U                    | Decrease / increase UT by 1                |
 | H / h                          | Toggle overlay                            |
+| C / c                          | Toggle threshold comparison               |
 | Shift+< / Shift+>              | Decrease / increase opacity by 5 percentage points (Shift+comma / Shift+period) |
 | R / r (dev only)               | Refresh development source preview        |
 | F                              | Fit image                                 |
