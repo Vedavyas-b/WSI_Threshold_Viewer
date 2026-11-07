@@ -9,9 +9,15 @@ WSI_Sample_Outputs/
 # PyInstaller output is reproducible from the tracked packaging configuration.
 build/
 dist/
+Release/
 
 # Local editor and operating-system files.
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Internal regression tests and UI preview images stay local.
+/test_*.py
+/ui_preview.png
+/warning_preview.png

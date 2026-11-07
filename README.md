@@ -49,8 +49,6 @@ Large slides can consume substantial RAM, especially with several tabs. Close un
 
 During reconstruction and heatmap rendering, the Results panel shows the current operation, elapsed time and an animated activity bar. The bar indicates ongoing work rather than a percentage complete. Blur/QC cleanup also runs in the reconstruction worker to keep the interface responsive.
 
-Verification: `.venv\Scripts\python.exe test_viewer.py` and `.venv\Scripts\python.exe test_comparison.py`.
-
 For threshold-analysis CSVs containing `new_Labels`, the viewer uses those updated labels for blur/QC and anomaly percentage. It averages all raw distances as in `threshold_analysis.py`, without zeroing blur/QC distances. Saved `ood` and `new_ood` scores are recalculated from raw distances at the current LT/UT.
 
 Inputs in a tab must have matching WSI names. The check ignores case, known image/slide extensions, the CSV extension, and the tissue mask suffix `_mask` (for example `slide.svs.png`, `slide.svs_mask.png`, and `slide.csv`). Mismatched selections are rejected before replacing existing inputs; reconstruction also checks the names. This checks filenames, not the identity of the image contents.
