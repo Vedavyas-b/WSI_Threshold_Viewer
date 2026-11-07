@@ -64,6 +64,9 @@ QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; }
 QScrollBar::handle:horizontal { background: #c4c4c4; border-radius: 4px; min-width: 28px; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }
+QDialog#errorDialog { background: #ffffff; }
+QLabel#errorTitle { color: #303030; font-size: 19px; font-weight: 600; }
+QPlainTextEdit#errorDetails { background: #f5f5f5; color: #505050; border: 1px solid #e2e2e2; border-radius: 7px; padding: 10px; font-size: 12px; }
 QDialog#aboutDialog { background: #ffffff; }
 QLabel#aboutTitle { font-size: 18px; font-weight: 600; color: #242424; }
 QLabel#aboutDescription { color: #606060; }

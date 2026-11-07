@@ -484,6 +484,7 @@ class Tab(W.QWidget):
         self.status.setObjectName('status')
         self.status.setTextFormat(C.Qt.PlainText)
         self.status.setWordWrap(True)
+        self.status.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
         self.form.addWidget(self.status)
         self.processing_label = W.QLabel()
         self.processing_label.setWordWrap(True)
@@ -706,16 +707,18 @@ class Tab(W.QWidget):
         self.window.tabs.setTabText(index,slide_name(paths['base']))
         self.window.tabs.setTabToolTip(index,slide_name(paths['base'])+'\nClick to copy')
         self.status.setText('3 of 3 inputs loaded')
+        self.window.copy_notice.notify('All study inputs loaded successfully')
         self.build()
 
     def load(self,key):
         if self.busy:
-            return
-        pattern = 'CSV (*.csv)' if key=='csv' else 'Images (*.png *.jpg *.jpeg *.tif *.tiff)'
-        path,_ = W.QFileDialog.getOpenFileName(self,'Select '+key,'',pattern)
-        if not path:
+            self.active_view.setFocus(C.Qt.OtherFocusReason)
             return
         try:
+            pattern = 'CSV (*.csv)' if key=='csv' else 'Images (*.png *.jpg *.jpeg *.tif *.tiff)'
+            path,_ = W.QFileDialog.getOpenFileName(self,'Select '+key,'',pattern)
+            if not path:
+                return
             validate_slide_names({**self.paths,key:path})
             if key == 'csv':
                 validate_mapping_csv(path)
@@ -738,10 +741,14 @@ class Tab(W.QWidget):
                 self.window.tabs.setTabText(index,slide_name(path))
                 self.window.tabs.setTabToolTip(index,slide_name(path)+'\nClick to copy')
             self.status.setText(f'{len(self.paths)} of 3 inputs loaded')
+            names = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
+            self.window.copy_notice.notify(names[key]+' loaded successfully')
             if len(self.paths)==3:
                 self.build()
         except Exception as exc:
             self.error(str(exc))
+        finally:
+            self.active_view.setFocus(C.Qt.OtherFocusReason)
 
     def update_processing(self):
         self.processing_label.setText(f'{self.processing_stage} — {self.processing_clock.elapsed()/1000:.1f} s elapsed')
@@ -768,8 +775,12 @@ class Tab(W.QWidget):
         self.busy = False
         self.immediate_preview_pending = False
         self.finish_processing()
-        self.status.setText(message)
-        W.QMessageBox.warning(self,APP_NAME,message)
+        summary = message.split('\n\n',1)[0]
+        self.status.setText(summary)
+        self.status.setToolTip(message)
+        dialog = ErrorDialog(self,message)
+        dialog.exec()
+        dialog.deleteLater()
 
     def build(self):
         if self.busy:
@@ -1072,6 +1083,56 @@ class CopyNotice(W.QLabel):
         self.raise_()
         self.fade_to(1.)
         self.timer.start(duration_ms)
+
+
+class ErrorDialog(W.QDialog):
+    def __init__(self,parent,message):
+        super().__init__(parent)
+        self.setObjectName('errorDialog')
+        self.setWindowTitle('Check your inputs')
+        self.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
+        layout = W.QVBoxLayout(self)
+        layout.setContentsMargins(24,22,24,20)
+        layout.setSpacing(16)
+        summary,separator,details = message.partition('\n\n')
+        mismatch = message.startswith('WSI names must match.')
+        title = W.QLabel('WSI names do not match' if mismatch else 'Could not complete this action')
+        title.setObjectName('errorTitle')
+        title.setWordWrap(True)
+        layout.addWidget(title)
+        explanation = W.QLabel('Choose a base image, tissue mask and mapping CSV from the same WSI.' if mismatch else summary)
+        explanation.setTextFormat(C.Qt.PlainText)
+        explanation.setWordWrap(True)
+        explanation.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
+        layout.addWidget(explanation)
+        if separator and details:
+            heading = W.QLabel('FILES TO CHECK' if mismatch else 'DETAILS')
+            heading.setObjectName('helpSection')
+            layout.addWidget(heading)
+            if mismatch:
+                names = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
+                lines = []
+                for line in details.splitlines():
+                    key,colon,value = line.partition(': ')
+                    lines.append(names.get(key,key)+'\n'+value if colon else line)
+                details = '\n\n'.join(lines)
+            text = W.QPlainTextEdit()
+            text.setObjectName('errorDetails')
+            text.setReadOnly(True)
+            text.setPlainText(details)
+            text.setLineWrapMode(W.QPlainTextEdit.WidgetWidth)
+            text.setWordWrapMode(G.QTextOption.WrapAnywhere)
+            text.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
+            text.setFixedHeight(168)
+            layout.addWidget(text)
+        buttons = W.QDialogButtonBox(W.QDialogButtonBox.Ok)
+        buttons.button(W.QDialogButtonBox.Ok).setObjectName('primary')
+        buttons.accepted.connect(self.accept)
+        layout.addWidget(buttons)
+        screen = self.screen()
+        width = min(620,screen.availableGeometry().width()-80) if screen else 620
+        self.setFixedWidth(width)
+        self.adjustSize()
 
 
 class KeyboardHelpDialog(W.QDialog):
