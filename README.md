@@ -37,7 +37,7 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 
 Overlay visibility switches immediately between cached base and heatmap images, without the threshold debounce or another render. Threshold and opacity changes refresh the cached heatmap in the background, even while the overlay is hidden. A newly requested heatmap must finish rendering before it can be shown.
 
-Opacity keyboard shortcuts bypass the 180 ms debounce. If a calculation is already running, the latest requested opacity renders immediately after it finishes, without queuing intermediate shortcut values.
+Typed overlay opacity is applied when committed with Enter or by leaving the field, rather than on each keystroke. Enter returns focus to the active image. Opacity keyboard shortcuts bypass the 180 ms debounce. If a calculation is already running, the latest requested opacity renders immediately after it finishes, without queuing intermediate shortcut values.
 
 New images open fitted to the workspace. Fit follows window and tab size changes until you manually zoom; **Fit** or **F** restores this behavior. The editable zoom percentage and **Fit** button sit at the right of the **Slide image** bar above the image workspace. Click a location on the image, then type a zoom value and press Enter or leave the field to zoom with that location centred where image bounds allow. Dragging to pan does not select a new zoom location. Fit clears the selection; without a selection, typed zoom keeps the current view centre. The field also updates on Ctrl+wheel zoom and fit. 100% is the loaded thumbnail's native pixel scale, not the original slide's microscope magnification.
 
