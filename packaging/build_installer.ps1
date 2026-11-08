@@ -7,6 +7,24 @@ $installerScript = Join-Path $PSScriptRoot 'WSI_Anomaly_Heatmap_Visualizer.iss'
 $workPath = Join-Path $projectRoot 'build\pyinstaller'
 $distPath = Join-Path $projectRoot 'build\dist'
 
+$viewerSource = Get-Content -LiteralPath (Join-Path $projectRoot 'viewer.py') -Raw
+$installerSource = Get-Content -LiteralPath $installerScript -Raw
+$appVersionMatch = [regex]::Match($viewerSource, "APP_VERSION\s*=\s*'([^']+)'")
+$installerVersionMatch = [regex]::Match($installerSource, '#define AppVersion "([^"]+)"')
+
+if (-not $appVersionMatch.Success -or -not $installerVersionMatch.Success) {
+    throw 'Could not read the application and installer versions.'
+}
+
+$appVersion = $appVersionMatch.Groups[1].Value
+$installerVersion = $installerVersionMatch.Groups[1].Value
+if ($appVersion.EndsWith('-dev')) {
+    throw "Refusing to package development version $appVersion. Build installers from stable main or a release tag."
+}
+if ($appVersion -ne $installerVersion) {
+    throw "Application version $appVersion does not match installer version $installerVersion."
+}
+
 if (-not (Test-Path -LiteralPath $python)) {
     throw "Project Python environment not found: $python"
 }

@@ -1,6 +1,6 @@
 #define AppName "WSI_Anomaly_Heatmap_Visualizer"
-#define AppVersion "0.4.4"
-#define AppNumericVersion "0.4.4.0"
+#define AppVersion "1.0.0"
+#define AppNumericVersion "1.0.0.0"
 #define AppPublisher "AIRA Matrix"
 #define AppExeName "WSI_Anomaly_Heatmap_Visualizer.exe"
 #define AppFolderName "WSI_Anomaly_Heatmap_Visualizer"
