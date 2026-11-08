@@ -1,6 +1,6 @@
 # WSI Anomaly Heatmap Visualizer
 
-Current development version: **0.4.5-dev**. The toolbar and **About** dialog display the version and application identity. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
+Current development version: **1.0.0-dev**. The toolbar and **About** dialog display the version and application identity. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files.
 
@@ -13,6 +13,21 @@ The release build is a self-contained Windows application; recipients do not nee
 ```
 
 The build requires the project virtual environment with PyInstaller and Inno Setup 6. PyInstaller staging files are written under `build/`; the distributable setup executable is written to `Release/`. The installer uses a per-user installation by default, creates Start menu and optional desktop shortcuts, and registers an uninstaller in Windows Settings.
+
+## Release workflow
+
+Experiment and test on `dev`, using a version ending in `-dev`. Merge successful changes into `main`, set one stable version consistently across the application and packaging metadata, and build the installer only from `main` or its release tag. The build script rejects development versions and mismatched application/installer versions.
+
+Stable releases use Semantic Versioning:
+
+| Version change | Purpose |
+| -------------- | ------- |
+| `1.0.0` | First stable installer release |
+| Patch (`1.0.1`) | Fixes and small refinements |
+| Minor (`1.1.0`) | Backward-compatible new functionality |
+| Major (`2.0.0`) | Compatibility-breaking changes |
+
+Tag each stable release as `vX.Y.Z` and create a matching GitHub Release containing the setup executable, its SHA-256 checksum and release notes. After releasing, advance `dev` to the next planned version with the `-dev` suffix.
 
 Source builds whose version ends in `-dev` include **Refresh preview** in the toolbar. It restarts the preview to load saved code changes, preserving window size, position and maximized state. Open inputs and settings reset. Wait for processing to finish before refreshing. This action is excluded from stable versions and packaged executables.
 
