@@ -4,9 +4,19 @@ Current stable version: **0.4.4**. The toolbar and **About** dialog display the 
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files.
 
-On the `dev` branch, the development source preview includes **Refresh preview** in the toolbar. It restarts the preview to load saved code changes, preserving window size, position and maximized state. Open inputs and settings reset. Wait for processing to finish before refreshing. This action is excluded from stable versions and packaged executables.
+## Windows installer
 
-On `dev`, at startup (including after Refresh), the development source preview automatically loads `1ebbf9f3-d427-28d0-d08e-acb971b99668_144927` from the project's `Masks` folder and builds its heatmap. If its three input files are unavailable, the preview remains open for manual loading. Stable versions and packaged executables do not auto-load this sample.
+The release build is a self-contained Windows application; recipients do not need Python installed. Build the application folder and setup executable from the project root with:
+
+```powershell
+.\packaging\build_installer.ps1
+```
+
+The build requires the project virtual environment with PyInstaller and Inno Setup 6. PyInstaller staging files are written under `build/`; the distributable setup executable is written to `Release/`. The installer uses a per-user installation by default, creates Start menu and optional desktop shortcuts, and registers an uninstaller in Windows Settings.
+
+Source builds whose version ends in `-dev` include **Refresh preview** in the toolbar. It restarts the preview to load saved code changes, preserving window size, position and maximized state. Open inputs and settings reset. Wait for processing to finish before refreshing. This action is excluded from stable versions and packaged executables.
+
+Those development source builds also automatically load `1ebbf9f3-d427-28d0-d08e-acb971b99668_144927` from the project's `Masks` folder at startup and after Refresh. If its three input files are unavailable, the preview remains open for manual loading. Stable versions and packaged executables do not auto-load this sample.
 
 Each tab holds one WSI. Clicking a loaded tab selects it and copies its full WSI name to the clipboard, even when the tab label is shortened. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base and mask dimensions must match. Raw SVS reading is not included in this version.
 
