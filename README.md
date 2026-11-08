@@ -1,12 +1,12 @@
 # WSI Anomaly Heatmap Visualizer
 
-Current stable version: **0.4.4**. The toolbar and **About** dialog display the version and application identity. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
+Current development version: **0.4.5-dev**. The toolbar and **About** dialog display the version and application identity. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files.
 
 ## Windows installer
 
-The release build is a self-contained Windows application; recipients do not need Python installed. Build the application folder and setup executable from the project root with:
+The release build is a self-contained Windows application; recipients do not need Python installed. Build installers only from the stable `main` branch. From the project root, run:
 
 ```powershell
 .\packaging\build_installer.ps1
