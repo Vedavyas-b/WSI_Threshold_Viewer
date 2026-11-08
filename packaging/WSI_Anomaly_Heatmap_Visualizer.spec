@@ -21,9 +21,8 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='WSI_Anomaly_Heatmap_Visualizer',
     icon=str(project_root/'assets'/'app_icon.ico'),
     version=str(project_root/'packaging'/'version_info.txt'),
@@ -39,4 +38,14 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name='WSI_Anomaly_Heatmap_Visualizer',
 )
