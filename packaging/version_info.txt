@@ -13,7 +13,8 @@ VSVersionInfo(
     StringFileInfo([
       StringTable(
         '040904B0',
-        [StringStruct('FileDescription', 'WSI Anomaly Heatmap Visualizer'),
+        [StringStruct('CompanyName', 'Vedavyas'),
+         StringStruct('FileDescription', 'WSI Anomaly Heatmap Visualizer'),
          StringStruct('FileVersion', '1.0.0'),
          StringStruct('InternalName', 'WSI_Anomaly_Heatmap_Visualizer'),
          StringStruct('OriginalFilename', 'WSI_Anomaly_Heatmap_Visualizer.exe'),

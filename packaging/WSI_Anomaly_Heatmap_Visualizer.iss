@@ -1,7 +1,7 @@
 #define AppName "WSI_Anomaly_Heatmap_Visualizer"
 #define AppVersion "1.0.0"
 #define AppNumericVersion "1.0.0.0"
-#define AppPublisher "AIRA Matrix"
+#define AppPublisher "Vedavyas"
 #define AppExeName "WSI_Anomaly_Heatmap_Visualizer.exe"
 #define AppFolderName "WSI_Anomaly_Heatmap_Visualizer"
 
@@ -27,6 +27,7 @@ WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
 VersionInfoVersion={#AppNumericVersion}
+VersionInfoCompany={#AppPublisher}
 VersionInfoProductName={#AppName}
 VersionInfoProductVersion={#AppNumericVersion}
 VersionInfoDescription={#AppName} installer
