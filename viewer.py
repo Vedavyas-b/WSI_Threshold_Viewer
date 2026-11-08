@@ -1158,12 +1158,18 @@ class KeyboardHelpDialog(W.QDialog):
         scroll.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
         content = W.QWidget()
         groups = W.QHBoxLayout(content)
-        groups.setContentsMargins(0,0,8,0)
+        groups.setContentsMargins(0,0,0,0)
         groups.setSpacing(24)
-        columns = [W.QVBoxLayout(),W.QVBoxLayout()]
-        for column in columns:
+        columns = []
+        for index in range(2):
+            column_widget = W.QWidget()
+            column_widget.setObjectName(f'helpColumn{index+1}')
+            column_widget.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
+            column = W.QVBoxLayout(column_widget)
+            column.setContentsMargins(0,0,0,0)
             column.setSpacing(18)
-            groups.addLayout(column,1)
+            columns.append(column)
+            groups.addWidget(column_widget,1)
         sections = [
             ('Heatmap',[
                 ('L / Shift + L','Lower threshold: decrease / increase by 1'),
@@ -1171,6 +1177,10 @@ class KeyboardHelpDialog(W.QDialog):
                 ('H','Show / hide overlay'),
                 ('C','Toggle threshold comparison'),
                 ('Shift + < / >','Opacity: decrease / increase by 5 percentage points'),
+            ]),
+            ('Application',[
+                ('F1','Open keyboard shortcuts'),
+                ('Ctrl + S','Save visualization as PNG'),
             ]),
             ('Image navigation',[
                 ('Ctrl + scroll','Zoom in / out'),
@@ -1203,10 +1213,11 @@ class KeyboardHelpDialog(W.QDialog):
                 key.setFixedWidth(144)
                 action = W.QLabel(description)
                 action.setWordWrap(True)
+                action.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
                 grid.addWidget(key,row,0)
                 grid.addWidget(action,row,1)
             group.addLayout(grid)
-            column = columns[0] if heading in ('Heatmap','Dev preview') else columns[1]
+            column = columns[0] if heading in ('Heatmap','Application','Dev preview') else columns[1]
             column.addLayout(group)
         for column in columns:
             column.addStretch()
@@ -1261,9 +1272,12 @@ class Window(W.QMainWindow):
         spacer = W.QWidget()
         spacer.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Preferred)
         bar.addWidget(spacer)
+        shortcuts = {'Save visualization PNG':'Ctrl+S','Keyboard help':'F1'}
         for title,callback in [('New WSI tab',self.add),('Save visualization PNG',self.save_visualization),('Export settings CSV',self.export),('Keyboard help',self.help),('About',self.about)]:
             action = bar.addAction(title)
             action.triggered.connect(callback)
+            if title in shortcuts:
+                action.setShortcut(G.QKeySequence(shortcuts[title]))
         if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
             refresh = bar.addAction('Refresh preview')
             refresh.setToolTip('Restart with the latest source code. Open inputs and settings will reset.')
@@ -1340,6 +1354,14 @@ class Window(W.QMainWindow):
         key,mods = event.key(),event.modifiers()
         ctrl = bool(mods & C.Qt.ControlModifier)
         shift = bool(mods & C.Qt.ShiftModifier)
+        if key==C.Qt.Key_F1 and mods==C.Qt.NoModifier:
+            if not event.isAutoRepeat():
+                self.help()
+            return True
+        if ctrl and key==C.Qt.Key_S and not mods & (C.Qt.ShiftModifier|C.Qt.AltModifier|C.Qt.MetaModifier):
+            if not event.isAutoRepeat():
+                self.save_visualization()
+            return True
         if ctrl and key==C.Qt.Key_T:
             self.add(); return True
         if ctrl and key==C.Qt.Key_W:
