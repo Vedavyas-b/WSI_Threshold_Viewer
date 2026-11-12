@@ -18,7 +18,7 @@ if (-not $appVersionMatch.Success -or -not $installerVersionMatch.Success) {
 
 $appVersion = $appVersionMatch.Groups[1].Value
 $installerVersion = $installerVersionMatch.Groups[1].Value
-if ($appVersion.EndsWith('-dev')) {
+if ($appVersion.Contains('-dev')) {
     throw "Refusing to package development version $appVersion. Build installers from stable main or a release tag."
 }
 if ($appVersion -ne $installerVersion) {

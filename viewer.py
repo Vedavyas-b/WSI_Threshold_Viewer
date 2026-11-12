@@ -25,7 +25,7 @@ ANOMALY_CUTOFF = .25
 INPUT_NAMES = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.1.0-dev'
+APP_VERSION = '1.1.0-dev.1'
 
 
 def resource_path(relative_path):
@@ -74,7 +74,7 @@ def find_study(folder):
 
 
 def show_preview_window(window,geometry=None):
-    if geometry and APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+    if geometry and '-dev' in APP_VERSION and not getattr(sys,'frozen',False):
         window.restoreGeometry(C.QByteArray.fromBase64(geometry.encode('ascii')))
     if window.isMaximized():
         window.showMaximized()
@@ -1438,7 +1438,7 @@ class KeyboardHelpDialog(W.QDialog):
                 ('Ctrl+Shift+Tab','Previous tab'),
             ]),
         ]
-        if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+        if '-dev' in APP_VERSION and not getattr(sys,'frozen',False):
             sections.append(('Dev Preview',[('R','Refresh Preview')]))
         for heading,rows in sections:
             group = W.QVBoxLayout()
@@ -1506,7 +1506,7 @@ class Window(W.QMainWindow):
         brand = W.QLabel(APP_NAME)
         brand.setObjectName('brand')
         bar.addWidget(brand)
-        if APP_VERSION.endswith('-dev'):
+        if '-dev' in APP_VERSION:
             # Only development builds show the version beside the title.
             version = W.QLabel('v' + APP_VERSION)
             version.setObjectName('version')
@@ -1526,7 +1526,7 @@ class Window(W.QMainWindow):
         self.save_action = actions['Save Visualization PNG']
         self.export_action = actions['Export Settings CSV']
         self.tabs.currentChanged.connect(self.update_actions)
-        if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+        if '-dev' in APP_VERSION and not getattr(sys,'frozen',False):
             refresh = bar.addAction('Refresh Preview')
             refresh.setToolTip('Restart with the latest source code. Open inputs and settings will reset.')
             refresh.triggered.connect(self.refresh_preview)
@@ -1552,7 +1552,7 @@ class Window(W.QMainWindow):
             ('C',self.toggle_compare,False),
             ('F',self.fit_current,True),
         ]
-        if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+        if '-dev' in APP_VERSION and not getattr(sys,'frozen',False):
             bindings.append(('R',self.refresh_preview,False))
         for keys,callback,repeat in bindings:
             shortcut = G.QShortcut(G.QKeySequence(keys),self)
@@ -1694,7 +1694,7 @@ class Window(W.QMainWindow):
         dialog.deleteLater()
 
     def refresh_preview(self):
-        if not APP_VERSION.endswith('-dev') or getattr(sys,'frozen',False):
+        if not '-dev' in APP_VERSION or getattr(sys,'frozen',False):
             return
         if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
             W.QMessageBox.information(self,'Please Wait','Image processing is still running. Refresh after it finishes.')
@@ -1708,7 +1708,7 @@ class Window(W.QMainWindow):
             W.QMessageBox.warning(self,'Refresh Preview','Could not restart the preview. Open Start_Viewer.bat to try again.')
 
     def load_preview_sample(self):
-        if not APP_VERSION.endswith('-dev') or getattr(sys,'frozen',False):
+        if not '-dev' in APP_VERSION or getattr(sys,'frozen',False):
             return
         tab = self.tabs.currentWidget()
         if tab is None or tab.busy or tab.paths:
@@ -1803,6 +1803,6 @@ if __name__=='__main__':
     app.setStyle('Fusion')
     window=Window()
     show_preview_window(window,preview_options.preview_geometry)
-    if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+    if '-dev' in APP_VERSION and not getattr(sys,'frozen',False):
         C.QTimer.singleShot(0,window.load_preview_sample)
     sys.exit(app.exec())
