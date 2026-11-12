@@ -311,6 +311,7 @@ class View(W.QGraphicsView):
         self.item = self.scene().addPixmap(G.QPixmap())
         self.overlay_item = self.scene().addPixmap(G.QPixmap())
         self.overlay_item.setZValue(1)
+        self.overlay_source = None
         self.setDragMode(W.QGraphicsView.ScrollHandDrag)
         self.setTransformationAnchor(W.QGraphicsView.AnchorUnderMouse)
         self.setRenderHint(G.QPainter.SmoothPixmapTransform)
@@ -404,24 +405,42 @@ class View(W.QGraphicsView):
         painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignBottom,metrics.elidedText(text,C.Qt.ElideRight,int(text_rect.width())))
         painter.end()
 
-    def display(self, array, fit=False):
-        self.zoom_point = None
-        self.zoom_press_position = None
+    @staticmethod
+    def pixmap_from(array):
         h,w,_ = array.shape
         image = G.QImage(array.data,w,h,array.strides[0],G.QImage.Format_RGB888).copy()
-        self.item.setPixmap(G.QPixmap.fromImage(image))
-        self.overlay_item.setPixmap(G.QPixmap())
+        return G.QPixmap.fromImage(image)
+
+    def display(self, array, fit=False, pixmap=None):
+        # Pass an existing pixmap of the same image to share it without copying.
+        self.zoom_point = None
+        self.zoom_press_position = None
+        self.item.setPixmap(pixmap if pixmap is not None else self.pixmap_from(array))
+        self.clear_overlay()
         self.scene().setSceneRect(self.item.boundingRect())
         if fit:
             self.fit()
         else:
             self.zoom_changed.emit(self.transform().m11()*100)
 
-    def cache_overlay(self,array,visible):
-        h,w,_ = array.shape
-        image = G.QImage(array.data,w,h,array.strides[0],G.QImage.Format_RGB888).copy()
-        self.overlay_item.setPixmap(G.QPixmap.fromImage(image))
-        self.overlay_item.setVisible(visible)
+    def clear_overlay(self):
+        self.overlay_item.setPixmap(G.QPixmap())
+        self.overlay_source = None
+        self.set_overlay_visible(False)
+
+    def cache_overlay(self,array,visible,pixmap=None):
+        # Convert only when the heatmap array changed; pixmap shares an existing one.
+        if array is not self.overlay_source or self.overlay_item.pixmap().isNull():
+            self.overlay_item.setPixmap(pixmap if pixmap is not None else self.pixmap_from(array))
+            self.overlay_source = array
+        self.set_overlay_visible(visible)
+
+    def set_overlay_visible(self,visible):
+        # The heatmap image already contains the base image, so the base layer
+        # underneath is hidden while it shows instead of being painted twice.
+        shown = visible and not self.overlay_item.pixmap().isNull()
+        self.overlay_item.setVisible(shown)
+        self.item.setVisible(not shown)
 
     def fit(self):
         self.zoom_point = None
@@ -749,7 +768,13 @@ class Tab(W.QWidget):
     def display_base(self,fit=False):
         self.view.display(self.base,fit)
         if self.compare.isChecked():
-            self.view_b.display(self.base,fit)
+            self.view_b.display(self.base,fit,self.view.item.pixmap())
+
+    def show_overlay_b(self):
+        # When B's heatmap is the same image as A's, share A's pixmap.
+        same = self.overlay_b is self.overlay_composite
+        self.view_b.cache_overlay(self.overlay_b,self.show_overlay.isChecked(),
+                                  self.view.overlay_item.pixmap() if same else None)
 
     def set_comparison(self,enabled):
         center = self.view.mapToScene(self.view.viewport().rect().center())
@@ -767,9 +792,11 @@ class Tab(W.QWidget):
         for header in self.image_headers:
             header.setVisible(enabled)
         if enabled and self.base is not None:
-            self.view_b.display(self.base)
+            # Reuse A's images instead of converting the full slide again.
+            if self.view_b.item.pixmap().cacheKey() != self.view.item.pixmap().cacheKey():
+                self.view_b.display(self.base,pixmap=self.view.item.pixmap())
             if self.overlay_b is not None:
-                self.view_b.cache_overlay(self.overlay_b,self.show_overlay.isChecked())
+                self.show_overlay_b()
         if not enabled:
             self.set_active_view(self.view)
         def restore_view():
@@ -857,8 +884,8 @@ class Tab(W.QWidget):
 
     def toggle_overlay(self,checked):
         ready = self.overlay_revision == self.revision and self.overlay_composite is not None
-        self.view.overlay_item.setVisible(checked and ready)
-        self.view_b.overlay_item.setVisible(checked and ready and self.overlay_b is not None)
+        self.view.set_overlay_visible(checked and ready)
+        self.view_b.set_overlay_visible(checked and ready and self.overlay_b is not None)
         self.composite = self.overlay_composite if checked and ready else self.base
 
     def invalidate(self,*args):
@@ -987,8 +1014,8 @@ class Tab(W.QWidget):
         self.composite = None
         self.overlay_composite = None
         self.overlay_revision = -1
-        self.view.overlay_item.setVisible(False)
-        self.view_b.overlay_item.setVisible(False)
+        self.view.set_overlay_visible(False)
+        self.view_b.set_overlay_visible(False)
         self.overlay_b = None
         self.cache_key_a = self.cache_key_b = None
         self.update_controls()
@@ -1097,22 +1124,14 @@ class Tab(W.QWidget):
                 self.timer.start()
             return
         images,keys = payload
-        previous_a = self.overlay_composite
         self.overlay_composite = images[0]
         self.cache_key_a = keys[0]
         self.overlay_revision = rev
-        if images[0] is not previous_a or self.view.overlay_item.pixmap().isNull():
-            self.view.cache_overlay(images[0],self.show_overlay.isChecked())
-        else:
-            self.view.overlay_item.setVisible(self.show_overlay.isChecked())
+        self.view.cache_overlay(images[0],self.show_overlay.isChecked())
         if len(images) == 2:
-            previous_b = self.overlay_b
             self.overlay_b = images[1]
             self.cache_key_b = keys[1]
-            if images[1] is not previous_b or self.view_b.overlay_item.pixmap().isNull():
-                self.view_b.cache_overlay(images[1],self.show_overlay.isChecked())
-            else:
-                self.view_b.overlay_item.setVisible(self.show_overlay.isChecked())
+            self.show_overlay_b()
         self.composite = images[0] if self.show_overlay.isChecked() else self.base
         for label,details,key in zip(self.image_labels,self.image_details,keys):
             name = 'A' if label is self.image_labels[0] else 'B'
