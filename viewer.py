@@ -26,7 +26,7 @@ INPUT_NAMES = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
 DEFAULT_WINDOW_SIZE = (1400,940)
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.1.0-dev.1'
+APP_VERSION = '1.1.0-dev.2'
 
 
 def resource_path(relative_path):
