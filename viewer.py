@@ -1388,8 +1388,33 @@ class Window(W.QMainWindow):
             refresh.setToolTip('Restart with the latest source code. Open inputs and settings will reset.')
             refresh.triggered.connect(self.refresh_preview)
         self.copy_notice = CopyNotice(self)
+        self.add_shortcuts()
         self.add()
-        W.QApplication.instance().installEventFilter(self)
+
+    def add_shortcuts(self):
+        """Qt matches these keys itself and calls Python only when one is pressed.
+        Text and number fields keep letter keys, so typing never triggers them."""
+        bindings = [
+            ('Ctrl+T',self.add,True),
+            ('Ctrl+W',lambda:self.close_tab(self.tabs.currentIndex()),True),
+            ('Ctrl+Tab',lambda:self.cycle_tabs(1),True),
+            ('Ctrl+Shift+Tab',lambda:self.cycle_tabs(-1),True),
+            ('L',lambda:self.step_threshold('lower',-1),True),
+            ('Shift+L',lambda:self.step_threshold('lower',1),True),
+            ('U',lambda:self.step_threshold('upper',-1),True),
+            ('Shift+U',lambda:self.step_threshold('upper',1),True),
+            ('Shift+<',lambda:self.step_opacity(-1),True),
+            ('Shift+>',lambda:self.step_opacity(1),True),
+            ('H',self.toggle_overlay,True),
+            ('C',self.toggle_compare,False),
+            ('F',self.fit_current,True),
+        ]
+        if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
+            bindings.append(('R',self.refresh_preview,False))
+        for keys,callback,repeat in bindings:
+            shortcut = G.QShortcut(G.QKeySequence(keys),self)
+            shortcut.setAutoRepeat(repeat)
+            shortcut.activated.connect(callback)
 
     def add(self):
         tab = Tab(self)
@@ -1468,54 +1493,36 @@ class Window(W.QMainWindow):
         if self.tabs.count():
             self.tabs.setCurrentIndex((self.tabs.currentIndex()+step)%self.tabs.count())
 
-    def eventFilter(self,obj,event):
-        if event.type()!=C.QEvent.KeyPress or W.QApplication.activeModalWidget():
-            return False
-        key,mods = event.key(),event.modifiers()
-        ctrl = bool(mods & C.Qt.ControlModifier)
-        shift = bool(mods & C.Qt.ShiftModifier)
-        if key==C.Qt.Key_F1 and mods==C.Qt.NoModifier:
-            if not event.isAutoRepeat():
-                self.help()
-            return True
-        if ctrl and key==C.Qt.Key_S and not mods & (C.Qt.ShiftModifier|C.Qt.AltModifier|C.Qt.MetaModifier):
-            if not event.isAutoRepeat():
-                self.save_visualization()
-            return True
-        if ctrl and key==C.Qt.Key_T:
-            self.add(); return True
-        if ctrl and key==C.Qt.Key_W:
-            self.close_tab(self.tabs.currentIndex()); return True
-        if ctrl and key==C.Qt.Key_Tab and self.tabs.count():
-            self.tabs.setCurrentIndex((self.tabs.currentIndex()+(-1 if shift else 1))%self.tabs.count()); return True
-        if isinstance(W.QApplication.focusWidget(),(W.QLineEdit,W.QAbstractSpinBox,W.QTextEdit)):
-            return False
+    def step_threshold(self,which,direction):
+        # L / U act on the setting of the last focused image.
         tab = self.tabs.currentWidget()
         if tab is None:
-            return False
-        if mods & (C.Qt.ControlModifier|C.Qt.AltModifier|C.Qt.MetaModifier):
-            return False
-        if shift and key in (C.Qt.Key_Less,C.Qt.Key_Greater,C.Qt.Key_Comma,C.Qt.Key_Period):
-            direction = -1 if key in (C.Qt.Key_Less,C.Qt.Key_Comma) else 1
+            return
+        setting_b = tab.compare.isChecked() and tab.active_view is tab.view_b
+        lower,upper = (tab.lower_b,tab.upper_b) if setting_b else (tab.lower,tab.upper)
+        field = lower if which == 'lower' else upper
+        if field.isEnabled() and field.value() is not None:
+            field.setValue(field.value()+KEYBOARD_STEP*direction)
+
+    def step_opacity(self,direction):
+        tab = self.tabs.currentWidget()
+        if tab is not None and tab.opacity.isEnabled():
             tab.step_opacity(direction)
-            return True
-        if key==C.Qt.Key_R and APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
-            if not event.isAutoRepeat():
-                self.refresh_preview()
-            return True
-        if key in (C.Qt.Key_L,C.Qt.Key_U):
-            controls = (tab.lower_b,tab.upper_b) if tab.compare.isChecked() and tab.active_view is tab.view_b else (tab.lower,tab.upper)
-            spin = controls[0] if key==C.Qt.Key_L else controls[1]
-            spin.setValue(spin.value()+KEYBOARD_STEP*(1 if shift else -1)); return True
-        if key==C.Qt.Key_C:
-            if not event.isAutoRepeat():
-                tab.compare.toggle()
-            return True
-        if key==C.Qt.Key_H:
-            tab.show_overlay.toggle(); return True
-        if key==C.Qt.Key_F:
-            tab.fit_views(); return True
-        return False
+
+    def toggle_overlay(self):
+        tab = self.tabs.currentWidget()
+        if tab is not None and tab.show_overlay.isEnabled():
+            tab.show_overlay.toggle()
+
+    def toggle_compare(self):
+        tab = self.tabs.currentWidget()
+        if tab is not None and tab.compare.isEnabled():
+            tab.compare.toggle()
+
+    def fit_current(self):
+        tab = self.tabs.currentWidget()
+        if tab is not None:
+            tab.fit_views()
 
     def save_visualization(self):
         tab = self.tabs.currentWidget()
