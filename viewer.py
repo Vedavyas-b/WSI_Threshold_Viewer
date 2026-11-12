@@ -217,6 +217,7 @@ class View(W.QGraphicsView):
         self.setRenderHint(G.QPainter.SmoothPixmapTransform)
         self.zoom_point = None
         self.zoom_press_position = None
+        self.notice = None
         self.auto_fit = True
         self.fit_timer = C.QTimer(self)
         self.fit_timer.setSingleShot(True)
@@ -273,6 +274,36 @@ class View(W.QGraphicsView):
             painter.setFont(G.QFont('Segoe UI',11))
             painter.drawText(rect.adjusted(20,18,-20,18),C.Qt.AlignCenter,'Load a base image, tissue mask and mapping CSV to begin.')
             painter.end()
+        elif self.notice:
+            self.paint_notice(*self.notice)
+
+    def set_notice(self,title=None,text=None):
+        """Show a centred card over a lightly shaded slide, or clear it."""
+        notice = (title,text) if title else None
+        if notice != self.notice:
+            self.notice = notice
+            self.viewport().update()
+
+    def paint_notice(self,title,text):
+        painter = G.QPainter(self.viewport())
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        rect = self.viewport().rect()
+        painter.fillRect(rect,G.QColor(29,41,57,46))
+        font = G.QFont('Segoe UI',11)
+        painter.setFont(font)
+        metrics = G.QFontMetrics(font)
+        width = min(rect.width()-32,max(metrics.horizontalAdvance(title),metrics.horizontalAdvance(text))+56)
+        height = metrics.height()*2+30
+        card = C.QRectF(rect.center().x()-width/2,rect.center().y()-height/2,width,height)
+        painter.setPen(G.QPen(G.QColor('#dce2ea'),1))
+        painter.setBrush(G.QColor(255,255,255,235))
+        painter.drawRoundedRect(card,10,10)
+        text_rect = card.adjusted(12,15,-12,-15)
+        painter.setPen(G.QColor('#334155'))
+        painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignTop,title)
+        painter.setPen(G.QColor('#64748b'))
+        painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignBottom,metrics.elidedText(text,C.Qt.ElideRight,int(text_rect.width())))
+        painter.end()
 
     def display(self, array, fit=False):
         self.zoom_point = None
@@ -528,6 +559,43 @@ class Tab(W.QWidget):
         self.processing_timer.setInterval(100)
         self.processing_timer.timeout.connect(self.update_processing)
         self.panel_layout.addStretch()
+        self.update_controls()
+
+    def has_heatmap(self):
+        return self.overlay_composite is not None
+
+    def update_notices(self):
+        # Explain the empty heatmap once inputs are ready but thresholds are missing.
+        ready = self.distance is not None
+        for view,lower,upper in ((self.view,self.lower,self.upper),(self.view_b,self.lower_b,self.upper_b)):
+            if ready and (lower.value() is None or upper.value() is None):
+                view.set_notice('No Thresholds Entered','Enter the lower and upper thresholds to build the heatmap')
+            else:
+                view.set_notice()
+
+    def update_controls(self):
+        # Thresholds need the distance map; overlay controls need a rendered heatmap.
+        ready = self.distance is not None
+        for control in (self.lower,self.upper,self.lower_b,self.upper_b):
+            control.setEnabled(ready)
+        for control in (self.opacity,self.show_overlay):
+            control.setEnabled(self.has_heatmap())
+        # Keep Compare usable while it is on, so it can always be turned off.
+        self.compare.setEnabled(self.has_heatmap() or self.compare.isChecked())
+        self.build_button.setEnabled(len(self.paths) == 3)
+        self.fit_button.setEnabled(self.base is not None)
+        self.update_notices()
+        self.window.update_actions()
+
+    def set_input_button(self,key,path):
+        """Show whether an input button holds a file (path) or is empty (None)."""
+        button = self.upload_buttons[key]
+        button.setProperty('loaded',path is not None)
+        button.setToolTip('Loaded: ' + path if path else '')
+        button.setAccessibleName(button.text() + (': file loaded successfully' if path else ': no file loaded'))
+        button.style().unpolish(button)
+        button.style().polish(button)
+        button.update()
 
     def add_zoom_controls(self):
         header = W.QWidget()
@@ -560,11 +628,11 @@ class Tab(W.QWidget):
         self.view.zoom_changed.connect(self.sync_zoom_percentage)
         self.view_b.zoom_changed.connect(self.sync_zoom_percentage)
         view_controls.addWidget(self.zoom_field)
-        reset = W.QPushButton('Fit')
-        reset.setToolTip('Fit image to workspace (F)')
-        reset.setAccessibleName('Fit image to workspace')
-        reset.clicked.connect(self.fit_views)
-        view_controls.addWidget(reset)
+        self.fit_button = W.QPushButton('Fit (F)')
+        self.fit_button.setToolTip('Fit image to workspace (F)')
+        self.fit_button.setAccessibleName('Fit image to workspace')
+        self.fit_button.clicked.connect(self.fit_views)
+        view_controls.addWidget(self.fit_button)
         return header
 
     def set_active_view(self,view):
@@ -628,6 +696,7 @@ class Tab(W.QWidget):
                 self.sync_views(self.view)
         C.QTimer.singleShot(0,self,restore_view)
         self.schedule()
+        self.update_controls()
 
     def sync_zoom_percentage(self,value):
         self.zoom_field.setEnabled(True)
@@ -672,6 +741,7 @@ class Tab(W.QWidget):
             self.preview()
 
     def schedule(self,*args):
+        self.update_notices()
         self.revision += 1
         self.timer.start()
 
@@ -824,6 +894,7 @@ class Tab(W.QWidget):
         self.view_b.overlay_item.setVisible(False)
         self.overlay_b = None
         self.cache_key_a = self.cache_key_b = None
+        self.update_controls()
         try:
             validate_slide_names(self.paths)
         except ValueError as exc:
@@ -856,6 +927,7 @@ class Tab(W.QWidget):
             return
         self.distance,self.blur,self.distances,self.labels,self.skipped,self.nonoverlapping_patches = result
         self.busy = False
+        self.update_controls()
         if self.immediate_preview_pending:
             self.preview()
         else:
@@ -946,6 +1018,7 @@ class Tab(W.QWidget):
             label.setText(f'Setting {name}')
             details.setText(f'Lower Threshold: {key[1]:g}   |   Upper Threshold: {key[2]:g}')
         self.update_results()
+        self.update_controls()
 
     def save(self):
         if (self.busy or self.timer.isActive() or self.composite is None
@@ -1305,6 +1378,11 @@ class Window(W.QMainWindow):
             action.triggered.connect(callback)
             if title in shortcuts:
                 action.setShortcut(G.QKeySequence(shortcuts[title]))
+                action.setAutoRepeat(False)
+            actions[title] = action
+        self.save_action = actions['Save Visualization PNG']
+        self.export_action = actions['Export Settings CSV']
+        self.tabs.currentChanged.connect(self.update_actions)
         if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
             refresh = bar.addAction('Refresh Preview')
             refresh.setToolTip('Restart with the latest source code. Open inputs and settings will reset.')
@@ -1343,6 +1421,8 @@ class Window(W.QMainWindow):
         self.tabs.tabBar().setTabButton(index,W.QTabBar.RightSide,close_slot)
         self.tabs.setCurrentIndex(index)
         self.update_tab_close_buttons()
+        # Start on the image so letter shortcuts work and no button looks selected.
+        tab.view.setFocus(C.Qt.OtherFocusReason)
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -1374,6 +1454,19 @@ class Window(W.QMainWindow):
         tab.timer.stop()
         self.tabs.removeTab(index)
         tab.deleteLater()
+        self.update_actions()
+
+    def update_actions(self,*args):
+        """Enable Save and Export only when there is a heatmap to use."""
+        if not hasattr(self,'export_action'):
+            return
+        tab = self.tabs.currentWidget()
+        self.save_action.setEnabled(tab is not None and tab.has_heatmap())
+        self.export_action.setEnabled(any(self.tabs.widget(i).has_heatmap() for i in range(self.tabs.count())))
+
+    def cycle_tabs(self,step):
+        if self.tabs.count():
+            self.tabs.setCurrentIndex((self.tabs.currentIndex()+step)%self.tabs.count())
 
     def eventFilter(self,obj,event):
         if event.type()!=C.QEvent.KeyPress or W.QApplication.activeModalWidget():
