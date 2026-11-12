@@ -12,7 +12,7 @@ The release build is a self-contained Windows application; recipients do not nee
 .\packaging\build_installer.ps1
 ```
 
-The build requires the project virtual environment with PyInstaller and Inno Setup 6. PyInstaller staging files are written under `build/`; the distributable setup executable is written to `Release/`. The installer uses a per-user installation by default, creates Start menu and optional desktop shortcuts, and registers an uninstaller in Windows Settings.
+Alternatively, double-click **build_windows.bat**. From a clean `dev` or `main` checkout, it switches to `main`, builds, and returns to `dev`. The build requires the project virtual environment with PyInstaller, Inno Setup 6, and access to drive `Y:`. PyInstaller staging files are written under `build/`; the distributable setup executable is written to `Y:\users\Vedavyas\__AiraTox_Tools\WSI_Threshold_Viewer`. The installer uses a per-user installation by default, creates Start menu and optional desktop shortcuts, and registers an uninstaller in Windows Settings.
 
 ## Release workflow
 

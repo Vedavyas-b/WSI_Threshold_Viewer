@@ -53,10 +53,22 @@ if (-not $compiler) {
     throw 'Inno Setup 6 was not found. Install it, then run this script again.'
 }
 
-& $compiler $installerScript
+# Installers go to the shared tools folder, one subfolder per tool.
+$toolsFolder = 'Y:\users\Vedavyas\__AiraTox_Tools'
+if (-not (Test-Path -LiteralPath $toolsFolder -PathType Container)) {
+    throw "The installer folder $toolsFolder is not reachable. Check that drive Y: is connected."
+}
+$output = Join-Path $toolsFolder 'WSI_Threshold_Viewer'
+New-Item -ItemType Directory -Force -Path $output | Out-Null
+
+& $compiler "/O$output" $installerScript
 
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup failed with exit code $LASTEXITCODE."
 }
 
-Write-Host 'Installer created in the Release directory.'
+$installer = Join-Path $output "WSI_Anomaly_Heatmap_Visualizer_Setup_$appVersion.exe"
+if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
+    throw 'The setup EXE was not produced.'
+}
+Write-Host "Build completed: $installer"
