@@ -103,6 +103,27 @@ class ToggleSwitch(W.QCheckBox):
         self.setFocusPolicy(C.Qt.StrongFocus)
         self.setAttribute(C.Qt.WA_Hover)
         self.setMinimumHeight(30)
+        # One number drives the knob position and track colour: 0 = off, 1 = on.
+        self.knob = 0.
+        self.slide = C.QVariantAnimation(self)
+        self.slide.setDuration(160)
+        self.slide.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.slide.valueChanged.connect(self.set_knob)
+        self.toggled.connect(self.slide_to)
+
+    def set_knob(self,value):
+        self.knob = float(value)
+        self.update()
+
+    def slide_to(self,checked):
+        self.slide.stop()
+        if not self.isVisible():
+            # Changed while hidden: show the final position without animating.
+            self.set_knob(1. if checked else 0.)
+            return
+        self.slide.setStartValue(self.knob)
+        self.slide.setEndValue(1. if checked else 0.)
+        self.slide.start()
 
     def sizeHint(self):
         return C.QSize(48+self.fontMetrics().horizontalAdvance(self.text())+4,30)
@@ -116,19 +137,25 @@ class ToggleSwitch(W.QCheckBox):
     def paintEvent(self,event):
         painter = G.QPainter(self)
         painter.setRenderHint(G.QPainter.Antialiasing)
+        if self.slide.state() != C.QAbstractAnimation.Running:
+            self.knob = 1. if self.isChecked() else 0.
         y = (self.height()-20)/2
         track = C.QRectF(1,y,34,20)
-        color = '#444444' if self.isChecked() else '#cccccc'
         if not self.isEnabled():
-            color = '#e2e2e2'
+            off,on = '#e2e8f0','#e2e8f0'
         elif self.underMouse():
-            color = '#303030' if self.isChecked() else '#b8b8b8'
+            off,on = '#94a3b8','#0b6a73'
+        else:
+            off,on = '#cbd5e1','#0f7e87'
+        # Blend the track colour from off to on by the knob position.
+        off,on = G.QColor(off),G.QColor(on)
+        color = G.QColor.fromRgbF(*(a+(b-a)*self.knob for a,b in zip(off.getRgbF()[:3],on.getRgbF()[:3])))
         painter.setPen(C.Qt.NoPen)
-        painter.setBrush(G.QColor(color))
+        painter.setBrush(color)
         painter.drawRoundedRect(track,10,10)
         painter.setBrush(G.QColor('#ffffff'))
-        painter.drawEllipse(C.QRectF(18 if self.isChecked() else 4,y+3,14,14))
-        painter.setPen(G.QColor('#303030' if self.isEnabled() else '#888888'))
+        painter.drawEllipse(C.QRectF(4+14*self.knob,y+3,14,14))
+        painter.setPen(G.QColor('#1d2939' if self.isEnabled() else '#94a3b8'))
         painter.setFont(self.font())
         painter.drawText(self.rect().adjusted(48,0,-2,0),C.Qt.AlignLeft | C.Qt.AlignVCenter,self.text())
         painter.end()
