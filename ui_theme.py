@@ -6,7 +6,12 @@ QToolBar { background: #ffffff; border: none; border-bottom: 1px solid #e2e8f0; 
 QLabel#brand { font-size: 18px; font-weight: 600; color: #1d2939; padding-right: 12px; }
 QLabel#version { color: #64748b; font-size: 11px; padding: 2px 8px; background: #f1f5f9; border-radius: 8px; }
 QToolButton { background: transparent; border: none; border-radius: 6px; padding: 6px 8px; }
-QToolButton:hover { background: #eeeeee; }
+QToolButton:hover { background: #eef6f7; }
+QToolBar QToolButton { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 12px; margin-left: 8px; }
+QToolBar QToolButton:hover { background: #eef6f7; border-color: #b4d8dc; }
+QToolBar QToolButton:pressed { background: #dceff0; }
+QToolBar QToolButton:focus { border-color: #0f7e87; }
+QToolBar QToolButton:disabled { background: #f8fafc; color: #94a3b8; border-color: #e2e8f0; }
 QTabWidget::pane { border: none; }
 QTabBar::tab { background: #e2e8f0; color: #64748b; padding: 9px 8px; margin: 0 6px 0 0; border: 1px solid transparent; border-radius: 7px; min-width: 110px; max-width: 260px; }
 QTabBar::tab:selected { background: #ffffff; color: #1d2939; border-color: #cbd5e1; }
