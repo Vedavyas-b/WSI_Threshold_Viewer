@@ -64,7 +64,7 @@ def validate_slide_names(paths):
     identities = {kind: input_slide_id(path,kind) for kind,path in paths.items()}
     if any(not value for value in identities.values()) or len(set(identities.values())) > 1:
         files = '\n'.join(f'{kind}: {Path(path).name}' for kind,path in paths.items())
-        raise ValueError('WSI names must match. Select a base image, tissue mask and CSV '
+        raise ValueError('WSI names must match. Select a base image, tissue mask and mapping CSV '
                          'from the same WSI.\n\n' + files)
 
 
@@ -242,7 +242,7 @@ class View(W.QGraphicsView):
             painter.setPen(G.QColor('#64748b'))
             painter.setFont(G.QFont('Segoe UI',18))
             rect = self.viewport().rect()
-            painter.drawText(rect.adjusted(20,-18,-20,-18),C.Qt.AlignCenter,'Your slide workspace')
+            painter.drawText(rect.adjusted(20,-18,-20,-18),C.Qt.AlignCenter,'Your Slide Workspace')
             painter.setFont(G.QFont('Segoe UI',11))
             painter.drawText(rect.adjusted(20,18,-20,18),C.Qt.AlignCenter,'Load a base image, tissue mask and mapping CSV to begin.')
             painter.end()
@@ -409,7 +409,7 @@ class Tab(W.QWidget):
         layout.addWidget(scroll)
         self.section('Inputs')
         self.upload_buttons = {}
-        for key,title in [('base','Load base image'),('mask','Load tissue mask'),('csv','Load mapping CSV')]:
+        for key,title in [('base','Load Base Image'),('mask','Load Tissue Mask'),('csv','Load Mapping CSV')]:
             button = W.QPushButton(title)
             button.clicked.connect(lambda checked=False,k=key:self.load(k))
             button.setProperty('loaded',False)
@@ -460,15 +460,15 @@ class Tab(W.QWidget):
         self.opacity.setKeyboardTracking(False)
         self.opacity.focus_after_enter = self.view
         self.opacity.editingFinished.connect(self.apply_opacity)
-        self.show_overlay = ToggleSwitch('Show overlay (H)')
+        self.show_overlay = ToggleSwitch('Show Overlay (H)')
         self.show_overlay.setChecked(True)
         self.form.addWidget(self.show_overlay)
         self.form.addSpacing(2)
-        rebuild = W.QPushButton('Build heatmap')
-        rebuild.setObjectName('primary')
-        rebuild.setMinimumHeight(24)
-        rebuild.clicked.connect(self.build)
-        self.form.addWidget(rebuild)
+        self.build_button = W.QPushButton('Build Heatmap')
+        self.build_button.setObjectName('primary')
+        self.build_button.setMinimumHeight(24)
+        self.build_button.clicked.connect(self.build)
+        self.form.addWidget(self.build_button)
         self.lower.valueChanged.connect(self.schedule)
         self.upper.valueChanged.connect(self.schedule)
         self.lower_b.valueChanged.connect(self.schedule)
@@ -480,7 +480,7 @@ class Tab(W.QWidget):
         self.timer.setInterval(180)
         self.timer.timeout.connect(self.preview)
         self.section('Results')
-        self.status = W.QLabel('Load matching base image, mask and CSV.')
+        self.status = W.QLabel('Load a matching base image, tissue mask and mapping CSV.')
         self.status.setObjectName('status')
         self.status.setTextFormat(C.Qt.PlainText)
         self.status.setWordWrap(True)
@@ -508,11 +508,11 @@ class Tab(W.QWidget):
         view_controls = W.QHBoxLayout(header)
         view_controls.setContentsMargins(8,4,8,8)
         view_controls.setSpacing(8)
-        title = W.QLabel('Slide image')
+        title = W.QLabel('Slide Image')
         title.setObjectName('imageTitle')
         view_controls.addWidget(title)
         view_controls.addStretch()
-        self.compare = ToggleSwitch('Compare thresholds (C)')
+        self.compare = ToggleSwitch('Compare Thresholds (C)')
         self.compare.setToolTip('Compare two settings on the same WSI with linked zoom and pan (C)')
         self.compare.toggled.connect(self.set_comparison)
         view_controls.addWidget(self.compare)
@@ -528,7 +528,7 @@ class Tab(W.QWidget):
         self.zoom_field.setKeyboardTracking(False)
         self.zoom_field.setEnabled(False)
         self.zoom_field.setAccessibleName('Zoom percentage')
-        self.zoom_field.setToolTip('Click an image location, then type a percentage and press Enter to zoom there. 100% is the thumbnail’s native pixel scale, not microscope magnification.')
+        self.zoom_field.setToolTip('Click an image location, then type a percentage and press Enter to zoom there. 100% is the base image’s native pixel scale, not microscope magnification.')
         self.zoom_field.editingFinished.connect(lambda:self.active_view.set_zoom_percentage(self.zoom_field.value()))
         self.view.zoom_changed.connect(self.sync_zoom_percentage)
         self.view_b.zoom_changed.connect(self.sync_zoom_percentage)
@@ -707,7 +707,7 @@ class Tab(W.QWidget):
         self.window.tabs.setTabText(index,slide_name(paths['base']))
         self.window.tabs.setTabToolTip(index,slide_name(paths['base'])+'\nClick to copy')
         self.status.setText('3 of 3 inputs loaded')
-        self.window.copy_notice.notify('All study inputs loaded successfully')
+        self.window.copy_notice.notify('All inputs loaded successfully')
         self.build()
 
     def load(self,key):
@@ -716,7 +716,8 @@ class Tab(W.QWidget):
             return
         try:
             pattern = 'CSV (*.csv)' if key=='csv' else 'Images (*.png *.jpg *.jpeg *.tif *.tiff)'
-            path,_ = W.QFileDialog.getOpenFileName(self,'Select '+key,'',pattern)
+            titles = {'base':'Select Base Image','mask':'Select Tissue Mask','csv':'Select Mapping CSV'}
+            path,_ = W.QFileDialog.getOpenFileName(self,titles[key],'',pattern)
             if not path:
                 return
             validate_slide_names({**self.paths,key:path})
@@ -803,7 +804,7 @@ class Tab(W.QWidget):
             self.error(str(exc))
             return
         if self.base.shape[:2] != self.mask.shape:
-            self.error('Base image and mask dimensions must match. Use the thumbnail at mask magnification.')
+            self.error('Base image and tissue mask dimensions must match. Use the base image at mask magnification.')
             return
         values = list(MAPPING_PARAMETERS.values())
         if any(v != int(v) for v in values[:2]):
@@ -824,7 +825,7 @@ class Tab(W.QWidget):
         self.finish_processing()
         if self.input_revision != self.build_revision:
             self.busy = False
-            self.status.setText('Settings changed during reconstruction. Click Build again.')
+            self.status.setText('Inputs changed during reconstruction. Click Build Heatmap again.')
             return
         self.distance,self.blur,self.distances,self.labels,self.skipped,self.nonoverlapping_patches = result
         self.busy = False
@@ -876,10 +877,10 @@ class Tab(W.QWidget):
             value = self.anomaly_percentage(lower,upper)
             return f'{value:.3f}%' if value is not None else 'N/A'
         pct_a = percentage(self.lower.value(),self.upper.value())
-        text = f'Non-overlapping patches: {self.nonoverlapping_patches:,}'
+        text = f'Non-Overlapping Patches: {self.nonoverlapping_patches:,}'
         if self.compare.isChecked():
             pct_b = percentage(self.lower_b.value(),self.upper_b.value())
-            text += f'\n\nAnomaly percentage\nSetting A: {pct_a}\nSetting B: {pct_b}'
+            text += f'\n\nAnomaly Percentage\nSetting A: {pct_a}\nSetting B: {pct_b}'
         else:
             text += f'\nAnomaly Percentage: {pct_a}'
         self.status.setText(text)
@@ -916,7 +917,7 @@ class Tab(W.QWidget):
         for label,details,key in zip(self.image_labels,self.image_details,keys):
             name = 'A' if label is self.image_labels[0] else 'B'
             label.setText(f'Setting {name}')
-            details.setText(f'Lower threshold: {key[1]:g}   |   Upper threshold: {key[2]:g}')
+            details.setText(f'Lower Threshold: {key[1]:g}   |   Upper Threshold: {key[2]:g}')
         self.update_results()
 
     def save(self):
@@ -929,7 +930,7 @@ class Tab(W.QWidget):
         suggested = f'{study}_LT{self.lower.value():g}_UT{self.upper.value():g}.png'
         if self.compare.isChecked():
             suggested = f'{study}_A_LT{self.lower.value():g}_UT{self.upper.value():g}_B_LT{self.lower_b.value():g}_UT{self.upper_b.value():g}.png'
-        path,_ = W.QFileDialog.getSaveFileName(self,'Save full visualization',suggested,'PNG (*.png)')
+        path,_ = W.QFileDialog.getSaveFileName(self,'Save Visualization PNG',suggested,'PNG (*.png)')
         if path:
             try:
                 path = str(Path(path).with_suffix('.png'))
@@ -1089,18 +1090,18 @@ class ErrorDialog(W.QDialog):
     def __init__(self,parent,message):
         super().__init__(parent)
         self.setObjectName('errorDialog')
-        self.setWindowTitle('Check your inputs')
+        self.setWindowTitle('Check Your Inputs')
         self.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(24,22,24,20)
         layout.setSpacing(16)
         summary,separator,details = message.partition('\n\n')
         mismatch = message.startswith('WSI names must match.')
-        title = W.QLabel('WSI names do not match' if mismatch else 'Could not complete this action')
+        title = W.QLabel('WSI Names Do Not Match' if mismatch else 'Could Not Complete This Action')
         title.setObjectName('errorTitle')
         title.setWordWrap(True)
         layout.addWidget(title)
-        explanation = W.QLabel('Choose a base image, tissue mask and mapping CSV from the same WSI.' if mismatch else summary)
+        explanation = W.QLabel('Select a base image, tissue mask and mapping CSV from the same WSI.' if mismatch else summary)
         explanation.setTextFormat(C.Qt.PlainText)
         explanation.setWordWrap(True)
         explanation.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
@@ -1110,7 +1111,7 @@ class ErrorDialog(W.QDialog):
             heading.setObjectName('helpSection')
             layout.addWidget(heading)
             if mismatch:
-                names = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
+                names = {'base':'Base Image','mask':'Tissue Mask','csv':'Mapping CSV'}
                 lines = []
                 for line in details.splitlines():
                     key,colon,value = line.partition(': ')
@@ -1139,14 +1140,14 @@ class KeyboardHelpDialog(W.QDialog):
     def __init__(self,parent):
         super().__init__(parent)
         self.setObjectName('keyboardHelp')
-        self.setWindowTitle('Keyboard shortcuts')
+        self.setWindowTitle('Keyboard Help')
         self.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
         self.setMinimumWidth(720)
         self.resize(880,490)
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(24,20,24,20)
         layout.setSpacing(10)
-        title = W.QLabel('Keyboard shortcuts')
+        title = W.QLabel('Keyboard Help')
         title.setObjectName('helpTitle')
         layout.addWidget(title)
         subtitle = W.QLabel('Quick controls for your slide workspace')
@@ -1172,30 +1173,30 @@ class KeyboardHelpDialog(W.QDialog):
             groups.addWidget(column_widget,1)
         sections = [
             ('Heatmap',[
-                ('L / Shift + L','Lower threshold: decrease / increase by 1'),
-                ('U / Shift + U','Upper threshold: decrease / increase by 1'),
+                ('L / Shift+L','Lower threshold: decrease / increase by 1'),
+                ('U / Shift+U','Upper threshold: decrease / increase by 1'),
                 ('H','Show / hide overlay'),
-                ('C','Toggle threshold comparison'),
-                ('Shift + < / >','Opacity: decrease / increase by 5 percentage points'),
+                ('C','Turn Compare Thresholds on / off'),
+                ('Shift+< / Shift+>','Overlay opacity: decrease / increase by 5 percentage points'),
             ]),
             ('Application',[
-                ('F1','Open keyboard shortcuts'),
-                ('Ctrl + S','Save visualization as PNG'),
+                ('F1','Open Keyboard Help'),
+                ('Ctrl+S','Save visualization as PNG'),
             ]),
-            ('Image navigation',[
-                ('Ctrl + scroll','Zoom in / out'),
-                ('Scroll / drag','Pan without changing zoom'),
-                ('Shift + scroll','Pan horizontally'),
+            ('Image Navigation',[
+                ('Ctrl+Scroll','Zoom in / out'),
+                ('Scroll / Drag','Pan without changing zoom'),
+                ('Shift+Scroll','Pan horizontally'),
                 ('F','Fit image to workspace'),
             ]),
             ('Tabs',[
-                ('Ctrl + T / Ctrl + W','New tab / close current tab'),
-                ('Ctrl + Tab','Next tab'),
-                ('Ctrl + Shift + Tab','Previous tab'),
+                ('Ctrl+T / Ctrl+W','New tab / close current tab'),
+                ('Ctrl+Tab','Next tab'),
+                ('Ctrl+Shift+Tab','Previous tab'),
             ]),
         ]
         if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
-            sections.append(('Dev preview',[('R','Refresh preview')]))
+            sections.append(('Dev Preview',[('R','Refresh Preview')]))
         for heading,rows in sections:
             group = W.QVBoxLayout()
             group.setSpacing(8)
@@ -1217,7 +1218,7 @@ class KeyboardHelpDialog(W.QDialog):
                 grid.addWidget(key,row,0)
                 grid.addWidget(action,row,1)
             group.addLayout(grid)
-            column = columns[0] if heading in ('Heatmap','Application','Dev preview') else columns[1]
+            column = columns[0] if heading in ('Heatmap','Application','Dev Preview') else columns[1]
             column.addLayout(group)
         for column in columns:
             column.addStretch()
@@ -1272,14 +1273,15 @@ class Window(W.QMainWindow):
         spacer = W.QWidget()
         spacer.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Preferred)
         bar.addWidget(spacer)
-        shortcuts = {'Save visualization PNG':'Ctrl+S','Keyboard help':'F1'}
-        for title,callback in [('New WSI tab',self.add),('Save visualization PNG',self.save_visualization),('Export settings CSV',self.export),('Keyboard help',self.help),('About',self.about)]:
+        shortcuts = {'Save Visualization PNG':'Ctrl+S','Keyboard Help':'F1'}
+        actions = {}
+        for title,callback in [('New WSI Tab',self.add),('Save Visualization PNG',self.save_visualization),('Export Settings CSV',self.export),('Keyboard Help',self.help),('About',self.about)]:
             action = bar.addAction(title)
             action.triggered.connect(callback)
             if title in shortcuts:
                 action.setShortcut(G.QKeySequence(shortcuts[title]))
         if APP_VERSION.endswith('-dev') and not getattr(sys,'frozen',False):
-            refresh = bar.addAction('Refresh preview')
+            refresh = bar.addAction('Refresh Preview')
             refresh.setToolTip('Restart with the latest source code. Open inputs and settings will reset.')
             refresh.triggered.connect(self.refresh_preview)
         self.copy_notice = CopyNotice(self)
@@ -1403,7 +1405,7 @@ class Window(W.QMainWindow):
             tab.save()
 
     def export(self):
-        path,_ = W.QFileDialog.getSaveFileName(self,'Export settings','threshold_settings.csv','CSV (*.csv)')
+        path,_ = W.QFileDialog.getSaveFileName(self,'Export Settings CSV','threshold_settings.csv','CSV (*.csv)')
         if not path:
             return
         rows=[]
@@ -1427,7 +1429,7 @@ class Window(W.QMainWindow):
         if not APP_VERSION.endswith('-dev') or getattr(sys,'frozen',False):
             return
         if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
-            W.QMessageBox.information(self,'Please wait','Image processing is still running. Refresh after it finishes.')
+            W.QMessageBox.information(self,'Please Wait','Image processing is still running. Refresh after it finishes.')
             return
         source = Path(__file__).resolve()
         geometry = bytes(self.saveGeometry().toBase64()).decode('ascii')
@@ -1435,7 +1437,7 @@ class Window(W.QMainWindow):
         if started:
             self.close()
         else:
-            W.QMessageBox.warning(self,'Refresh preview','Could not restart the preview. Open Start_Viewer.bat to try again.')
+            W.QMessageBox.warning(self,'Refresh Preview','Could not restart the preview. Open Start_Viewer.bat to try again.')
 
     def load_preview_sample(self):
         if not APP_VERSION.endswith('-dev') or getattr(sys,'frozen',False):
@@ -1500,7 +1502,7 @@ class Window(W.QMainWindow):
         heading = W.QLabel('REQUIRED INPUTS')
         heading.setObjectName('helpSection')
         inputs.addWidget(heading)
-        files = W.QLabel('Base thumbnail  |  Tissue mask  |  Mapping CSV')
+        files = W.QLabel('Base Image  |  Tissue Mask  |  Mapping CSV')
         files.setWordWrap(True)
         inputs.addWidget(files)
         layout.addLayout(inputs)
@@ -1516,7 +1518,7 @@ class Window(W.QMainWindow):
 
     def closeEvent(self,event):
         if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
-            W.QMessageBox.information(self,'Please wait','Image processing is still running. Close after it finishes.')
+            W.QMessageBox.information(self,'Please Wait','Image processing is still running. Close after it finishes.')
             event.ignore()
         else:
             event.accept()
