@@ -24,6 +24,7 @@ KEYBOARD_STEP = 1
 ANOMALY_CUTOFF = .25
 INPUT_NAMES = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
+DEFAULT_WINDOW_SIZE = (1400,940)
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
 APP_VERSION = '1.1.0-dev.1'
 
@@ -71,6 +72,12 @@ def find_study(folder):
         if masks and bases:
             return {'base':str(bases[0]),'mask':str(masks[0]),'csv':str(csv_path)}
     return None
+
+
+def default_window_size(available):
+    """The preferred window size, shrunk to 90% of the usable screen area when needed."""
+    width,height = DEFAULT_WINDOW_SIZE
+    return C.QSize(min(width,int(available.width()*.9)),min(height,int(available.height()*.9)))
 
 
 def show_preview_window(window,geometry=None):
@@ -727,7 +734,7 @@ class Tab(W.QWidget):
         self.zoom_field.setEnabled(False)
         self.zoom_field.setAccessibleName('Zoom percentage')
         self.zoom_field.setToolTip('Click an image location, then type a percentage and press Enter to zoom there. 100% is the base image’s native pixel scale, not microscope magnification.')
-        self.zoom_field.editingFinished.connect(lambda:self.active_view.set_zoom_percentage(self.zoom_field.value()))
+        self.zoom_field.editingFinished.connect(self.apply_zoom_field)
         self.view.zoom_changed.connect(self.sync_zoom_percentage)
         self.view_b.zoom_changed.connect(self.sync_zoom_percentage)
         view_controls.addWidget(self.zoom_field)
@@ -742,6 +749,14 @@ class Tab(W.QWidget):
         self.active_view = view
         self.zoom_field.focus_after_enter = view
         self.opacity.focus_after_enter = view
+
+    def apply_zoom_field(self):
+        # Qt reports every focus loss as finished editing. Apply only a value that
+        # differs from the shown zoom, so clicking in and out keeps Fit active.
+        current = self.active_view.transform().m11()*100
+        if abs(self.zoom_field.value()-current) <= .05+1e-9:
+            return
+        self.active_view.set_zoom_percentage(self.zoom_field.value())
 
     def fit_views(self):
         self.view.fit()
@@ -1482,7 +1497,14 @@ class Window(W.QMainWindow):
         super().__init__()
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(G.QIcon(str(resource_path('assets/app_icon.png'))))
-        self.resize(1400,940)
+        screen = W.QApplication.primaryScreen()
+        if screen is not None:
+            # Open at the same size on every launch, never larger than the screen.
+            available = screen.availableGeometry()
+            self.resize(default_window_size(available))
+            self.move(available.center()-self.rect().center())
+        else:
+            self.resize(*DEFAULT_WINDOW_SIZE)
         self.setStyleSheet(STYLE)
         self.tabs = W.QTabWidget()
         self.tabs.setTabBar(WsiTabBar(self))
