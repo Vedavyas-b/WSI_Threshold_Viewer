@@ -161,11 +161,6 @@ class ToggleSwitch(W.QCheckBox):
         painter.end()
 
 
-class ThresholdSlider(W.QSlider):
-    def wheelEvent(self,event):
-        event.ignore()
-
-
 class NumberField(W.QDoubleSpinBox):
     def __init__(self):
         super().__init__()
@@ -194,6 +189,68 @@ class NumberField(W.QDoubleSpinBox):
     def showEvent(self,event):
         super().showEvent(event)
         self.lineEdit().setGeometry(self.rect().adjusted(10,5,-10,-5))
+
+
+class ThresholdField(W.QLineEdit):
+    """A number entry that starts empty and shows an example placeholder."""
+    valueChanged = C.Signal(object)
+    committed = C.Signal()
+
+    def __init__(self,placeholder,maximum):
+        super().__init__()
+        self.setObjectName('thresholdField')
+        self.setPlaceholderText(placeholder)
+        palette = self.palette()
+        palette.setColor(G.QPalette.PlaceholderText,G.QColor('#94a3b8'))
+        self.setPalette(palette)
+        validator = G.QDoubleValidator(0,maximum,3,self)
+        validator.setNotation(G.QDoubleValidator.StandardNotation)
+        validator.setLocale(C.QLocale.c())
+        self.setValidator(validator)
+        self.maximum = maximum
+        self.current = None
+        self.focus_after_enter = None
+        self.partner = None
+
+    def value(self):
+        """The committed threshold, or None when the field is empty."""
+        return self.current
+
+    def setValue(self,value):
+        if value is not None:
+            value = round(min(max(value,0),self.maximum),3)
+        self.setText('' if value is None else f'{value:g}')
+        if value != self.current:
+            self.current = value
+            self.valueChanged.emit(value)
+
+    def commit(self,force=False):
+        text = self.text().strip()
+        try:
+            value = float(text) if text else None
+        except ValueError:
+            value = self.current
+        previous = self.current
+        self.setValue(value)
+        if force or self.current != previous:
+            self.committed.emit()
+
+    def keyPressEvent(self,event):
+        super().keyPressEvent(event)
+        if event.key() in (C.Qt.Key_Return,C.Qt.Key_Enter):
+            self.commit(force=True)
+            # Move to the other threshold while it is empty; otherwise return to the image.
+            target = self.focus_after_enter
+            if self.partner is not None and self.partner.value() is None and self.partner.isEnabled():
+                target = self.partner
+            if target is not None:
+                # Enter already committed the value; focus loss must not apply it twice.
+                blocker = C.QSignalBlocker(self)
+                target.setFocus(C.Qt.OtherFocusReason)
+
+    def focusOutEvent(self,event):
+        super().focusOutEvent(event)
+        self.commit()
 
 
 class View(W.QGraphicsView):
@@ -390,7 +447,6 @@ class Tab(W.QWidget):
         self.revision = 0
         self.input_revision = 0
         self.job = None
-        self.number_blocks = {}
         self.overlay_b = None
         self.cache_key_a = self.cache_key_b = None
         self.comparison_initialized = False
@@ -479,8 +535,8 @@ class Tab(W.QWidget):
         self.setting_a_label.setObjectName('helpSection')
         self.setting_a_label.hide()
         self.form.addWidget(self.setting_a_label)
-        self.lower = self.number('Lower threshold',500,0,1e9,1)
-        self.upper = self.number('Upper threshold',580,0,1e11,1)
+        self.lower = self.threshold('Lower Threshold','e.g. 500',1e9)
+        self.upper = self.threshold('Upper Threshold','e.g. 580',1e11)
         main_form = self.form
         self.setting_b_group = W.QWidget()
         self.form = W.QVBoxLayout(self.setting_b_group)
@@ -489,31 +545,17 @@ class Tab(W.QWidget):
         label_b = W.QLabel('SETTING B')
         label_b.setObjectName('helpSection')
         self.form.addWidget(label_b)
-        self.lower_b = self.number('Lower threshold',500,0,1e9,1)
-        self.upper_b = self.number('Upper threshold',580,0,1e11,1)
+        self.lower_b = self.threshold('Lower Threshold','e.g. 500',1e9)
+        self.upper_b = self.threshold('Upper Threshold','e.g. 580',1e11)
         main_form.addWidget(self.setting_b_group)
         self.setting_b_group.hide()
         self.form = main_form
         for spin in (self.lower,self.upper,self.lower_b,self.upper_b):
             spin.focus_after_enter = self.view_b if spin in (self.lower_b,self.upper_b) else self.view
-            spin.allow_wheel_changes = False
-            spin.setKeyboardTracking(False)
-            spin.editingFinished.connect(self.apply_thresholds)
-        self.sliders = []
-        for spin in (self.lower,self.upper,self.lower_b,self.upper_b):
-            slider = ThresholdSlider(C.Qt.Horizontal)
-            slider.setRange(0,2000)
-            slider.setValue(int(spin.value()))
-            slider.valueChanged.connect(lambda value,s=spin:s.setValue(value))
-            def sync(value, control=slider):
-                blocker = C.QSignalBlocker(control)
-                control.setMaximum(max(2000,int(value*1.2)))
-                control.setValue(round(value))
-            spin.valueChanged.connect(sync)
-            slider.setFixedHeight(16)
-            self.number_blocks[spin].addWidget(slider)
-            self.sliders.append(slider)
-        self.opacity = self.number('Overlay opacity',.6,0,1,.05)
+            spin.committed.connect(self.apply_thresholds)
+        for first,second in ((self.lower,self.upper),(self.lower_b,self.upper_b)):
+            first.partner,second.partner = second,first
+        self.opacity = self.number('Overlay Opacity',.6,0,1,.05)
         self.opacity.allow_wheel_changes = False
         self.opacity.setKeyboardTracking(False)
         self.opacity.focus_after_enter = self.view
@@ -729,11 +771,24 @@ class Tab(W.QWidget):
         block.setSpacing(2)
         block.addLayout(row)
         self.form.addLayout(block)
-        self.number_blocks[spin] = block
         return spin
 
+    def threshold(self,title,placeholder,maximum):
+        # Same row layout as number(), but the entry starts empty.
+        row = W.QHBoxLayout()
+        row.addWidget(W.QLabel(title),1)
+        field = ThresholdField(placeholder,maximum)
+        field.setFixedWidth(116)
+        field.setAlignment(C.Qt.AlignRight)
+        row.addWidget(field)
+        block = W.QVBoxLayout()
+        block.setSpacing(2)
+        block.addLayout(row)
+        self.form.addLayout(block)
+        return field
+
     def apply_thresholds(self):
-        # Enter or focus loss commits typed values; sliders remain live.
+        # Enter or focus loss commits typed values.
         self.timer.stop()
         if self.distance is None and not self.busy:
             self.build()
@@ -945,9 +1000,13 @@ class Tab(W.QWidget):
         if self.compare.isChecked():
             settings.append((self.lower_b.value(),self.upper_b.value()))
         for index,(lower,upper) in enumerate(settings):
+            side = (' for Setting ' + ('A' if index == 0 else 'B')) if self.compare.isChecked() else ''
+            if lower is None or upper is None:
+                self.status.setText('Enter the lower and upper thresholds' + side + '.')
+                self.composite = None
+                return
             if upper < lower:
-                side = (' for setting ' + ('A' if index == 0 else 'B')) if self.compare.isChecked() else ''
-                self.status.setText('UT must be at least LT' + side + '.')
+                self.status.setText('The upper threshold must be at least the lower threshold' + side + '.')
                 self.composite = None
                 return
         rev = self.revision
