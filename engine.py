@@ -1,8 +1,22 @@
 """CSV reconstruction matching airaanom's main inference pipeline."""
 import csv
+import math
 from pathlib import Path
 import numpy as np
 import cv2
+
+
+def grid_position(image_name):
+    """Row and column from an Imgs value such as 'tiles/12_34.png'."""
+    image_name = image_name.replace('\\', '/')
+    name = image_name.rpartition('/')[2]
+    if not name or name in ('.', '..') or ':' in name:
+        stem = Path(image_name).stem        # unusual paths: let pathlib decide
+    else:
+        dot = name.rfind('.')               # same rule as Path.stem
+        stem = name[:dot] if 0 < dot < len(name)-1 else name
+    y, x = map(int, stem.split('_'))
+    return y, x
 
 
 def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5):
@@ -14,16 +28,15 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5):
         raise ValueError('Patch is smaller than one mask pixel.')
     h, w = shape
     H, W = ((h + 255)//256)*256, ((w + 255)//256)*256
-    total = np.zeros((H+1, W+1), np.float64)
-    count = np.zeros((H+1, W+1), np.int32)
-    blur = np.zeros((H+1, W+1), np.int32)
-    distances, labels = [], []
-    skipped = 0
     # Anchor a non-overlapping subgrid at the first non-negative patch origin.
     offset = (patch-stride)//2
     first_index = (offset+stride-1)//stride
     grid_step = (patch+stride-1)//stride
-    nonoverlapping = set()
+
+    # Parse every row once. A bad row stops parsing; it is reported after any
+    # out-of-bounds patch in an earlier row, matching row-by-row processing.
+    grid_y, grid_x, distances, labels = [], [], [], []
+    parse_error = None
     with open(path, newline='', encoding='utf-8-sig') as handle:
         reader = csv.DictReader(handle)
         if not {'Imgs', 'distance', 'Labels'} <= set(reader.fieldnames or []):
@@ -34,39 +47,60 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5):
         label_column = 'new_Labels' if revised else 'Labels'
         for line, row in enumerate(reader, 2):
             try:
-                y, x = map(int, Path(row['Imgs'].replace('\\', '/')).stem.split('_'))
+                y, x = grid_position(row['Imgs'])
                 d, label = float(row['distance']), float(row[label_column])
-                if not np.isfinite(d) or not np.isfinite(label) or min(x,y) < 0:
+                if not math.isfinite(d) or not math.isfinite(label) or min(x,y) < 0:
                     raise ValueError('non-finite value or negative coordinate')
             except Exception as exc:
-                raise ValueError(f'Invalid CSV row {line}: {exc}') from exc
+                parse_error = ValueError(f'Invalid CSV row {line}: {exc}')
+                parse_error.__cause__ = exc
+                break
+            grid_y.append(y)
+            grid_x.append(x)
             distances.append(d)
             labels.append(label)
-            grid_y,grid_x = y,x
-            y = int((y*stride-int((patch-stride)/2))*scale)
-            x = int((x*stride-int((patch-stride)/2))*scale)
-            if min(y,x) < 0:
-                skipped += 1
-                continue
-            if y+tile > H or x+tile > W:
-                raise ValueError('CSV coordinates exceed the image. Check patch, stride and magnifications.')
-            if (grid_y >= first_index and grid_x >= first_index
-                    and (grid_y-first_index) % grid_step == 0
-                    and (grid_x-first_index) % grid_step == 0):
-                nonoverlapping.add((grid_y,grid_x))
-            bad = label in (3,4,5)
-            for array, value in ((total, 0. if bad and not revised else d), (count, 1), (blur, int(bad))):
-                array[y,x] += value
-                array[y+tile,x] -= value
-                array[y,x+tile] -= value
-                array[y+tile,x+tile] += value
-    if not distances:
+    distances = np.array(distances, np.float64)
+    labels = np.array(labels, np.float64)
+    grid_y = np.array(grid_y, np.int64)
+    grid_x = np.array(grid_x, np.int64)
+
+    # Patch origins in mask pixels; truncation matches Python's int().
+    shift = int((patch-stride)/2)
+    y = np.trunc((grid_y*stride-shift)*scale).astype(np.int64)
+    x = np.trunc((grid_x*stride-shift)*scale).astype(np.int64)
+    inside = (y >= 0) & (x >= 0)
+    skipped = int(np.count_nonzero(~inside))
+    y, x, grid_y, grid_x = y[inside], x[inside], grid_y[inside], grid_x[inside]
+    if np.any((y+tile > H) | (x+tile > W)):
+        raise ValueError('CSV coordinates exceed the image. Check that the mapping CSV belongs to this WSI.')
+    if parse_error is not None:
+        raise parse_error
+    if not len(distances):
         raise ValueError('CSV contains no patches.')
+
+    on_grid = ((grid_y >= first_index) & (grid_x >= first_index)
+               & ((grid_y-first_index) % grid_step == 0)
+               & ((grid_x-first_index) % grid_step == 0))
+    nonoverlapping = np.unique(np.stack((grid_y[on_grid], grid_x[on_grid])), axis=1).shape[1]
+
+    # Add each patch as +value at its top-left and bottom-right corners and
+    # -value at the other two. Corners are listed per patch in the same order
+    # as row-by-row processing, so every pixel sums identically.
+    bad = np.isin(labels[inside], (3,4,5))
+    value = distances[inside] if revised else np.where(bad, 0., distances[inside])
+    rows = np.stack((y, y+tile, y, y+tile), axis=1).ravel()
+    cols = np.stack((x, x, x+tile, x+tile), axis=1).ravel()
+    signs = np.array((1, -1, -1, 1))
+    total = np.zeros((H+1, W+1), np.float64)
+    count = np.zeros((H+1, W+1), np.int32)
+    blur = np.zeros((H+1, W+1), np.int32)
+    for array, amount in ((total, value), (count, np.ones(len(y), np.int32)), (blur, bad.astype(np.int32))):
+        np.add.at(array, (rows, cols), (amount[:, None]*signs).ravel().astype(array.dtype))
     for array in (total,count,blur):
         np.cumsum(array, axis=0, out=array)
         np.cumsum(array, axis=1, out=array)
     np.divide(total, np.maximum(count,1), out=total)
-    return total[:h,:w].copy(), (blur[:h,:w]>0).copy(), np.array(distances), np.array(labels), skipped, len(nonoverlapping)
+    return total[:h,:w].copy(), (blur[:h,:w]>0).copy(), distances, labels, skipped, nonoverlapping
 
 
 def scores(values, lower, upper):
