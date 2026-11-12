@@ -1,4 +1,5 @@
 import csv
+import json
 import sys
 import argparse
 from datetime import datetime
@@ -21,6 +22,8 @@ MAPPING_PARAMETERS = {
 }
 KEYBOARD_STEP = 1
 ANOMALY_CUTOFF = .25
+INPUT_NAMES = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
+IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
 APP_VERSION = '1.1.0-dev'
 
@@ -29,6 +32,45 @@ def resource_path(relative_path):
     """Resolve bundled assets in both source previews and PyInstaller builds."""
     root = Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))
     return root/relative_path
+
+
+def read_image(path,mode):
+    with Image.open(path) as image:
+        return np.array(image.convert(mode))
+
+
+def local_setting(key):
+    """A machine-specific value from the gitignored local_paths.json, or ''.
+
+    A "<key>_windows" or "<key>_linux" entry is preferred over the plain key.
+    """
+    try:
+        settings = json.loads((Path(__file__).resolve().parent/'local_paths.json').read_text(encoding='utf-8'))
+    except (OSError,ValueError):
+        return ''
+    if not isinstance(settings,dict):
+        return ''
+    platform = 'windows' if sys.platform.startswith('win') else 'linux'
+    for name in (f'{key}_{platform}',key):
+        value = settings.get(name,'')
+        if isinstance(value,str) and value.strip() and not value.strip().startswith('<'):
+            return value.strip()
+    return ''
+
+
+def find_study(folder):
+    """The first base image, tissue mask and mapping CSV in folder that share a WSI name."""
+    files = sorted(path for path in Path(folder).iterdir() if path.is_file())
+    images = [path for path in files if path.suffix.lower() in IMAGE_EXTENSIONS]
+    for csv_path in (path for path in files if path.suffix.lower() == '.csv'):
+        study = input_slide_id(csv_path,'csv')
+        masks = [path for path in images if slide_name(path).lower().endswith('_mask')
+                 and input_slide_id(path,'mask') == study]
+        bases = [path for path in images if not slide_name(path).lower().endswith('_mask')
+                 and input_slide_id(path,'base') == study]
+        if masks and bases:
+            return {'base':str(bases[0]),'mask':str(masks[0]),'csv':str(csv_path)}
+    return None
 
 
 def show_preview_window(window,geometry=None):
@@ -1629,15 +1671,15 @@ class Window(W.QMainWindow):
         tab = self.tabs.currentWidget()
         if tab is None or tab.busy or tab.paths:
             return
-        folder = resource_path('Masks')
-        study = '1ebbf9f3-d427-28d0-d08e-acb971b99668_144927'
-        paths = {
-            'base':str(folder/(study+'.svs.png')),
-            'mask':str(folder/(study+'.svs_mask.png')),
-            'csv':str(folder/(study+'.csv')),
-        }
-        if not all(Path(path).is_file() for path in paths.values()):
-            tab.status.setText('Preview sample unavailable in Masks. Load a study manually.')
+        # The sample folder is machine-specific: set dev_preview_masks_folder in
+        # local_paths.json, or keep a Masks folder in the project.
+        folder = Path(local_setting('dev_preview_masks_folder') or resource_path('Masks'))
+        try:
+            paths = find_study(folder)
+        except OSError:
+            paths = None
+        if paths is None:
+            tab.status.setText(f'No preview sample found in {folder}. Load the inputs manually.')
             return
         try:
             tab.load_study(paths)

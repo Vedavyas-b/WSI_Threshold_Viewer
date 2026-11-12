@@ -31,7 +31,7 @@ Tag each stable release as `vX.Y.Z` and create a matching GitHub Release contain
 
 Source builds whose version ends in `-dev` include **Refresh preview** in the toolbar. It restarts the preview to load saved code changes, preserving window size, position and maximized state. Open inputs and settings reset. Wait for processing to finish before refreshing. This action is excluded from stable versions and packaged executables.
 
-Those development source builds also automatically load `1ebbf9f3-d427-28d0-d08e-acb971b99668_144927` from the project's `Masks` folder at startup and after Refresh. If its three input files are unavailable, the preview remains open for manual loading. Stable versions and packaged executables do not auto-load this sample.
+Those development source builds also automatically load a sample WSI at startup and after Refresh: the first base image, tissue mask and mapping CSV with matching WSI names in the sample folder. Set that folder as `dev_preview_masks_folder_windows` in `local_paths.json` (copy `local_paths.example.json`; the copy is not committed). Without it, the project's `Masks` folder is used. If no complete sample is found, the preview remains open for manual loading. Stable versions and packaged executables do not auto-load a sample.
 
 Each tab holds one WSI. Clicking a loaded tab selects it and copies its full WSI name to the clipboard, even when the tab label is shortened. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base and mask dimensions must match. Raw SVS reading is not included in this version.
 

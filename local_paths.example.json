@@ -1,0 +1,6 @@
+{
+  "_comment": "Copy this file to local_paths.json (not committed) and replace each <...> value. Forward slashes also work on Windows. Used only by the dev preview, which opens the first base image, tissue mask and mapping CSV with matching WSI names in this folder.",
+
+  "dev_preview_masks_folder_windows": "<folder with sample inputs for the dev preview on Windows>",
+  "dev_preview_masks_folder_linux": "<folder with sample inputs for the dev preview on Linux>"
+}
