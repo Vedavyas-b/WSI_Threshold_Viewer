@@ -180,7 +180,7 @@ class View(W.QGraphicsView):
         self.setObjectName('slideView')
         self.viewport().setObjectName('slideViewport')
         self.setFrameShape(W.QFrame.NoFrame)
-        self.setBackgroundBrush(G.QColor('#e8e8e8'))
+        self.setBackgroundBrush(G.QColor('#e2e8f0'))
         self.setScene(W.QGraphicsScene(self))
         self.item = self.scene().addPixmap(G.QPixmap())
         self.overlay_item = self.scene().addPixmap(G.QPixmap())
@@ -239,7 +239,7 @@ class View(W.QGraphicsView):
         super().paintEvent(event)
         if self.item.pixmap().isNull():
             painter = G.QPainter(self.viewport())
-            painter.setPen(G.QColor('#666666'))
+            painter.setPen(G.QColor('#64748b'))
             painter.setFont(G.QFont('Segoe UI',18))
             rect = self.viewport().rect()
             painter.drawText(rect.adjusted(20,-18,-20,-18),C.Qt.AlignCenter,'Your slide workspace')
@@ -1028,13 +1028,13 @@ class WsiTabBar(W.QTabBar):
             if close_slot is not None:
                 text_rect.setRight(close_slot.geometry().left()-8)
             text = self.fontMetrics().elidedText(self.tabText(index),C.Qt.ElideMiddle,max(0,text_rect.width()))
-            painter.setPen(G.QColor('#242424' if index == self.currentIndex() else '#666666'))
+            painter.setPen(G.QColor('#1d2939' if index == self.currentIndex() else '#64748b'))
             painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,text)
         if self.hovered_tab < 0 or not self.hover_amount:
             painter.end()
             return
         rect = self.tabRect(self.hovered_tab).adjusted(14,0,-22,-4)
-        color = G.QColor('#707070')
+        color = G.QColor('#0f7e87')
         color.setAlphaF(self.hover_amount)
         painter.setPen(G.QPen(color,2,C.Qt.SolidLine,C.Qt.RoundCap))
         half_width = rect.width() * self.hover_amount / 2
@@ -1305,7 +1305,7 @@ class Window(W.QMainWindow):
         icon.fill(C.Qt.transparent)
         painter = G.QPainter(icon)
         painter.setRenderHint(G.QPainter.Antialiasing)
-        painter.setPen(G.QPen(G.QColor('#707070'),1.5,C.Qt.SolidLine,C.Qt.RoundCap))
+        painter.setPen(G.QPen(G.QColor('#64748b'),1.5,C.Qt.SolidLine,C.Qt.RoundCap))
         painter.drawLine(C.QPointF(3.5,3.5),C.QPointF(12.5,12.5))
         painter.drawLine(C.QPointF(12.5,3.5),C.QPointF(3.5,12.5))
         painter.end()
