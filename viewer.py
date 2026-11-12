@@ -900,33 +900,38 @@ class Tab(W.QWidget):
         self.revision += 1
         if hasattr(self,'status'):
             self.status.setText('Inputs changed. Build the heatmap to apply them.')
-        if self.base is not None:
-            self.display_base()
+        # Only the heatmap is out of date; the base image itself is unchanged.
+        self.view.clear_overlay()
+        self.view_b.clear_overlay()
+        self.update_controls()
+
+    def set_tab_name(self,base_path):
+        index = self.window.tabs.indexOf(self)
+        self.window.tabs.setTabText(index,slide_name(base_path))
+        self.window.tabs.setTabToolTip(index,slide_name(base_path)+'\nClick to copy')
 
     def load_study(self,paths):
         """Validate and replace all three inputs together, then build once."""
         validate_slide_names(paths)
         validate_mapping_csv(paths['csv'])
-        with Image.open(paths['base']) as image:
-            base = np.array(image.convert('RGB'))
-        with Image.open(paths['mask']) as image:
-            mask = np.array(image.convert('L'))
-        if base.shape[:2] != mask.shape:
-            raise ValueError('Base image and mask dimensions must match. Use the thumbnail at mask magnification.')
-        self.base,self.mask = base,mask
-        self.paths = dict(paths)
-        for key,button in self.upload_buttons.items():
-            button.setProperty('loaded',True)
-            button.setToolTip('Loaded: ' + self.paths[key])
-            button.setAccessibleName(button.text() + ': file loaded successfully')
-            button.style().unpolish(button)
-            button.style().polish(button)
-            button.update()
+        def read_study():
+            base,mask = read_image(paths['base'],'RGB'),read_image(paths['mask'],'L')
+            if base.shape[:2] != mask.shape:
+                raise ValueError('Base image and tissue mask dimensions must match. Use the base image at mask magnification.')
+            return base,mask
+        self.pending_study = dict(paths)
+        self.run(read_study,self.study_loaded,'Loading WSI inputs')
+
+    def study_loaded(self,images):
+        self.finish_processing()
+        self.busy = False
+        self.base,self.mask = images
+        self.paths = self.pending_study
+        for key in self.upload_buttons:
+            self.set_input_button(key,self.paths[key])
         self.invalidate()
         self.display_base(True)
-        index = self.window.tabs.indexOf(self)
-        self.window.tabs.setTabText(index,slide_name(paths['base']))
-        self.window.tabs.setTabToolTip(index,slide_name(paths['base'])+'\nClick to copy')
+        self.set_tab_name(self.paths['base'])
         self.status.setText('3 of 3 inputs loaded')
         self.window.copy_notice.notify('All inputs loaded successfully')
         self.build()
@@ -941,36 +946,54 @@ class Tab(W.QWidget):
             path,_ = W.QFileDialog.getOpenFileName(self,titles[key],'',pattern)
             if not path:
                 return
-            validate_slide_names({**self.paths,key:path})
+            # A base image from another WSI starts over in this tab: its old
+            # tissue mask and mapping CSV are cleared instead of rejected.
+            stale = []
+            if key == 'base':
+                new_id = input_slide_id(path,'base')
+                stale = [k for k in ('mask','csv') if k in self.paths and input_slide_id(self.paths[k],k) != new_id]
+            remaining = {k:v for k,v in self.paths.items() if k not in stale}
+            validate_slide_names({**remaining,key:path})
             if key == 'csv':
                 validate_mapping_csv(path)
+                self.apply_input(key,path,stale)
             else:
-                with Image.open(path) as im:
-                    array = np.array(im.convert('RGB' if key=='base' else 'L'))
-                setattr(self,key,array)
-            self.paths[key] = path
-            button = self.upload_buttons[key]
-            button.setProperty('loaded',True)
-            button.setToolTip('Loaded: ' + path)
-            button.setAccessibleName(button.text() + ': file loaded successfully')
-            button.style().unpolish(button)
-            button.style().polish(button)
-            button.update()
-            self.invalidate()
-            if key=='base':
-                self.display_base(True)
-                index = self.window.tabs.indexOf(self)
-                self.window.tabs.setTabText(index,slide_name(path))
-                self.window.tabs.setTabToolTip(index,slide_name(path)+'\nClick to copy')
-            self.status.setText(f'{len(self.paths)} of 3 inputs loaded')
-            names = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
-            self.window.copy_notice.notify(names[key]+' loaded successfully')
-            if len(self.paths)==3:
-                self.build()
+                # Decode images in the worker so the window stays responsive.
+                mode = 'RGB' if key == 'base' else 'L'
+                self.pending_input = key,path,stale
+                self.run(lambda:read_image(path,mode),self.image_loaded,'Loading '+INPUT_NAMES[key].lower())
         except Exception as exc:
             self.error(str(exc))
         finally:
             self.active_view.setFocus(C.Qt.OtherFocusReason)
+
+    def image_loaded(self,array):
+        self.finish_processing()
+        self.busy = False
+        self.apply_input(*self.pending_input,array)
+
+    def apply_input(self,key,path,stale,array=None):
+        if array is not None:
+            setattr(self,key,array)
+        for k in stale:
+            del self.paths[k]
+            if k == 'mask':
+                self.mask = None
+            self.set_input_button(k,None)
+        self.paths[key] = path
+        self.set_input_button(key,path)
+        self.invalidate()
+        if key == 'base':
+            self.display_base(True)
+            self.set_tab_name(path)
+        self.status.setText(f'{len(self.paths)} of 3 inputs loaded')
+        if stale:
+            cleared = ' and '.join(INPUT_NAMES[k][0].lower()+INPUT_NAMES[k][1:] for k in stale)
+            self.window.copy_notice.notify(f'New base image loaded. Load its {cleared}.',4000)
+        else:
+            self.window.copy_notice.notify(INPUT_NAMES[key]+' loaded successfully')
+        if len(self.paths) == 3:
+            self.build()
 
     def update_processing(self):
         self.processing_label.setText(f'{self.processing_stage} — {self.processing_clock.elapsed()/1000:.1f} s elapsed')
