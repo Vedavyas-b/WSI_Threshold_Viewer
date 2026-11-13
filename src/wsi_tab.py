@@ -15,6 +15,7 @@ from app_logging import NOTE
 from engine import reconstruct, render
 from file_tasks import Job
 from heatmap_export import anomaly_percentage, save_visualization, threshold_label
+from icons import ring_pixmap
 from native_controls import NumberField, ThresholdField, ToggleSwitch
 from native_dialogs import ErrorDialog
 from slide_view import SlideView
@@ -117,12 +118,14 @@ class WsiTab(W.QWidget):
         layout.addWidget(scroll)
         self.section('Inputs')
         self.upload_buttons = {}
+        self.input_ticks = {}
         for key,title in [('base','Load Base Image'),('mask','Load Tissue Mask'),('csv','Load Mapping CSV')]:
             button = W.QPushButton(title)
             button.clicked.connect(lambda checked=False,k=key:self.load(k))
             button.setProperty('loaded',False)
             button.setAccessibleName(title + ': no file loaded')
             self.upload_buttons[key] = button
+            self.input_ticks[key] = self.input_tick(button)
             self.form.addWidget(button)
         self.section('Heatmap')
         self.setting_a_label = W.QLabel('SETTING A')
@@ -255,10 +258,29 @@ class WsiTab(W.QWidget):
         self._busy = value
         self.window.tabs.tabBar().update()
 
+    @staticmethod
+    def input_tick(button):
+        """A green tick inside the right edge of a load button, shown once its file loads."""
+        tick = W.QLabel(button)
+        tick.setObjectName('inputTick')
+        tick.setFixedSize(16,16)
+        tick.setAttribute(C.Qt.WA_TransparentForMouseEvents)   # clicks and tooltip stay with the button
+        row = W.QHBoxLayout(button)
+        row.setContentsMargins(0,0,10,0)
+        row.addStretch()
+        row.addWidget(tick,0,C.Qt.AlignVCenter)
+        tick.hide()
+        return tick
+
     def set_input_button(self,key,path):
         """Show whether an input button holds a file (path) or is empty (None)."""
         button = self.upload_buttons[key]
         button.setProperty('loaded',path is not None)
+        tick = self.input_ticks[key]
+        if path:
+            # Drawn for this screen's scaling, so it stays sharp at 16 px.
+            tick.setPixmap(ring_pixmap('success',16,screen=button.screen()))
+        tick.setVisible(path is not None)
         button.setToolTip('Loaded: ' + path if path else '')
         button.setAccessibleName(button.text() + (': file loaded successfully' if path else ': no file loaded'))
         button.style().unpolish(button)
