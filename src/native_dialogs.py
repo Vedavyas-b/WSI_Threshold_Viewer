@@ -6,6 +6,14 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 LOG = logging.getLogger('app')
 
 
+def open_without_button_focus(dialog):
+    """Open with no button outlined. Qt focuses the default button when a dialog
+    opens; focus the dialog itself just after that instead. Enter still presses
+    the default button, Esc closes, and Tab still reaches the buttons."""
+    dialog.setFocusPolicy(C.Qt.StrongFocus)
+    C.QTimer.singleShot(0,dialog,dialog.setFocus)
+
+
 class ErrorDialog(W.QDialog):
     def __init__(self,parent,message):
         super().__init__(parent)
@@ -153,6 +161,7 @@ class KeyboardHelpDialog(W.QDialog):
             available = screen.availableGeometry()
             self.setMinimumWidth(min(720,available.width()-80))
             self.resize(min(self.width(),available.width()-80),min(self.height(),available.height()-80))
+        open_without_button_focus(self)
 
 
 class AboutDialog(W.QDialog):
@@ -209,6 +218,8 @@ class AboutDialog(W.QDialog):
         buttons = W.QHBoxLayout()
         buttons.addStretch()
         open_logs = W.QPushButton('Open Log Folder')
+        # A click does not leave it outlined; Tab still reaches it.
+        open_logs.setFocusPolicy(C.Qt.TabFocus)
         open_logs.clicked.connect(self.open_log_folder)
         if log_file is None:
             open_logs.setEnabled(False)
@@ -225,6 +236,7 @@ class AboutDialog(W.QDialog):
         width = min(640,screen.availableGeometry().width()-80) if screen else 640
         self.setFixedWidth(width)
         self.adjustSize()
+        open_without_button_focus(self)
 
     def open_log_folder(self):
         folder = self.log_file.parent

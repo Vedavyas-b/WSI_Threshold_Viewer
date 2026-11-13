@@ -195,7 +195,15 @@ class WsiTab(W.QWidget):
         self.processing_timer.setInterval(100)
         self.processing_timer.timeout.connect(self.update_processing)
         self.panel_layout.addStretch()
+        # A clicked button or switch hands focus back to the image, so it is not
+        # left outlined and the letter shortcuts keep working. It still takes
+        # focus first, so a typed threshold or opacity is applied before the click.
+        for control in (self.build_button,self.fit_button,self.show_overlay,self.compare):
+            control.clicked.connect(self.focus_image)
         self.update_controls()
+
+    def focus_image(self):
+        self.active_view.setFocus(C.Qt.OtherFocusReason)
 
     def has_heatmap(self):
         return self.overlay_composite is not None
