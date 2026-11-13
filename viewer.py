@@ -840,44 +840,32 @@ class Tab(W.QWidget):
         self.form.addWidget(heading)
         self.panel_layout.addWidget(group)
 
-    def number(self,title,value,minimum,maximum,step):
+    def add_field(self,title,field):
+        """A labelled row with a right-aligned entry field."""
         row = W.QHBoxLayout()
         row.addWidget(W.QLabel(title),1)
+        field.setFixedWidth(116)
+        field.setAlignment(C.Qt.AlignRight)
+        row.addWidget(field)
+        self.form.addLayout(row)
+        return field
+
+    def number(self,title,value,minimum,maximum,step):
         spin = NumberField()
-        spin.setFixedWidth(116)
-        spin.setAlignment(C.Qt.AlignRight)
         spin.setDecimals(3)
         spin.setRange(minimum,maximum)
         spin.setSingleStep(step)
         spin.setValue(value)
-        row.addWidget(spin)
-        block = W.QVBoxLayout()
-        block.setSpacing(2)
-        block.addLayout(row)
-        self.form.addLayout(block)
-        return spin
+        return self.add_field(title,spin)
 
     def threshold(self,title,placeholder,maximum):
-        # Same row layout as number(), but the entry starts empty.
-        row = W.QHBoxLayout()
-        row.addWidget(W.QLabel(title),1)
-        field = ThresholdField(placeholder,maximum)
-        field.setFixedWidth(116)
-        field.setAlignment(C.Qt.AlignRight)
-        row.addWidget(field)
-        block = W.QVBoxLayout()
-        block.setSpacing(2)
-        block.addLayout(row)
-        self.form.addLayout(block)
-        return field
+        # Thresholds start empty and show an example as placeholder.
+        return self.add_field(title,ThresholdField(placeholder,maximum))
 
     def apply_thresholds(self):
         # Enter or focus loss commits typed values.
         self.timer.stop()
-        if self.distance is None and not self.busy:
-            self.build()
-        else:
-            self.preview()
+        self.preview()
 
     def schedule(self,*args):
         self.update_notices()
@@ -1060,16 +1048,12 @@ class Tab(W.QWidget):
         try:
             validate_slide_names(self.paths)
         except ValueError as exc:
-            self.display_base()
             self.error(str(exc))
             return
         if self.base.shape[:2] != self.mask.shape:
             self.error('Base image and tissue mask dimensions must match. Use the base image at mask magnification.')
             return
         values = list(MAPPING_PARAMETERS.values())
-        if any(v != int(v) for v in values[:2]):
-            self.error('Patch size and stride must be whole numbers.')
-            return
         path,shape = self.paths['csv'],self.mask.shape
         self.status.setText('Reconstructing distance map…')
         self.build_revision = self.input_revision
@@ -1192,8 +1176,7 @@ class Tab(W.QWidget):
         if path:
             try:
                 path = str(Path(path).with_suffix('.png'))
-                valid = self.distances[self.labels==0]
-                anomaly = 100*np.mean(scores(valid,self.lower.value(),self.upper.value())>ANOMALY_CUTOFF) if len(valid) else None
+                anomaly = self.anomaly_percentage(self.lower.value(),self.upper.value())
                 metadata = dict(
                     application=APP_NAME,
                     application_version=APP_VERSION,

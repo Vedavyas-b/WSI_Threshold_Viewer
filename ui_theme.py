@@ -50,11 +50,6 @@ QPushButton#primary:disabled { background: #e2e8f0; color: #94a3b8; border-color
 QDoubleSpinBox, QLineEdit#thresholdField { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 9px; selection-background-color: #0f7e87; selection-color: #ffffff; }
 QDoubleSpinBox:focus, QLineEdit#thresholdField:focus { border-color: #0f7e87; background: white; }
 QDoubleSpinBox:disabled, QLineEdit#thresholdField:disabled { color: #94a3b8; background: #f8fafc; border-color: #e2e8f0; }
-QInputDialog { background: #ffffff; }
-QInputDialog QLabel { color: #1d2939; }
-QComboBox { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 5px; padding: 6px 8px; min-height: 20px; }
-QComboBox:hover, QComboBox:focus { border-color: #0f7e87; }
-QComboBox QAbstractItemView { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; selection-background-color: #0f7e87; selection-color: #ffffff; outline: 0; padding: 3px; }
 QCheckBox { spacing: 8px; padding: 3px 0; }
 QProgressBar { background: #eef2f6; border: none; border-radius: 3px; }
 QProgressBar::chunk { background: #91cbd0; border-radius: 3px; }
@@ -78,7 +73,6 @@ QLabel#helpTitle { font-size: 21px; font-weight: 600; color: #1d2939; }
 QLabel#helpMuted { color: #64748b; }
 QLabel#helpSection { color: #64748b; font-size: 11px; font-weight: 600; letter-spacing: 1px; }
 QLabel#shortcutKey { background: #f1f5f9; color: #334155; border: 1px solid #e2e8f0; border-radius: 5px; padding: 4px 0; font-size: 12px; }
-QLabel#helpNote { background: #eef8f8; color: #334155; border-radius: 7px; padding: 10px 12px; font-size: 12px; }
 QScrollArea#helpScroll { border: none; background: transparent; }
 QScrollArea#helpScroll > QWidget > QWidget { background: #ffffff; }
 QMessageBox { background-color: #ffffff; color: #1d2939; }
