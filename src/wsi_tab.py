@@ -14,7 +14,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from app_logging import NOTE
 from engine import reconstruct, render
 from file_tasks import Job
-from heatmap_export import anomaly_percentage, save_visualization, visualization_metadata
+from heatmap_export import anomaly_percentage, save_visualization, threshold_label
 from native_controls import NumberField, ThresholdField, ToggleSwitch
 from native_dialogs import ErrorDialog
 from slide_view import SlideView
@@ -756,31 +756,26 @@ class WsiTab(W.QWidget):
                 or (self.compare.isChecked() and (self.overlay_b is None or self.overlay_revision != self.revision))):
             self.status.setText('Wait for a valid heatmap preview before saving.')
             return
-        study = slide_name(self.paths.get('base','visualization'))
-        suggested = f'{study}_LT{self.lower.value():g}_UT{self.upper.value():g}.png'
+        # The thresholds are recorded in the file name; the PNG carries no metadata.
+        settings = [(self.lower.value(),self.upper.value())]
         if self.compare.isChecked():
-            suggested = f'{study}_A_LT{self.lower.value():g}_UT{self.upper.value():g}_B_LT{self.lower_b.value():g}_UT{self.upper_b.value():g}.png'
+            settings.append((self.lower_b.value(),self.upper_b.value()))
+        study = slide_name(self.paths.get('base','visualization'))
+        suggested = f'{study}_{threshold_label(settings)}.png'
         path,_ = W.QFileDialog.getSaveFileName(self,'Save Visualization PNG',suggested,'PNG (*.png)')
         if path:
             try:
                 path = str(Path(path).with_suffix('.png'))
-                setting_b = None
-                if self.compare.isChecked():
-                    lower_b,upper_b = self.lower_b.value(),self.upper_b.value()
-                    setting_b = lower_b,upper_b,self.anomaly_percentage(lower_b,upper_b)
-                metadata = visualization_metadata(
-                    self.window.app_name,self.window.app_version,self.paths,
-                    self.lower.value(),self.upper.value(),self.anomaly_percentage(self.lower.value(),self.upper.value()),
-                    self.show_overlay.isChecked(),self.opacity.value(),
-                    self.nonoverlapping_patches,len(self.distances),self.skipped,setting_b)
                 output = self.composite
                 if self.compare.isChecked():
                     other = self.overlay_b if self.show_overlay.isChecked() else self.base
                     output = np.concatenate((self.composite,other),axis=1)
-                metadata_path = save_visualization(path,output,metadata)
-                SAVE_LOG.info('Saved visualization (%s)\n%s\n%s',
-                              'Setting A and B' if self.compare.isChecked() else 'Setting A',path,metadata_path)
-                self.window.copy_notice.notify('Visualization and metadata saved',5000)
+                save_visualization(path,output)
+                used = [f'LT {lower:g} · UT {upper:g}' for lower,upper in settings]
+                if len(used) == 2:
+                    used = [f'A: {used[0]}',f'B: {used[1]}']
+                SAVE_LOG.info('Saved visualization (%s)\n%s',' | '.join(used),path)
+                self.window.copy_notice.notify('Visualization saved with ' + ' | '.join(used),5000)
             except Exception as exc:
                 self.error('Could not save visualization: ' + str(exc),traceback.format_exc(),SAVE_LOG)
 

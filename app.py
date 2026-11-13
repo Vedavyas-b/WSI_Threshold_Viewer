@@ -29,7 +29,7 @@ EXPORT_LOG = logging.getLogger('app.export')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.1.1-dev.1'
+APP_VERSION = '1.1.1-dev.2'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
 KEYBOARD_STEP = 1
@@ -66,8 +66,6 @@ def show_preview_window(window,geometry=None):
 class Window(W.QMainWindow):
     def __init__(self):
         super().__init__()
-        # Tabs read these for the metadata saved with each visualization.
-        self.app_name,self.app_version = APP_NAME,APP_VERSION
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(G.QIcon(str(resource_path('assets/app_icon.png'))))
         screen = W.QApplication.primaryScreen()
