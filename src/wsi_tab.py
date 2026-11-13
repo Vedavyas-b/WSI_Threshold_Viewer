@@ -906,8 +906,17 @@ class WsiTabBar(W.QTabBar):
         tab = self.window.tabs.widget(self.tabAt(position))
         if tab is None:
             return
+        menu = self.tab_menu(tab)
+        menu.exec(self.mapToGlobal(position))
+        menu.deleteLater()
+
+    def tab_menu(self,tab):
+        """The right-click menu for tab; options that do not apply are disabled."""
         index = lambda:self.window.tabs.indexOf(tab)
         menu = W.QMenu(self)
+        # Draw only the styled rounded card: no square window corners or system shadow.
+        menu.setWindowFlags(menu.windowFlags() | C.Qt.FramelessWindowHint | C.Qt.NoDropShadowWindowHint)
+        menu.setAttribute(C.Qt.WA_TranslucentBackground)
         items = [
             ('Copy WSI Name',lambda:self.window.copy_tab_name(index()),bool(tab.paths.get('base'))),
             ('Copy File Paths',lambda:self.window.copy_tab_paths(index()),bool(tab.paths)),
@@ -923,8 +932,7 @@ class WsiTabBar(W.QTabBar):
             action = menu.addAction(title)
             action.setEnabled(enabled)
             action.triggered.connect(callback)
-        menu.exec(self.mapToGlobal(position))
-        menu.deleteLater()
+        return menu
 
     def status_color(self,index):
         """Teal once the WSI has a heatmap, grey while it is being prepared, else None."""

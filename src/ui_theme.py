@@ -22,11 +22,11 @@ QLabel#copyNotice { background: #1d2939; color: #ffffff; border-radius: 8px; pad
 QToolButton#tabClose, QToolButton#tabCopy { background: transparent; border: none; border-radius: 5px; padding: 0; }
 QToolButton#tabClose:hover, QToolButton#tabCopy:hover { background: #eef6f7; }
 QToolButton#tabClose:pressed, QToolButton#tabCopy:pressed { background: #dceff0; }
-QMenu { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 4px; }
-QMenu::item { padding: 6px 18px; border-radius: 5px; }
+QMenu { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 5px; }
+QMenu::item { color: #1d2939; padding: 6px 28px 6px 12px; border-radius: 6px; min-width: 130px; }
 QMenu::item:selected { background: #eef6f7; color: #0b5f66; }
 QMenu::item:disabled { color: #94a3b8; background: transparent; }
-QMenu::separator { height: 1px; background: #eef2f6; margin: 4px 8px; }
+QMenu::separator { height: 1px; background: #e2e8f0; margin: 5px 8px; }
 QWidget#sidebar { background: #ffffff; border-radius: 10px; }
 QFrame#imageWorkspace { background: #e2e8f0; border: 1px solid #dce2ea; border-radius: 12px; }
 QWidget#imageHeader { background: transparent; border-bottom: 1px solid #cbd5e1; }
