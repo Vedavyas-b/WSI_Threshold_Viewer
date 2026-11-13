@@ -19,9 +19,14 @@ QTabBar::tab:hover { background: #f1f5f9; }
 QLabel#emptyTitle { color: #334155; font-size: 22px; font-weight: 600; }
 QLabel#emptyHint { color: #64748b; font-size: 14px; }
 QLabel#copyNotice { background: #1d2939; color: #ffffff; border-radius: 8px; padding: 10px 18px; }
-QToolButton#tabClose { background: transparent; border: none; border-radius: 5px; padding: 0; }
-QToolButton#tabClose:hover { background: #eef6f7; }
-QToolButton#tabClose:pressed { background: #dceff0; }
+QToolButton#tabClose, QToolButton#tabCopy { background: transparent; border: none; border-radius: 5px; padding: 0; }
+QToolButton#tabClose:hover, QToolButton#tabCopy:hover { background: #eef6f7; }
+QToolButton#tabClose:pressed, QToolButton#tabCopy:pressed { background: #dceff0; }
+QMenu { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 4px; }
+QMenu::item { padding: 6px 18px; border-radius: 5px; }
+QMenu::item:selected { background: #eef6f7; color: #0b5f66; }
+QMenu::item:disabled { color: #94a3b8; background: transparent; }
+QMenu::separator { height: 1px; background: #eef2f6; margin: 4px 8px; }
 QWidget#sidebar { background: #ffffff; border-radius: 10px; }
 QFrame#imageWorkspace { background: #e2e8f0; border: 1px solid #dce2ea; border-radius: 12px; }
 QWidget#imageHeader { background: transparent; border-bottom: 1px solid #cbd5e1; }

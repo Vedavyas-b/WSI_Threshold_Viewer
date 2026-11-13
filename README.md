@@ -1,6 +1,6 @@
 # WSI Anomaly Heatmap Visualizer
 
-Current development version: **1.1.1-dev.2**. Development builds show the version beside the title; the **About** dialog always shows it and has an **Open Log Folder** button. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
+Current development version: **1.1.1-dev.3**. Development builds show the version beside the title; the **About** dialog always shows it and has an **Open Log Folder** button. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files. The launcher window logs each step; if `.venv` is missing, it prints the commands to create it.
 
@@ -55,7 +55,7 @@ Source builds with a development version (containing `-dev`) include **Refresh P
 
 Those development source builds also automatically load a sample WSI at startup and after Refresh: the first base image, tissue mask and mapping CSV with matching WSI names in the sample folder. Set that folder as `dev_preview_masks_folder_windows` in `local_paths.json` (copy `local_paths.example.json`; the copy is not committed). Without it, the project's `Masks` folder is used. If no complete sample is found, the preview remains open for manual loading. Stable versions and packaged executables do not auto-load a sample.
 
-Each tab holds one WSI. When every tab is closed, the workspace shows **No WSI Tabs Open** with how to open a new tab (**New WSI Tab** or Ctrl+T). Clicking a loaded tab selects it and copies its full WSI name to the clipboard, even when the tab label is shortened. Load a base image (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base image and tissue mask dimensions must match. Raw SVS reading is not included in this version.
+Each tab holds one WSI. When every tab is closed, the workspace shows **No WSI Tabs Open** with how to open a new tab (**New WSI Tab** or Ctrl+T). Clicking a tab only switches to it. Hover over a loaded tab to show a copy button that copies its full WSI name, even when the tab label is shortened; the tooltip shows the full name. Right-click a tab for **Copy WSI Name**, **Copy File Paths** (base image, tissue mask and mapping CSV), **Close Tab** and **Close Other Tabs**; tabs that are still processing stay open. A dot before the name shows the tab's state: grey while its WSI is being prepared, teal once its heatmap is shown. Load a base image (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base image and tissue mask dimensions must match. Raw SVS reading is not included in this version.
 
 Use **Load Base Image**, **Load Tissue Mask** and **Load Mapping CSV** to select the inputs. These files can be in separate folders; their WSI names must match. Images load in the background. A small bottom popup confirms each successful file load, and loaded buttons show their full file paths on hover. To switch WSI without opening a new tab, load a base image from another WSI: the tab clears its previous tissue mask and mapping CSV and keeps the thresholds.
 

@@ -20,7 +20,7 @@ from native_controls import CopyNotice
 from native_dialogs import AboutDialog, ErrorDialog, KeyboardHelpDialog
 from preview_defaults import find_study, local_setting
 from ui_theme import STYLE
-from wsi_data import slide_name
+from wsi_data import INPUT_NAMES, slide_name
 from wsi_tab import WsiTab, WsiTabBar
 
 LOG = logging.getLogger('app')
@@ -29,7 +29,7 @@ EXPORT_LOG = logging.getLogger('app.export')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.1.1-dev.2'
+APP_VERSION = '1.1.1-dev.3'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
 KEYBOARD_STEP = 1
@@ -84,10 +84,7 @@ class Window(W.QMainWindow):
         self.tabs.setTabsClosable(False)
         self.tabs.tabBar().setElideMode(C.Qt.ElideMiddle)
         self.tabs.tabBar().setDrawBase(False)
-        self.tabs.tabBarClicked.connect(self.copy_tab_name)
         self.tabs.tabCloseRequested.connect(self.close_tab)
-        self.tabs.currentChanged.connect(self.update_tab_close_buttons)
-        self.tabs.tabBar().tabMoved.connect(self.update_tab_close_buttons)
         workspace = W.QWidget()
         workspace_layout = W.QVBoxLayout(workspace)
         workspace_layout.setContentsMargins(16,4,16,16)
@@ -170,33 +167,8 @@ class Window(W.QMainWindow):
     def add(self):
         tab = WsiTab(self)
         index = self.tabs.addTab(tab,'New WSI')
-        # Reserve the same close area on every tab, including inactive ones.
-        close_slot = W.QWidget(self.tabs)
-        close_slot.setFixedSize(34,22)
-        close_layout = W.QHBoxLayout(close_slot)
-        close_layout.setContentsMargins(0,0,12,0)
-        close_layout.setSpacing(0)
-        close = W.QToolButton(close_slot)
-        close.setObjectName('tabClose')
-        close.setFixedSize(22,22)
-        close.setToolTip('Close tab')
-        close.setAccessibleName('Close WSI tab')
-        close.setCursor(C.Qt.PointingHandCursor)
-        icon = G.QPixmap(16,16)
-        icon.fill(C.Qt.transparent)
-        painter = G.QPainter(icon)
-        painter.setRenderHint(G.QPainter.Antialiasing)
-        painter.setPen(G.QPen(G.QColor('#64748b'),1.5,C.Qt.SolidLine,C.Qt.RoundCap))
-        painter.drawLine(C.QPointF(3.5,3.5),C.QPointF(12.5,12.5))
-        painter.drawLine(C.QPointF(12.5,3.5),C.QPointF(3.5,12.5))
-        painter.end()
-        close.setIcon(G.QIcon(icon))
-        close.setIconSize(C.QSize(16,16))
-        close_layout.addWidget(close)
-        close.clicked.connect(lambda checked=False,t=tab:self.close_tab(self.tabs.indexOf(t)))
-        self.tabs.tabBar().setTabButton(index,W.QTabBar.RightSide,close_slot)
+        self.tabs.tabBar().add_buttons(index,tab)
         self.tabs.setCurrentIndex(index)
-        self.update_tab_close_buttons()
         # Start on the image so letter shortcuts work and no button looks selected.
         tab.view.setFocus(C.Qt.OtherFocusReason)
 
@@ -232,13 +204,21 @@ class Window(W.QMainWindow):
             clipboard.setText(name)
             self.copy_notice.notify('WSI name copied' if clipboard.text() == name else 'Could not copy WSI name')
 
-    def update_tab_close_buttons(self,*args):
-        for index in range(self.tabs.count()):
-            slot = self.tabs.tabBar().tabButton(index,W.QTabBar.RightSide)
-            if slot is not None:
-                close = slot.findChild(W.QToolButton,'tabClose')
-                if close is not None:
-                    close.setVisible(index == self.tabs.currentIndex())
+    def copy_tab_paths(self,index):
+        """Copy the full paths of a tab's loaded inputs, one per line."""
+        tab = self.tabs.widget(index)
+        if tab is None or not tab.paths:
+            return
+        text = '\n'.join(f'{INPUT_NAMES[key]}: {tab.paths[key]}' for key in ('base','mask','csv') if key in tab.paths)
+        clipboard = W.QApplication.clipboard()
+        clipboard.setText(text)
+        self.copy_notice.notify('File paths copied' if clipboard.text() == text else 'Could not copy file paths')
+
+    def close_other_tabs(self,keep):
+        # Busy tabs stay open, as with closing them one by one.
+        for tab in [self.tabs.widget(i) for i in range(self.tabs.count())]:
+            if tab is not keep:
+                self.close_tab(self.tabs.indexOf(tab))
 
     def close_tab(self,index):
         tab = self.tabs.widget(index)

@@ -243,6 +243,17 @@ class WsiTab(W.QWidget):
         self.fit_button.setEnabled(self.base is not None)
         self.update_threshold_prompts()
         self.window.update_actions()
+        self.window.tabs.tabBar().update()   # the status dot follows the heatmap
+
+    @property
+    def busy(self):
+        return self._busy
+
+    @busy.setter
+    def busy(self,value):
+        # The tab's status dot shows while a WSI is being prepared.
+        self._busy = value
+        self.window.tabs.tabBar().update()
 
     def set_input_button(self,key,path):
         """Show whether an input button holds a file (path) or is empty (None)."""
@@ -458,7 +469,8 @@ class WsiTab(W.QWidget):
     def set_tab_name(self,base_path):
         index = self.window.tabs.indexOf(self)
         self.window.tabs.setTabText(index,slide_name(base_path))
-        self.window.tabs.setTabToolTip(index,slide_name(base_path)+'\nClick to copy')
+        self.window.tabs.setTabToolTip(index,slide_name(base_path))
+        self.window.tabs.tabBar().update_buttons()
 
     def load_study(self,paths):
         """Validate and replace all three inputs together, then build once."""
@@ -788,43 +800,145 @@ class WsiTab(W.QWidget):
                 self.error('Could not save visualization: ' + str(exc),traceback.format_exc(),SAVE_LOG)
 
 
+def line_icon(draw):
+    """A 16 px grey line icon drawn by draw(painter)."""
+    pixmap = G.QPixmap(16,16)
+    pixmap.fill(C.Qt.transparent)
+    painter = G.QPainter(pixmap)
+    painter.setRenderHint(G.QPainter.Antialiasing)
+    painter.setPen(G.QPen(G.QColor('#64748b'),1.5,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin))
+    painter.setBrush(C.Qt.NoBrush)
+    draw(painter)
+    painter.end()
+    return G.QIcon(pixmap)
+
+
+def draw_close(painter):
+    painter.drawLine(C.QPointF(3.5,3.5),C.QPointF(12.5,12.5))
+    painter.drawLine(C.QPointF(12.5,3.5),C.QPointF(3.5,12.5))
+
+
+def draw_copy(painter):
+    # Two overlapping sheets: the back one as an outline corner, the front one whole.
+    back = G.QPainterPath(C.QPointF(3.5,10.5))
+    back.lineTo(3.5,4.5)
+    back.quadTo(3.5,3.5,4.5,3.5)
+    back.lineTo(10.5,3.5)
+    painter.drawPath(back)
+    painter.drawRoundedRect(C.QRectF(6.25,6.25,7.25,7.25),1.5,1.5)
+
+
 class WsiTabBar(W.QTabBar):
+    """WSI tabs: a status dot, the WSI name, and copy and close buttons.
+
+    A click only switches tabs. The copy button shows on the hovered tab once
+    its base image is loaded, and the close button on the current tab.
+    Right-click offers copying and closing.
+    """
+    DOT_SPACE = 15   # room for the status dot before the name
+
     def __init__(self,window):
         super().__init__()
         self.window = window
         self.setMouseTracking(True)
         self.hovered_tab = -1
-        self.hover_amount = 0.
-        self.hover_animation = C.QVariantAnimation(self)
-        self.hover_animation.setDuration(150)
-        self.hover_animation.valueChanged.connect(self.animate_hover)
+        self.setContextMenuPolicy(C.Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self.show_menu)
+        self.currentChanged.connect(self.update_buttons)
+        self.tabMoved.connect(self.update_buttons)
 
-    def animate_hover(self,value):
-        self.hover_amount = float(value)
-        self.update()
+    def add_buttons(self,index,tab):
+        """Copy and close buttons on the right of a tab; every tab reserves the same space."""
+        slot = W.QWidget(self)
+        slot.setFixedSize(58,22)
+        layout = W.QHBoxLayout(slot)
+        layout.setContentsMargins(0,0,12,0)
+        layout.setSpacing(2)
+        copy = self.tab_button(slot,'tabCopy','Copy WSI name',line_icon(draw_copy))
+        copy.clicked.connect(lambda checked=False,t=tab:self.window.copy_tab_name(self.window.tabs.indexOf(t)))
+        close = self.tab_button(slot,'tabClose','Close tab',line_icon(draw_close))
+        close.clicked.connect(lambda checked=False,t=tab:self.window.close_tab(self.window.tabs.indexOf(t)))
+        layout.addWidget(copy)
+        layout.addWidget(close)
+        self.setTabButton(index,W.QTabBar.RightSide,slot)
+        self.update_buttons()
+
+    @staticmethod
+    def tab_button(parent,name,tip,icon):
+        button = W.QToolButton(parent)
+        button.setObjectName(name)
+        button.setFixedSize(22,22)
+        button.setToolTip(tip)
+        button.setAccessibleName(tip)
+        button.setCursor(C.Qt.PointingHandCursor)
+        button.setIcon(icon)
+        button.setIconSize(C.QSize(16,16))
+        # Hidden buttons keep their place, so the close button never shifts.
+        policy = button.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        button.setSizePolicy(policy)
+        return button
+
+    def update_buttons(self,*args):
+        for index in range(self.count()):
+            slot = self.tabButton(index,W.QTabBar.RightSide)
+            tab = self.window.tabs.widget(index)
+            if slot is None or tab is None:
+                continue
+            slot.findChild(W.QToolButton,'tabCopy').setVisible(index == self.hovered_tab and bool(tab.paths.get('base')))
+            slot.findChild(W.QToolButton,'tabClose').setVisible(index == self.currentIndex())
+
+    def set_hovered(self,index):
+        if index != self.hovered_tab:
+            self.hovered_tab = index
+            self.update_buttons()
 
     def mouseMoveEvent(self,event):
-        index = self.tabAt(event.position().toPoint())
-        tab = self.window.tabs.widget(index)
-        if tab is None or not tab.paths.get('base'):
-            index = -1
-        if index != self.hovered_tab or (index >= 0 and self.hover_animation.endValue() == 0.):
-            self.hover_animation.stop()
-            self.hovered_tab = index
-            self.hover_amount = 0.
-            self.hover_animation.setStartValue(0.)
-            self.hover_animation.setEndValue(1. if index >= 0 else 0.)
-            self.hover_animation.start()
-        self.setCursor(C.Qt.PointingHandCursor if index >= 0 else C.Qt.ArrowCursor)
+        self.set_hovered(self.tabAt(event.position().toPoint()))
         super().mouseMoveEvent(event)
 
     def leaveEvent(self,event):
-        self.hover_animation.stop()
-        self.hover_animation.setStartValue(self.hover_amount)
-        self.hover_animation.setEndValue(0.)
-        self.hover_animation.start()
-        self.unsetCursor()
+        # Moving onto a tab's own buttons does not leave the bar, so this is a real exit.
+        self.set_hovered(-1)
         super().leaveEvent(event)
+
+    def show_menu(self,position):
+        tab = self.window.tabs.widget(self.tabAt(position))
+        if tab is None:
+            return
+        index = lambda:self.window.tabs.indexOf(tab)
+        menu = W.QMenu(self)
+        items = [
+            ('Copy WSI Name',lambda:self.window.copy_tab_name(index()),bool(tab.paths.get('base'))),
+            ('Copy File Paths',lambda:self.window.copy_tab_paths(index()),bool(tab.paths)),
+            None,
+            ('Close Tab',lambda:self.window.close_tab(index()),not tab.busy),
+            ('Close Other Tabs',lambda:self.window.close_other_tabs(tab),self.count() > 1),
+        ]
+        for item in items:
+            if item is None:
+                menu.addSeparator()
+                continue
+            title,callback,enabled = item
+            action = menu.addAction(title)
+            action.setEnabled(enabled)
+            action.triggered.connect(callback)
+        menu.exec(self.mapToGlobal(position))
+        menu.deleteLater()
+
+    def status_color(self,index):
+        """Teal once the WSI has a heatmap, grey while it is being prepared, else None."""
+        tab = self.window.tabs.widget(index)
+        if tab is None:
+            return None
+        if tab.has_heatmap():
+            return '#0f7e87'
+        return '#94a3b8' if tab.busy else None
+
+    def tabSizeHint(self,index):
+        size = super().tabSizeHint(index)
+        size.setWidth(size.width()+self.DOT_SPACE)
+        return size
 
     def paintEvent(self,event):
         painter = W.QStylePainter(self)
@@ -835,20 +949,16 @@ class WsiTabBar(W.QTabBar):
             painter.drawControl(W.QStyle.CE_TabBarTabShape,option)
             # Keep names left-aligned independently of their length or selection.
             text_rect = self.tabRect(index).adjusted(14,0,-14,0)
-            close_slot = self.tabButton(index,W.QTabBar.RightSide)
-            if close_slot is not None:
-                text_rect.setRight(close_slot.geometry().left()-8)
+            slot = self.tabButton(index,W.QTabBar.RightSide)
+            if slot is not None:
+                text_rect.setRight(slot.geometry().left()-8)
+            color = self.status_color(index)
+            if color is not None:
+                painter.setPen(C.Qt.NoPen)
+                painter.setBrush(G.QColor(color))
+                painter.drawEllipse(C.QPointF(text_rect.left()+4,text_rect.center().y()+1),3.5,3.5)
+                text_rect.setLeft(text_rect.left()+self.DOT_SPACE)
             text = self.fontMetrics().elidedText(self.tabText(index),C.Qt.ElideMiddle,max(0,text_rect.width()))
             painter.setPen(G.QColor('#1d2939' if index == self.currentIndex() else '#64748b'))
             painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,text)
-        if self.hovered_tab < 0 or not self.hover_amount:
-            painter.end()
-            return
-        rect = self.tabRect(self.hovered_tab).adjusted(14,0,-22,-4)
-        color = G.QColor('#0f7e87')
-        color.setAlphaF(self.hover_amount)
-        painter.setPen(G.QPen(color,2,C.Qt.SolidLine,C.Qt.RoundCap))
-        half_width = rect.width() * self.hover_amount / 2
-        center = rect.center().x()
-        painter.drawLine(C.QPointF(center-half_width,rect.bottom()),C.QPointF(center+half_width,rect.bottom()))
         painter.end()
