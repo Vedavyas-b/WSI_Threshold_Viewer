@@ -37,7 +37,7 @@ INPUT_NAMES = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
 DEFAULT_WINDOW_SIZE = (1400,940)
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.1.0-dev.3'
+APP_VERSION = '1.1.0-dev.4'
 
 
 def resource_path(relative_path):
@@ -695,14 +695,28 @@ class Tab(W.QWidget):
     def has_heatmap(self):
         return self.overlay_composite is not None
 
-    def update_notices(self):
-        # Explain the empty heatmap once inputs are ready but thresholds are missing.
+    def update_threshold_prompts(self):
+        """Once the distance map is ready, ask for missing thresholds: a card over
+        each image without them, and Build Heatmap waits until they are entered."""
         ready = self.distance is not None
-        for view,lower,upper in ((self.view,self.lower,self.upper),(self.view_b,self.lower_b,self.upper_b)):
-            if ready and (lower.value() is None or upper.value() is None):
+        missing = []
+        for name,view,lower,upper in (('A',self.view,self.lower,self.upper),('B',self.view_b,self.lower_b,self.upper_b)):
+            empty = lower.value() is None or upper.value() is None
+            if ready and empty:
                 view.set_notice('No Thresholds Entered','Enter the lower and upper thresholds to build the heatmap')
             else:
                 view.set_notice()
+            if empty and (name == 'A' or self.compare.isChecked()):
+                missing.append(name)
+        if ready and missing:
+            side = f' for Setting {missing[0]}' if len(missing) == 1 and self.compare.isChecked() else ''
+            self.build_button.setEnabled(False)
+            self.build_button.setToolTip('Enter the lower and upper thresholds' + side)
+        else:
+            # Before a distance map exists, Build Heatmap must stay usable so a
+            # failed build can be retried.
+            self.build_button.setEnabled(len(self.paths) == 3)
+            self.build_button.setToolTip('')
 
     def update_controls(self):
         # Thresholds need the distance map; overlay controls need a rendered heatmap.
@@ -713,9 +727,8 @@ class Tab(W.QWidget):
             control.setEnabled(self.has_heatmap())
         # Keep Compare usable while it is on, so it can always be turned off.
         self.compare.setEnabled(self.has_heatmap() or self.compare.isChecked())
-        self.build_button.setEnabled(len(self.paths) == 3)
         self.fit_button.setEnabled(self.base is not None)
-        self.update_notices()
+        self.update_threshold_prompts()
         self.window.update_actions()
 
     def set_input_button(self,key,path):
@@ -889,7 +902,7 @@ class Tab(W.QWidget):
         self.preview()
 
     def schedule(self,*args):
-        self.update_notices()
+        self.update_threshold_prompts()
         self.revision += 1
         self.timer.start()
 

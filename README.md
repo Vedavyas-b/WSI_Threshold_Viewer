@@ -1,6 +1,6 @@
 # WSI Anomaly Heatmap Visualizer
 
-Current development version: **1.1.0-dev.3**. Development builds show the version beside the title; the **About** dialog always shows it and has an **Open Log Folder** button. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
+Current development version: **1.1.0-dev.4**. Development builds show the version beside the title; the **About** dialog always shows it and has an **Open Log Folder** button. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files. The launcher window logs each step; if `.venv` is missing, it prints the commands to create it.
 
@@ -41,7 +41,7 @@ All studies use fixed internal settings: patch size 224, stride 112, analysis ma
 
 The threshold fields start empty, showing `e.g. 500` and `e.g. 580` as examples, and are always edited independently. Until both are entered, a **No Thresholds Entered** card over the slide explains the next step. Type a value and press Enter: Enter moves to the other threshold while it is empty, and once both are filled it builds the heatmap and returns focus to the image. Leaving a field also commits its value. Changing thresholds recolours the cached map without rerunning inference.
 
-Controls are available only when they can be used. The threshold fields unlock when the distance map is ready. **Show Overlay**, **Overlay Opacity**, **Compare Thresholds**, **Save Visualization PNG** and **Export Settings CSV** need a heatmap; **Build Heatmap** needs all three inputs, and **Fit (F)** needs a base image. Keyboard shortcuts follow the same rules.
+Controls are available only when they can be used. The threshold fields unlock when the distance map is ready. **Show Overlay**, **Overlay Opacity**, **Compare Thresholds**, **Save Visualization PNG** and **Export Settings CSV** need a heatmap; **Build Heatmap** needs all three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing); **Fit (F)** needs a base image. Keyboard shortcuts follow the same rules.
 
 ## Keyboard shortcuts
 
