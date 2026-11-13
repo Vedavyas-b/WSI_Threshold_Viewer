@@ -828,6 +828,40 @@ def draw_copy(painter):
     painter.drawRoundedRect(C.QRectF(6.25,6.25,7.25,7.25),1.5,1.5)
 
 
+class FadingButton(W.QToolButton):
+    """A tool button that fades in and out instead of popping."""
+    FADE_IN_MS = 180
+    FADE_OUT_MS = 120
+
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.shown = False
+        self.opacity = W.QGraphicsOpacityEffect(self)
+        self.opacity.setOpacity(0.0)
+        self.setGraphicsEffect(self.opacity)
+        self.fade = C.QPropertyAnimation(self.opacity,b'opacity',self)
+        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.finished.connect(self.fade_finished)
+        self.hide()
+
+    def set_shown(self,shown):
+        if shown == self.shown:
+            return
+        self.shown = shown
+        self.fade.stop()
+        if shown:
+            self.show()
+        # Start from the current opacity, so reversing midway does not jump.
+        self.fade.setStartValue(self.opacity.opacity())
+        self.fade.setEndValue(1.0 if shown else 0.0)
+        self.fade.setDuration(self.FADE_IN_MS if shown else self.FADE_OUT_MS)
+        self.fade.start()
+
+    def fade_finished(self):
+        if not self.shown:
+            self.hide()
+
+
 class WsiTabBar(W.QTabBar):
     """WSI tabs: a status dot, the WSI name, and copy and close buttons.
 
@@ -854,7 +888,7 @@ class WsiTabBar(W.QTabBar):
         layout = W.QHBoxLayout(slot)
         layout.setContentsMargins(0,0,12,0)
         layout.setSpacing(2)
-        copy = self.tab_button(slot,'tabCopy','Copy WSI name',line_icon(draw_copy))
+        copy = self.tab_button(slot,'tabCopy','Copy WSI name',line_icon(draw_copy),FadingButton)
         copy.clicked.connect(lambda checked=False,t=tab:self.window.copy_tab_name(self.window.tabs.indexOf(t)))
         close = self.tab_button(slot,'tabClose','Close tab',line_icon(draw_close))
         close.clicked.connect(lambda checked=False,t=tab:self.window.close_tab(self.window.tabs.indexOf(t)))
@@ -864,8 +898,8 @@ class WsiTabBar(W.QTabBar):
         self.update_buttons()
 
     @staticmethod
-    def tab_button(parent,name,tip,icon):
-        button = W.QToolButton(parent)
+    def tab_button(parent,name,tip,icon,kind=W.QToolButton):
+        button = kind(parent)
         button.setObjectName(name)
         button.setFixedSize(22,22)
         button.setToolTip(tip)
@@ -885,7 +919,7 @@ class WsiTabBar(W.QTabBar):
             tab = self.window.tabs.widget(index)
             if slot is None or tab is None:
                 continue
-            slot.findChild(W.QToolButton,'tabCopy').setVisible(index == self.hovered_tab and bool(tab.paths.get('base')))
+            slot.findChild(W.QToolButton,'tabCopy').set_shown(index == self.hovered_tab and bool(tab.paths.get('base')))
             slot.findChild(W.QToolButton,'tabClose').setVisible(index == self.currentIndex())
 
     def set_hovered(self,index):
