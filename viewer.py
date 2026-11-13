@@ -286,7 +286,8 @@ class ThresholdField(W.QLineEdit):
 
     def setValue(self,value):
         if value is not None:
-            value = round(min(max(value,0),self.maximum),3)
+            # Always a float, however it was set, so exports read the same.
+            value = round(min(max(float(value),0.),self.maximum),3)
         self.setText('' if value is None else f'{value:g}')
         if value != self.current:
             self.current = value
@@ -1739,20 +1740,37 @@ class Window(W.QMainWindow):
             tab.save()
 
     def export(self):
+        # Only WSIs with a heatmap have settings worth exporting.
+        tabs = [self.tabs.widget(index) for index in range(self.tabs.count())]
+        tabs = [tab for tab in tabs if tab.has_heatmap()]
+        if not tabs:
+            return
         path,_ = W.QFileDialog.getSaveFileName(self,'Export Settings CSV','threshold_settings.csv','CSV (*.csv)')
         if not path:
             return
-        rows=[]
-        for index in range(self.tabs.count()):
-            tab=self.tabs.widget(index)
+        rows = []
+        for tab in tabs:
             settings = [('A',tab.lower,tab.upper)]
             if tab.compare.isChecked():
                 settings.append(('B',tab.lower_b,tab.upper_b))
             for name,lower,upper in settings:
-                rows.append(dict(base=tab.paths.get('base',''),mask=tab.paths.get('mask',''),mapping=tab.paths.get('csv',''),setting=name,LT=lower.value(),UT=upper.value(),cutoff=ANOMALY_CUTOFF,opacity=tab.opacity.value(),**MAPPING_PARAMETERS))
-        if rows:
+                rows.append(dict(base=tab.paths['base'],mask=tab.paths['mask'],mapping=tab.paths['csv'],setting=name,
+                                 LT=lower.value(),UT=upper.value(),cutoff=ANOMALY_CUTOFF,opacity=tab.opacity.value(),
+                                 **MAPPING_PARAMETERS))
+        try:
             with open(path,'w',newline='',encoding='utf-8') as handle:
-                writer=csv.DictWriter(handle,fieldnames=rows[0].keys()); writer.writeheader(); writer.writerows(rows)
+                writer = csv.DictWriter(handle,fieldnames=rows[0].keys())
+                writer.writeheader()
+                writer.writerows(rows)
+        except OSError as exc:
+            EXPORT_LOG.error('Could not export settings\n%s\n%s',path,exc)
+            dialog = ErrorDialog(self,'Could not export settings. Close the file if it is open in another program, '
+                                      'or choose another folder.\n\n' + str(exc))
+            dialog.exec()
+            dialog.deleteLater()
+            return
+        EXPORT_LOG.info('Exported settings for %d WSI%s\n%s',len(tabs),'' if len(tabs) == 1 else 's',path)
+        self.copy_notice.notify(f'Settings exported for {len(tabs)} WSI' + ('' if len(tabs) == 1 else 's'),4000)
 
     def help(self):
         dialog = KeyboardHelpDialog(self)
