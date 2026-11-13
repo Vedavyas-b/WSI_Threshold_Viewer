@@ -17,7 +17,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from app_logging import NOTE, setup_logging
 from heatmap_export import settings_row, write_settings_csv
 from native_controls import CopyNotice
-from native_dialogs import AboutDialog, ErrorDialog, KeyboardHelpDialog
+from native_dialogs import AboutDialog, ErrorDialog, KeyboardHelpDialog, show_closing_on_outside_click
 from preview_defaults import find_study, local_setting
 from ui_theme import STYLE, use_button_pointer
 from wsi_data import INPUT_NAMES, slide_name
@@ -29,7 +29,7 @@ EXPORT_LOG = logging.getLogger('app.export')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.1.1-dev.4'
+APP_VERSION = '1.1.1-dev.5'
 APP_AUTHOR = 'Vedavyas'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -310,9 +310,18 @@ class Window(W.QMainWindow):
         self.copy_notice.notify(f'Settings exported for {len(tabs)} WSI' + ('' if len(tabs) == 1 else 's'),4000)
 
     def help(self):
-        dialog = KeyboardHelpDialog(self,dev=is_dev_preview())
-        dialog.exec()
-        dialog.deleteLater()
+        self.show_info(KeyboardHelpDialog(self,dev=is_dev_preview()))
+
+    def show_info(self,dialog):
+        """Show About or Keyboard Help. Esc, Close or a click outside closes it,
+        and focus returns to the image so the shortcuts work again."""
+        show_closing_on_outside_click(dialog,self.return_focus_to_image)
+
+    def return_focus_to_image(self):
+        self.activateWindow()
+        tab = self.tabs.currentWidget()
+        if tab is not None and self.tab_stack.currentWidget() is self.tabs:
+            tab.focus_image()
 
     def refresh_preview(self):
         if not is_dev_preview():
@@ -353,9 +362,7 @@ class Window(W.QMainWindow):
             tab.error('Could not load preview sample: ' + str(exc),log=LOAD_LOG)
 
     def about(self):
-        dialog = AboutDialog(self,APP_NAME,APP_VERSION,LOG_FILE,[f'Developed by {APP_AUTHOR}'])
-        dialog.exec()
-        dialog.deleteLater()
+        self.show_info(AboutDialog(self,APP_NAME,APP_VERSION,LOG_FILE,[f'Developed by {APP_AUTHOR}']))
 
     def closeEvent(self,event):
         if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):

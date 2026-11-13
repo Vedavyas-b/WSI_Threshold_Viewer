@@ -1,6 +1,7 @@
 """The Error, Keyboard Help and About dialogs."""
 import logging
 
+import shiboken6
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 LOG = logging.getLogger('app')
@@ -12,6 +13,66 @@ def open_without_button_focus(dialog):
     the default button, Esc closes, and Tab still reaches the buttons."""
     dialog.setFocusPolicy(C.Qt.StrongFocus)
     C.QTimer.singleShot(0,dialog,dialog.setFocus)
+
+
+class OutsideClickCloser(C.QObject):
+    """Close a non-modal dialog like Esc when the user clicks elsewhere in the app.
+
+    That click only closes the dialog: it does not also press a button or
+    move the image. Activating the main window (for example from its title
+    bar) closes it too, and scrolling elsewhere does nothing while it is open.
+    """
+    CLICKS = (C.QEvent.MouseButtonPress,C.QEvent.MouseButtonDblClick)
+
+    def __init__(self,dialog):
+        super().__init__(dialog)
+        self.dialog = dialog
+
+    def start(self):
+        W.QApplication.instance().installEventFilter(self)
+
+    def stop(self):
+        W.QApplication.instance().removeEventFilter(self)
+
+    def outside(self,watched):
+        if not isinstance(watched,W.QWidget):
+            return False
+        window = watched.window()
+        # Tooltips and menus are passing popups, not somewhere else in the app.
+        return window is not self.dialog and window.windowType() not in (C.Qt.ToolTip,C.Qt.Popup)
+
+    def eventFilter(self,watched,event):
+        # The dialog may be mid-deletion if its window closes first.
+        if not shiboken6.isValid(self.dialog) or not self.dialog.isVisible():
+            return False
+        kind = event.type()
+        if kind in self.CLICKS and self.outside(watched):
+            self.dialog.reject()
+            return True
+        if kind == C.QEvent.Wheel and self.outside(watched):
+            return True
+        if kind == C.QEvent.WindowActivate and watched is not self.dialog and self.outside(watched):
+            self.dialog.reject()
+        return False
+
+
+def show_closing_on_outside_click(dialog,closed):
+    """Show dialog without blocking the app; Esc, its buttons or a click elsewhere close it.
+
+    closed() runs once it has closed, then the dialog is deleted.
+    """
+    closer = OutsideClickCloser(dialog)
+    dialog.setWindowModality(C.Qt.NonModal)
+
+    def finished():
+        closer.stop()
+        closed()
+        dialog.deleteLater()
+    dialog.finished.connect(finished)
+    dialog.show()
+    dialog.raise_()
+    dialog.activateWindow()
+    closer.start()   # only once the dialog is open
 
 
 class ErrorDialog(W.QDialog):
