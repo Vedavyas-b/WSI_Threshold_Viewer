@@ -1,6 +1,8 @@
 """CSV reconstruction matching airaanom's main inference pipeline."""
 import csv
+import io
 import math
+import os
 from pathlib import Path
 import numpy as np
 import cv2
@@ -19,7 +21,13 @@ def grid_position(image_name):
     return y, x
 
 
-def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5):
+def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5, progress=None):
+    """Average overlapping patch distances into a map the size of shape.
+
+    progress, if given, is called with the fraction done (0 to 1), based on
+    how much of the CSV has been read.
+    """
+    report = progress or (lambda fraction: None)
     if not (patch >= stride > 0 and mag > 0 and mask_mag > 0):
         raise ValueError('Require patch >= stride > 0 and positive magnifications.')
     scale = mask_mag / mag
@@ -37,7 +45,10 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5):
     # out-of-bounds patch in an earlier row, matching row-by-row processing.
     grid_y, grid_x, distances, labels = [], [], [], []
     parse_error = None
-    with open(path, newline='', encoding='utf-8-sig') as handle:
+    # Read through a binary file so progress can follow the bytes read; the
+    # text decoding is the same as open(path, newline='', encoding='utf-8-sig').
+    with open(path, 'rb') as raw, io.TextIOWrapper(raw, encoding='utf-8-sig', newline='') as handle:
+        size = max(os.fstat(raw.fileno()).st_size, 1)
         reader = csv.DictReader(handle)
         if not {'Imgs', 'distance', 'Labels'} <= set(reader.fieldnames or []):
             raise ValueError('CSV requires Imgs, distance and Labels columns.')
@@ -59,6 +70,9 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5):
             grid_x.append(x)
             distances.append(d)
             labels.append(label)
+            if line % 5000 == 0:
+                report(.85*min(raw.tell()/size, 1))
+    report(.85)
     distances = np.array(distances, np.float64)
     labels = np.array(labels, np.float64)
     grid_y = np.array(grid_y, np.int64)
@@ -96,10 +110,12 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5):
     blur = np.zeros((H+1, W+1), np.int32)
     for array, amount in ((total, value), (count, np.ones(len(y), np.int32)), (blur, bad.astype(np.int32))):
         np.add.at(array, (rows, cols), (amount[:, None]*signs).ravel().astype(array.dtype))
+    report(.9)
     for array in (total,count,blur):
         np.cumsum(array, axis=0, out=array)
         np.cumsum(array, axis=1, out=array)
     np.divide(total, np.maximum(count,1), out=total)
+    report(1.)
     return total[:h,:w].copy(), (blur[:h,:w]>0).copy(), distances, labels, skipped, nonoverlapping
 
 

@@ -140,17 +140,25 @@ def validate_mapping_csv(path):
 class Signals(C.QObject):
     done = C.Signal(object)
     error = C.Signal(str,str)       # message for the user, full traceback for the log
+    progress = C.Signal(float)      # fraction done, 0 to 1
 
 
 class Job(C.QRunnable):
-    def __init__(self, function):
+    """Run function in the thread pool. With progress=True, function receives a
+    callback to report the fraction done."""
+    def __init__(self, function, progress=False):
         super().__init__()
         self.function = function
+        self.reports_progress = progress
         self.signals = Signals()
 
     def run(self):
         try:
-            self.signals.done.emit(self.function())
+            if self.reports_progress:
+                result = self.function(self.signals.progress.emit)
+            else:
+                result = self.function()
+            self.signals.done.emit(result)
         except Exception as exc:
             self.signals.error.emit(str(exc),traceback.format_exc())
 
@@ -1020,16 +1028,30 @@ class Tab(W.QWidget):
             self.build()
 
     def update_processing(self):
-        self.processing_label.setText(f'{self.processing_stage} — {self.processing_clock.elapsed()/1000:.1f} s elapsed')
+        elapsed = self.processing_clock.elapsed()/1000
+        if self.processing_fraction is None:
+            self.processing_label.setText(f'{self.processing_stage} — {elapsed:.1f} s elapsed')
+        else:
+            self.processing_label.setText(f'{self.processing_stage} — {self.processing_fraction:.0%} · {elapsed:.1f} s')
+
+    def show_progress(self,fraction):
+        self.processing_fraction = fraction
+        self.processing_bar.setValue(round(fraction*100))
+        self.update_processing()
 
     def finish_processing(self):
         self.processing_timer.stop()
         self.processing_label.hide()
         self.processing_bar.hide()
 
-    def run(self,function,callback,stage,log):
+    def run(self,function,callback,stage,log,progress=False):
+        """Run function in the background. With progress=True the bar shows the
+        real fraction done; otherwise it shows ongoing activity."""
         self.busy = True
         self.processing_stage = stage
+        self.processing_fraction = 0. if progress else None
+        self.processing_bar.setRange(0,100 if progress else 0)
+        self.processing_bar.setValue(0)
         self.processing_clock.start()
         self.update_processing()
         self.processing_label.show()
@@ -1037,9 +1059,10 @@ class Tab(W.QWidget):
         self.processing_timer.start()
         self.job_log = log
         # Keep a reference so the job's signals stay alive until it finishes.
-        self.job = Job(function)
+        self.job = Job(function,progress)
         self.job.signals.done.connect(callback)
         self.job.signals.error.connect(self.job_failed)
+        self.job.signals.progress.connect(self.show_progress)
         C.QThreadPool.globalInstance().start(self.job)
 
     def job_failed(self,message,details):
@@ -1081,18 +1104,21 @@ class Tab(W.QWidget):
         if self.base.shape[:2] != self.mask.shape:
             self.error('Base image and tissue mask dimensions must match. Use the base image at mask magnification.',log=BUILD_LOG)
             return
-        values = list(MAPPING_PARAMETERS.values())
+        patch,stride,magnification,mask_magnification = MAPPING_PARAMETERS.values()
         path,shape = self.paths['csv'],self.mask.shape
         self.status.setText('Reconstructing distance map…')
         self.build_revision = self.input_revision
         mask = self.mask
-        def reconstruct_with_qc():
-            distance,raw_blur,distances,labels,skipped,nonoverlapping = reconstruct(path,shape,int(values[0]),int(values[1]),*values[2:])
+        def reconstruct_with_qc(progress):
+            # The CSV accounts for most of the time; blur/QC cleanup is the last 5%.
+            distance,raw_blur,distances,labels,skipped,nonoverlapping = reconstruct(
+                path,shape,patch,stride,magnification,mask_magnification,progress=lambda done:progress(.95*done))
             raw_blur[mask==0] = False
             blur = cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((15,15),np.uint8),iterations=2)>0
+            progress(1.)
             return distance,blur,distances,labels,skipped,nonoverlapping
         BUILD_LOG.info('Reconstructing distance map\n%s',path)
-        self.run(reconstruct_with_qc,self.built,'Reconstructing distance map and QC regions',BUILD_LOG)
+        self.run(reconstruct_with_qc,self.built,'Reconstructing distance map',BUILD_LOG,progress=True)
 
     def built(self,result):
         self.finish_processing()
