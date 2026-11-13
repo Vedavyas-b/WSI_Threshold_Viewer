@@ -141,8 +141,6 @@ class Window(W.QMainWindow):
             ('Shift+L',lambda:self.step_threshold('lower',1),True),
             ('U',lambda:self.step_threshold('upper',-1),True),
             ('Shift+U',lambda:self.step_threshold('upper',1),True),
-            ('Shift+<',lambda:self.step_opacity(-1),True),
-            ('Shift+>',lambda:self.step_opacity(1),True),
             ('H',self.toggle_overlay,True),
             ('C',self.toggle_compare,False),
             ('F',self.fit_current,True),
@@ -153,6 +151,18 @@ class Window(W.QMainWindow):
             shortcut = G.QShortcut(G.QKeySequence(keys),self)
             shortcut.setAutoRepeat(repeat)
             shortcut.activated.connect(callback)
+
+    def keyPressEvent(self,event):
+        # Opacity uses the typed < and > characters rather than Shift+< and Shift+>
+        # shortcuts: Shift already produces them, and Qt does not reliably match
+        # a shortcut naming both. Like the other shortcuts, they are ignored while
+        # a text or number field is being edited.
+        step = {'<':-1,'>':1}.get(event.text())
+        if step is None or isinstance(W.QApplication.focusWidget(),(W.QLineEdit,W.QAbstractSpinBox)):
+            super().keyPressEvent(event)
+            return
+        self.step_opacity(step)
+        event.accept()
 
     def add(self):
         tab = WsiTab(self)
