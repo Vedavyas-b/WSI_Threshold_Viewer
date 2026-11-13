@@ -7,9 +7,9 @@ $installerScript = Join-Path $PSScriptRoot 'WSI_Anomaly_Heatmap_Visualizer.iss'
 $workPath = Join-Path $projectRoot 'build\pyinstaller'
 $distPath = Join-Path $projectRoot 'build\dist'
 
-$viewerSource = Get-Content -LiteralPath (Join-Path $projectRoot 'viewer.py') -Raw
+$appSource = Get-Content -LiteralPath (Join-Path $projectRoot 'app.py') -Raw
 $installerSource = Get-Content -LiteralPath $installerScript -Raw
-$appVersionMatch = [regex]::Match($viewerSource, "APP_VERSION\s*=\s*'([^']+)'")
+$appVersionMatch = [regex]::Match($appSource, "APP_VERSION\s*=\s*'([^']+)'")
 $installerVersionMatch = [regex]::Match($installerSource, '#define AppVersion "([^"]+)"')
 
 if (-not $appVersionMatch.Success -or -not $installerVersionMatch.Success) {

@@ -4,6 +4,28 @@ Current development version: **1.1.1-dev.1**. Development builds show the versio
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files. The launcher window logs each step; if `.venv` is missing, it prints the commands to create it.
 
+## Project layout
+
+```
+app.py                  Entry point: main window, toolbar, shortcuts, startup, APP_VERSION
+engine.py               CSV reconstruction, scoring and rendering (no Qt)
+src/
+  wsi_tab.py            One WSI tab: inputs, thresholds, building, results, saving
+  slide_view.py         Slide image view: layers, zoom, fit, pan, notice card
+  native_controls.py    Toggle switch, number and threshold fields, bottom notice
+  native_dialogs.py     Error, Keyboard Help and About dialogs
+  wsi_data.py           Image reading, WSI name matching, CSV checks (no Qt)
+  heatmap_export.py     Anomaly percentage, saved PNG metadata, settings CSV (no Qt)
+  file_tasks.py         Background jobs in the thread pool
+  preview_defaults.py   Dev preview sample from local_paths.json
+  app_logging.py        Rolling per-user log file
+  ui_theme.py           Stylesheet: every colour and shape
+packaging/              Installer build scripts, PyInstaller spec, Inno Setup script
+assets/                 App icon
+```
+
+`app.py` adds `src/` to the import path, so its modules import each other by name. Modules marked "no Qt" never import Qt widgets and can be tested without a window.
+
 ## Windows installer
 
 The release build is a self-contained Windows application; recipients do not need Python installed. Build installers only from the stable `main` branch. From the project root, run:
