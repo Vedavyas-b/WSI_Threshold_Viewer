@@ -19,7 +19,7 @@ from heatmap_export import settings_row, write_settings_csv
 from native_controls import CopyNotice
 from native_dialogs import AboutDialog, ErrorDialog, KeyboardHelpDialog
 from preview_defaults import find_study, local_setting
-from ui_theme import STYLE
+from ui_theme import STYLE, use_button_pointer
 from wsi_data import INPUT_NAMES, slide_name
 from wsi_tab import WsiTab, WsiTabBar
 
@@ -29,7 +29,7 @@ EXPORT_LOG = logging.getLogger('app.export')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.1.1-dev.3'
+APP_VERSION = '1.1.1-dev.4'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
 KEYBOARD_STEP = 1
@@ -76,6 +76,7 @@ class Window(W.QMainWindow):
             self.move(available.center()-self.rect().center())
         else:
             self.resize(*DEFAULT_WINDOW_SIZE)
+        use_button_pointer()
         self.setStyleSheet(STYLE)
         self.tabs = W.QTabWidget()
         self.tabs.setTabBar(WsiTabBar(self))

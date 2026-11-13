@@ -904,7 +904,6 @@ class WsiTabBar(W.QTabBar):
         button.setFixedSize(22,22)
         button.setToolTip(tip)
         button.setAccessibleName(tip)
-        button.setCursor(C.Qt.PointingHandCursor)
         button.setIcon(icon)
         button.setIconSize(C.QSize(16,16))
         # Hidden buttons keep their place, so the close button never shifts.

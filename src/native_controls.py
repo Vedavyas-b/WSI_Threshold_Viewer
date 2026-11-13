@@ -6,7 +6,6 @@ class ToggleSwitch(W.QCheckBox):
     """A styled switch retaining QCheckBox signals and keyboard accessibility."""
     def __init__(self,text):
         super().__init__(text)
-        self.setCursor(C.Qt.PointingHandCursor)
         self.setFocusPolicy(C.Qt.StrongFocus)
         self.setAttribute(C.Qt.WA_Hover)
         self.setMinimumHeight(30)

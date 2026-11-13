@@ -1,4 +1,32 @@
 """Shared desktop styling for the WSI viewer."""
+from PySide6 import QtCore as C, QtWidgets as W
+
+
+class ButtonPointer(C.QObject):
+    """Show the hand pointer over every enabled button, and the normal arrow while one is disabled.
+
+    Covers push and tool buttons and the toggle switches, including those in
+    dialogs and created later. Tabs, fields and the image keep their own cursors.
+    """
+    EVENTS = (C.QEvent.Polish, C.QEvent.EnabledChange)
+
+    def eventFilter(self,watched,event):
+        if event.type() in self.EVENTS and isinstance(watched,W.QAbstractButton):
+            if watched.isEnabled():
+                watched.setCursor(C.Qt.PointingHandCursor)
+            else:
+                watched.unsetCursor()
+        return False
+
+
+def use_button_pointer():
+    """Install ButtonPointer on the application once."""
+    app = W.QApplication.instance()
+    if not app.property('buttonPointer'):
+        app.installEventFilter(ButtonPointer(app))
+        app.setProperty('buttonPointer',True)
+
+
 STYLE = """
 QMainWindow, QTabWidget::pane { background: #f5f7fb; }
 QWidget { color: #1d2939; font-family: "Segoe UI"; font-size: 13px; }
