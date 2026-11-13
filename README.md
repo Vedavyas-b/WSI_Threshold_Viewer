@@ -1,6 +1,6 @@
 # WSI Anomaly Heatmap Visualizer
 
-Current development version: **1.1.0-dev.4**. Development builds show the version beside the title; the **About** dialog always shows it and has an **Open Log Folder** button. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
+Current development version: **1.1.1-dev.1**. Development builds show the version beside the title; the **About** dialog always shows it and has an **Open Log Folder** button. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files. The launcher window logs each step; if `.venv` is missing, it prints the commands to create it.
 
@@ -12,7 +12,7 @@ The release build is a self-contained Windows application; recipients do not nee
 .\packaging\build_installer.ps1
 ```
 
-Alternatively, double-click **build_windows.bat**. From a clean `dev` or `main` checkout, it switches to `main`, builds, and returns to `dev`. The build requires the project virtual environment with PyInstaller, Inno Setup 6, and access to drive `Y:`. PyInstaller staging files are written under `build/`; the distributable setup executable is written to `Y:\users\Vedavyas\__AiraTox_Tools\WSI_Threshold_Viewer`. The installer uses a per-user installation by default, creates Start menu and optional desktop shortcuts, and registers an uninstaller in Windows Settings.
+Alternatively, double-click **build_windows.bat**. It first checks for uncommitted, staged or new files and stops without changing anything if it finds any (gitignored files such as `tests/` do not count). From any other branch it switches to `main`, builds, and returns to the branch you started on; on `main` it builds directly. A detached checkout is refused. The build requires the project virtual environment with PyInstaller, Inno Setup 6, and access to drive `Y:`. PyInstaller staging files are written under `build/`; the distributable setup executable is written to `Y:\users\Vedavyas\__AiraTox_Tools\WSI_Threshold_Viewer`. The installer uses a per-user installation by default, creates Start menu and optional desktop shortcuts, and registers an uninstaller in Windows Settings.
 
 ## Release workflow
 

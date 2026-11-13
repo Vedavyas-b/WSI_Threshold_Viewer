@@ -14,20 +14,24 @@ try {
     }
 
     $branch = & git.exe -C $root rev-parse --abbrev-ref HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'Could not identify the current Git branch.' }
-    $branch = $branch.Trim()
-    if ($branch -notin @('main', 'dev')) {
-        throw 'Start this build from main or dev, not a detached checkout or another branch.'
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not identify the current Git branch. If Git reported 'dubious ownership' for this network folder, run once: git config --global --add safe.directory '$($root -replace '\\','/')'"
     }
+    $branch = $branch.Trim()
+    if ($branch -eq 'HEAD') {
+        throw 'Switch to a branch before building. A detached checkout has no branch to return to; nothing was changed.'
+    }
+    # Check before switching anything: uncommitted, staged or new (not ignored)
+    # files stop the build. Ignored files such as tests/ and build/ do not.
     $changes = & git.exe -C $root status --porcelain --untracked-files=normal
     if ($LASTEXITCODE -ne 0) { throw 'Could not check the working tree.' }
     if ($changes) {
         throw 'Commit your intended changes before building. Uncommitted or untracked files were found; no branch was switched.'
     }
 
-    if ($branch -eq 'dev') {
+    if ($branch -ne 'main') {
         $restoreBranch = $branch
-        Write-Host 'Switching from dev to main for the release build...'
+        Write-Host "Switching from $branch to main for the release build..."
         & git.exe -C $root switch main
         if ($LASTEXITCODE -ne 0) { throw 'Could not switch to main. The installer was not built.' }
     }
@@ -49,15 +53,15 @@ finally {
         try {
             # Never stash, discard or carry new source edits across branches.
             $changes = & git.exe -C $root status --porcelain --untracked-files=normal
-            if ($LASTEXITCODE -ne 0) { throw 'Could not check the working tree before restoring dev.' }
-            if ($changes) { throw 'New uncommitted changes appeared during the build. Resolve them before returning to dev.' }
+            if ($LASTEXITCODE -ne 0) { throw "Could not check the working tree before returning to $restoreBranch." }
+            if ($changes) { throw "New uncommitted changes appeared during the build. Resolve them before returning to $restoreBranch." }
             & git.exe -C $root switch $restoreBranch
-            if ($LASTEXITCODE -ne 0) { throw 'Git could not switch back to dev.' }
-            Write-Host 'Returned to dev.'
+            if ($LASTEXITCODE -ne 0) { throw "Git could not switch back to $restoreBranch." }
+            Write-Host "Returned to $restoreBranch."
         }
         catch {
             Write-Host "Branch restoration failed: $($_.Exception.Message)" -ForegroundColor Red
-            Write-Host 'Check git status, then return manually with: git switch dev'
+            Write-Host "Check git status, then return manually with: git switch $restoreBranch"
             $exitCode = 1
         }
     }
