@@ -102,6 +102,7 @@ QPlainTextEdit#errorDetails { background: #f8fafc; color: #334155; border: 1px s
 QDialog#aboutDialog { background: #ffffff; }
 QLabel#aboutTitle { font-size: 18px; font-weight: 600; color: #1d2939; }
 QLabel#aboutDescription { color: #64748b; }
+QLabel#aboutCredit { color: #94a3b8; font-size: 12px; }
 QFrame#aboutDivider { background: #eef2f6; border: none; }
 QDialog#keyboardHelp { background: #ffffff; }
 QLabel#helpTitle { font-size: 21px; font-weight: 600; color: #1d2939; }

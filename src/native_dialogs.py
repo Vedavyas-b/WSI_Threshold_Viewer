@@ -165,8 +165,11 @@ class KeyboardHelpDialog(W.QDialog):
 
 
 class AboutDialog(W.QDialog):
-    """The app's name, version and inputs. log_file is None when logging is unavailable."""
-    def __init__(self,parent,name,version,log_file):
+    """The app's name, version and inputs, with optional credit lines beside the buttons.
+
+    log_file is None when logging is unavailable.
+    """
+    def __init__(self,parent,name,version,log_file,credits=()):
         super().__init__(parent)
         self.log_file = log_file
         self.setObjectName('aboutDialog')
@@ -216,6 +219,11 @@ class AboutDialog(W.QDialog):
         # Open Log Folder sits just left of Close, so the log can be attached
         # when reporting a problem.
         buttons = W.QHBoxLayout()
+        if credits:
+            credit = W.QLabel('\n'.join(credits))
+            credit.setObjectName('aboutCredit')
+            credit.setTextFormat(C.Qt.PlainText)
+            buttons.addWidget(credit,0,C.Qt.AlignVCenter)
         buttons.addStretch()
         open_logs = W.QPushButton('Open Log Folder')
         # A click does not leave it outlined; Tab still reaches it.

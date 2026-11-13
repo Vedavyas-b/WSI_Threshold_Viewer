@@ -30,6 +30,7 @@ LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
 APP_VERSION = '1.1.1-dev.4'
+APP_AUTHOR = 'Vedavyas'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
 KEYBOARD_STEP = 1
@@ -352,7 +353,7 @@ class Window(W.QMainWindow):
             tab.error('Could not load preview sample: ' + str(exc),log=LOAD_LOG)
 
     def about(self):
-        dialog = AboutDialog(self,APP_NAME,APP_VERSION,LOG_FILE)
+        dialog = AboutDialog(self,APP_NAME,APP_VERSION,LOG_FILE,[f'Developed by {APP_AUTHOR}'])
         dialog.exec()
         dialog.deleteLater()
 
