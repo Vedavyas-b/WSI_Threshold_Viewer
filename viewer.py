@@ -93,7 +93,8 @@ def default_window_size(available):
 
 def show_preview_window(window,geometry=None):
     if geometry and '-dev' in APP_VERSION and not getattr(sys,'frozen',False):
-        window.restoreGeometry(C.QByteArray.fromBase64(geometry.encode('ascii')))
+        if not window.restoreGeometry(C.QByteArray.fromBase64(geometry.encode('ascii'))):
+            LOG.warning('Could not restore the window size and position after Refresh Preview; using the default size')
     if window.isMaximized():
         window.showMaximized()
     else:
@@ -1790,6 +1791,7 @@ class Window(W.QMainWindow):
             LOG.info('Restarting for Refresh Preview')
             self.close()
         else:
+            LOG.error('Could not restart for Refresh Preview\n%s',sys.executable)
             W.QMessageBox.warning(self,'Refresh Preview','Could not restart the preview. Open Start_Viewer.bat to try again.')
 
     def load_preview_sample(self):
@@ -1813,6 +1815,12 @@ class Window(W.QMainWindow):
             tab.load_study(paths)
         except Exception as exc:
             tab.error('Could not load preview sample: ' + str(exc),log=LOAD_LOG)
+
+    def open_log_folder(self):
+        folder = LOG_FILE.parent
+        if not G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(folder))):
+            LOG.warning('Could not open the log folder\n%s',folder)
+            W.QMessageBox.warning(self,'Open Log Folder','Could not open the log folder:\n' + str(folder))
 
     def about(self):
         dialog = W.QDialog(self)
@@ -1860,21 +1868,23 @@ class Window(W.QMainWindow):
         files.setWordWrap(True)
         inputs.addWidget(files)
         layout.addLayout(inputs)
-        logs = W.QVBoxLayout()
-        logs.setSpacing(6)
-        heading = W.QLabel('LOG FILE')
-        heading.setObjectName('helpSection')
-        logs.addWidget(heading)
-        # Selectable, so users can copy the path when reporting a problem.
-        location = W.QLabel(str(LOG_FILE) if LOG_FILE else 'Logging is unavailable on this computer.')
-        location.setObjectName('aboutDescription')
-        location.setWordWrap(True)
-        location.setTextInteractionFlags(C.Qt.TextSelectableByMouse)
-        logs.addWidget(location)
-        layout.addLayout(logs)
-        buttons = W.QDialogButtonBox(W.QDialogButtonBox.Close)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
+        # Open Log Folder sits just left of Close, so the log can be attached
+        # when reporting a problem.
+        buttons = W.QHBoxLayout()
+        buttons.addStretch()
+        open_logs = W.QPushButton('Open Log Folder')
+        open_logs.clicked.connect(self.open_log_folder)
+        if LOG_FILE is None:
+            open_logs.setEnabled(False)
+            open_logs.setToolTip('Logging is unavailable on this computer.')
+        else:
+            open_logs.setToolTip('Open the folder that contains ' + LOG_FILE.name)
+        buttons.addWidget(open_logs)
+        close = W.QPushButton('Close')
+        close.clicked.connect(dialog.reject)
+        close.setDefault(True)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
         screen = dialog.screen()
         width = min(640,screen.availableGeometry().width()-80) if screen else 640
         dialog.setFixedWidth(width)

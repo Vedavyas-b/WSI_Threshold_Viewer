@@ -1,6 +1,6 @@
 # WSI Anomaly Heatmap Visualizer
 
-Current development version: **1.1.0-dev.3**. Development builds show the version beside the title; the **About** dialog always shows it, together with the log file location. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
+Current development version: **1.1.0-dev.3**. Development builds show the version beside the title; the **About** dialog always shows it and has an **Open Log Folder** button. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files. The launcher window logs each step; if `.venv` is missing, it prints the commands to create it.
 
@@ -98,4 +98,4 @@ The app keeps a readable log of what it does: start and close, files loaded and 
 - Each file rolls over at 1 MB and keeps three older files, so the logs stay under about 4 MB.
 - Each run starts with a header showing the date and version. Each line shows the time, level (blank for information, `NOTE`, `WARN`, `ERROR` or `CRASH`), area (App, Load, Build, Render, Save or Export) and message.
 - Unexpected errors are recorded with their full details. If the log folder cannot be created, the app still runs, without a log file.
-- **About** shows the log file location, so it can be attached when reporting a problem.
+- **Open Log Folder** in **About** opens the log folder in File Explorer, so the log can be attached when reporting a problem.
