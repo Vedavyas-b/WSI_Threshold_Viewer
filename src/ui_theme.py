@@ -16,6 +16,8 @@ QTabWidget::pane { border: none; }
 QTabBar::tab { background: #e2e8f0; color: #64748b; padding: 9px 8px; margin: 0 6px 0 0; border: 1px solid transparent; border-radius: 7px; min-width: 110px; max-width: 260px; }
 QTabBar::tab:selected { background: #ffffff; color: #1d2939; border-color: #cbd5e1; }
 QTabBar::tab:hover { background: #f1f5f9; }
+QLabel#emptyTitle { color: #334155; font-size: 22px; font-weight: 600; }
+QLabel#emptyHint { color: #64748b; font-size: 14px; }
 QLabel#copyNotice { background: #1d2939; color: #ffffff; border-radius: 8px; padding: 10px 18px; }
 QToolButton#tabClose { background: transparent; border: none; border-radius: 5px; padding: 0; }
 QToolButton#tabClose:hover { background: #eef6f7; }

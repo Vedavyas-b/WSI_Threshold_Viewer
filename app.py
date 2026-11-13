@@ -92,7 +92,12 @@ class Window(W.QMainWindow):
         workspace_layout = W.QVBoxLayout(workspace)
         workspace_layout.setContentsMargins(16,4,16,16)
         workspace_layout.setSpacing(0)
-        workspace_layout.addWidget(self.tabs)
+        # The tabs, or a short hint once every tab is closed.
+        self.tab_stack = W.QStackedWidget()
+        self.tab_stack.addWidget(self.tabs)
+        self.tab_stack.addWidget(self.empty_workspace())
+        workspace_layout.addWidget(self.tab_stack)
+        self.tabs.currentChanged.connect(self.update_empty_state)
         self.setCentralWidget(workspace)
         bar = self.addToolBar('Tools')
         bar.setMovable(False)
@@ -194,6 +199,25 @@ class Window(W.QMainWindow):
         self.update_tab_close_buttons()
         # Start on the image so letter shortcuts work and no button looks selected.
         tab.view.setFocus(C.Qt.OtherFocusReason)
+
+    def empty_workspace(self):
+        """Shown in the middle of the workspace when every tab is closed."""
+        page = W.QWidget()
+        layout = W.QVBoxLayout(page)
+        layout.setSpacing(8)
+        layout.addStretch()
+        for text,name in (('No WSI Tabs Open','emptyTitle'),
+                          ('Click New WSI Tab or press Ctrl+T to open a new tab.','emptyHint')):
+            label = W.QLabel(text)
+            label.setObjectName(name)
+            label.setAlignment(C.Qt.AlignCenter)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        layout.addStretch()
+        return page
+
+    def update_empty_state(self,*args):
+        self.tab_stack.setCurrentIndex(0 if self.tabs.count() else 1)
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
