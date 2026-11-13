@@ -1,7 +1,9 @@
 import csv
 import json
+import logging
 import sys
 import argparse
+import traceback
 from datetime import datetime
 from pathlib import Path
 import numpy as np
@@ -9,8 +11,17 @@ import cv2
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from app_logging import NOTE, setup_logging
 from engine import reconstruct, render, scores
 from ui_theme import STYLE
+
+LOG = logging.getLogger('app')
+LOAD_LOG = logging.getLogger('app.load')
+BUILD_LOG = logging.getLogger('app.build')
+RENDER_LOG = logging.getLogger('app.render')
+SAVE_LOG = logging.getLogger('app.save')
+EXPORT_LOG = logging.getLogger('app.export')
+LOG_FILE = None   # Set at startup; shown in About.
 
 
 # Study-wide settings remain part of reconstruction, scoring and export.
@@ -128,7 +139,7 @@ def validate_mapping_csv(path):
 
 class Signals(C.QObject):
     done = C.Signal(object)
-    error = C.Signal(str)
+    error = C.Signal(str,str)       # message for the user, full traceback for the log
 
 
 class Job(C.QRunnable):
@@ -141,7 +152,7 @@ class Job(C.QRunnable):
         try:
             self.signals.done.emit(self.function())
         except Exception as exc:
-            self.signals.error.emit(str(exc))
+            self.signals.error.emit(str(exc),traceback.format_exc())
 
 
 class ToggleSwitch(W.QCheckBox):
@@ -923,13 +934,16 @@ class Tab(W.QWidget):
                 raise ValueError('Base image and tissue mask dimensions must match. Use the base image at mask magnification.')
             return base,mask
         self.pending_study = dict(paths)
-        self.run(read_study,self.study_loaded,'Loading WSI inputs')
+        LOAD_LOG.info('Loading preview sample\n%s',
+                      '\n'.join(f'{INPUT_NAMES[key]}: {paths[key]}' for key in ('base','mask','csv')))
+        self.run(read_study,self.study_loaded,'Loading WSI inputs',LOAD_LOG)
 
     def study_loaded(self,images):
         self.finish_processing()
         self.busy = False
         self.base,self.mask = images
         self.paths = self.pending_study
+        LOAD_LOG.info('Preview sample loaded: %d x %d px',self.base.shape[1],self.base.shape[0])
         for key in self.upload_buttons:
             self.set_input_button(key,self.paths[key])
         self.invalidate()
@@ -949,6 +963,7 @@ class Tab(W.QWidget):
             path,_ = W.QFileDialog.getOpenFileName(self,titles[key],'',pattern)
             if not path:
                 return
+            LOAD_LOG.info('Loading %s\n%s',INPUT_NAMES[key].lower(),path)
             # A base image from another WSI starts over in this tab: its old
             # tissue mask and mapping CSV are cleared instead of rejected.
             stale = []
@@ -964,9 +979,9 @@ class Tab(W.QWidget):
                 # Decode images in the worker so the window stays responsive.
                 mode = 'RGB' if key == 'base' else 'L'
                 self.pending_input = key,path,stale
-                self.run(lambda:read_image(path,mode),self.image_loaded,'Loading '+INPUT_NAMES[key].lower())
+                self.run(lambda:read_image(path,mode),self.image_loaded,'Loading '+INPUT_NAMES[key].lower(),LOAD_LOG)
         except Exception as exc:
-            self.error(str(exc))
+            self.error(str(exc),log=LOAD_LOG)
         finally:
             self.active_view.setFocus(C.Qt.OtherFocusReason)
 
@@ -978,6 +993,12 @@ class Tab(W.QWidget):
     def apply_input(self,key,path,stale,array=None):
         if array is not None:
             setattr(self,key,array)
+            LOAD_LOG.info('%s loaded: %d x %d px',INPUT_NAMES[key],array.shape[1],array.shape[0])
+        else:
+            LOAD_LOG.info('%s loaded',INPUT_NAMES[key])
+        if stale:
+            LOAD_LOG.log(NOTE,'New WSI in this tab; cleared its previous %s',
+                         ' and '.join(INPUT_NAMES[k].lower() for k in stale))
         for k in stale:
             del self.paths[k]
             if k == 'mask':
@@ -1006,7 +1027,7 @@ class Tab(W.QWidget):
         self.processing_label.hide()
         self.processing_bar.hide()
 
-    def run(self,function,callback,stage='Processing'):
+    def run(self,function,callback,stage,log):
         self.busy = True
         self.processing_stage = stage
         self.processing_clock.start()
@@ -1014,12 +1035,19 @@ class Tab(W.QWidget):
         self.processing_label.show()
         self.processing_bar.show()
         self.processing_timer.start()
+        self.job_log = log
+        # Keep a reference so the job's signals stay alive until it finishes.
         self.job = Job(function)
         self.job.signals.done.connect(callback)
-        self.job.signals.error.connect(self.error)
+        self.job.signals.error.connect(self.job_failed)
         C.QThreadPool.globalInstance().start(self.job)
 
-    def error(self,message):
+    def job_failed(self,message,details):
+        self.error(message,details,self.job_log)
+
+    def error(self,message,details=None,log=LOG):
+        """Log the error with its details, then show it to the user."""
+        log.error(message + ('\n'+details.rstrip() if details else ''))
         self.busy = False
         self.immediate_preview_pending = False
         self.finish_processing()
@@ -1048,10 +1076,10 @@ class Tab(W.QWidget):
         try:
             validate_slide_names(self.paths)
         except ValueError as exc:
-            self.error(str(exc))
+            self.error(str(exc),log=BUILD_LOG)
             return
         if self.base.shape[:2] != self.mask.shape:
-            self.error('Base image and tissue mask dimensions must match. Use the base image at mask magnification.')
+            self.error('Base image and tissue mask dimensions must match. Use the base image at mask magnification.',log=BUILD_LOG)
             return
         values = list(MAPPING_PARAMETERS.values())
         path,shape = self.paths['csv'],self.mask.shape
@@ -1063,15 +1091,20 @@ class Tab(W.QWidget):
             raw_blur[mask==0] = False
             blur = cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((15,15),np.uint8),iterations=2)>0
             return distance,blur,distances,labels,skipped,nonoverlapping
-        self.run(reconstruct_with_qc,self.built,'Reconstructing distance map and QC regions')
+        BUILD_LOG.info('Reconstructing distance map\n%s',path)
+        self.run(reconstruct_with_qc,self.built,'Reconstructing distance map and QC regions',BUILD_LOG)
 
     def built(self,result):
         self.finish_processing()
         if self.input_revision != self.build_revision:
             self.busy = False
+            BUILD_LOG.log(NOTE,'Inputs changed during reconstruction; result discarded')
             self.status.setText('Inputs changed during reconstruction. Click Build Heatmap again.')
             return
         self.distance,self.blur,self.distances,self.labels,self.skipped,self.nonoverlapping_patches = result
+        BUILD_LOG.info('Distance map ready in %.1f s\n%s CSV patches · %s non-overlapping · %s border patches skipped',
+                       self.processing_clock.elapsed()/1000,f'{len(self.distances):,}',
+                       f'{self.nonoverlapping_patches:,}',f'{self.skipped:,}')
         self.busy = False
         self.update_controls()
         if self.immediate_preview_pending:
@@ -1115,7 +1148,7 @@ class Tab(W.QWidget):
                 images.append(array)
             return rev,(images,keys)
         stage = 'Rendering comparison heatmaps' if len(settings) == 2 else 'Rendering heatmap'
-        self.run(render_settings,self.rendered,stage)
+        self.run(render_settings,self.rendered,stage,RENDER_LOG)
 
     def anomaly_percentage(self,lower,upper):
         valid = self.distances[self.labels==0]
@@ -1214,9 +1247,11 @@ class Tab(W.QWidget):
                     writer = csv.DictWriter(handle,fieldnames=metadata.keys())
                     writer.writeheader()
                     writer.writerow(metadata)
+                SAVE_LOG.info('Saved visualization (%s)\n%s\n%s',
+                              'Setting A and B' if self.compare.isChecked() else 'Setting A',path,metadata_path)
                 self.window.copy_notice.notify('Visualization and metadata saved',5000)
             except Exception as exc:
-                self.error('Could not save visualization: ' + str(exc))
+                self.error('Could not save visualization: ' + str(exc),traceback.format_exc(),SAVE_LOG)
 
 
 class WsiTabBar(W.QTabBar):
@@ -1708,6 +1743,7 @@ class Window(W.QMainWindow):
         geometry = bytes(self.saveGeometry().toBase64()).decode('ascii')
         started,_ = C.QProcess.startDetached(sys.executable,[str(source),'--preview-geometry',geometry],str(source.parent))
         if started:
+            LOG.info('Restarting for Refresh Preview')
             self.close()
         else:
             W.QMessageBox.warning(self,'Refresh Preview','Could not restart the preview. Open Start_Viewer.bat to try again.')
@@ -1726,12 +1762,13 @@ class Window(W.QMainWindow):
         except OSError:
             paths = None
         if paths is None:
+            LOAD_LOG.log(NOTE,'No preview sample found\n%s',folder)
             tab.status.setText(f'No preview sample found in {folder}. Load the inputs manually.')
             return
         try:
             tab.load_study(paths)
         except Exception as exc:
-            tab.error('Could not load preview sample: ' + str(exc))
+            tab.error('Could not load preview sample: ' + str(exc),log=LOAD_LOG)
 
     def about(self):
         dialog = W.QDialog(self)
@@ -1779,6 +1816,18 @@ class Window(W.QMainWindow):
         files.setWordWrap(True)
         inputs.addWidget(files)
         layout.addLayout(inputs)
+        logs = W.QVBoxLayout()
+        logs.setSpacing(6)
+        heading = W.QLabel('LOG FILE')
+        heading.setObjectName('helpSection')
+        logs.addWidget(heading)
+        # Selectable, so users can copy the path when reporting a problem.
+        location = W.QLabel(str(LOG_FILE) if LOG_FILE else 'Logging is unavailable on this computer.')
+        location.setObjectName('aboutDescription')
+        location.setWordWrap(True)
+        location.setTextInteractionFlags(C.Qt.TextSelectableByMouse)
+        logs.addWidget(location)
+        layout.addLayout(logs)
         buttons = W.QDialogButtonBox(W.QDialogButtonBox.Close)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
@@ -1794,6 +1843,7 @@ class Window(W.QMainWindow):
             W.QMessageBox.information(self,'Please Wait','Image processing is still running. Close after it finishes.')
             event.ignore()
         else:
+            LOG.info('Closed')
             event.accept()
 
 
@@ -1801,6 +1851,8 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('--preview-geometry')
     preview_options,qt_args = parser.parse_known_args(sys.argv[1:])
+    # Source runs log to a separate -dev file and to the console.
+    LOG_FILE = setup_logging(f'{APP_NAME} {APP_VERSION}',development=not getattr(sys,'frozen',False))
     app=W.QApplication([sys.argv[0],*qt_args])
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
