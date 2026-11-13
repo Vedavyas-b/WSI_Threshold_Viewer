@@ -1,22 +1,50 @@
-.venv/
+# Internal tracking files and local tests
+/DEV_CHANGES.md
+/VERSION_HISTORY.md
+/tests/
+/test_*.py
+
+# Machine-specific paths and local tool settings
+/local_paths.json
+/.claude/
+
+# Python environments and caches
+.venv*/
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Generated builds; publish executables as GitHub Release assets
+# PyInstaller output is reproducible from the tracked packaging configuration.
+/build/
+/dist/
+Release/
+*.egg-info/
 
 # Local WSI datasets and generated analysis outputs are too large for Git.
 Masks/
 WSI_Sample_Outputs/
 
-# PyInstaller output is reproducible from the tracked packaging configuration.
-build/
-Release/
-
-# Local editor and operating-system files.
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
-
-# Internal regression tests and UI preview images stay local.
-/test_*.py
+# UI preview images stay local.
 /ui_preview.png
 /warning_preview.png
+
+# Local secrets and temporary files
+.env
+.env.*
+!.env.example
+*.log
+*.partial
+*.tmp
+
+# Editor and operating-system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*~
+*.swp
+*.swo
