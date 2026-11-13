@@ -1,0 +1,13 @@
+# This working tree is used by both Linux Git and Git for Windows. Fixing the
+# line endings here stops branch switches (such as build_windows.bat returning
+# to dev) from rewriting files and making them look modified.
+* text=auto eol=lf
+
+# Windows command scripts keep CRLF, which cmd.exe needs for reliable labels.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files are never converted.
+*.ico binary
+*.png binary
+*.exe binary
