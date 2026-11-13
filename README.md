@@ -98,7 +98,7 @@ For original inference CSVs, reconstruction follows `knn_ood_multi_input.py`: av
 
 Large slides can consume substantial RAM, especially with several tabs. Close unused tabs to release their arrays. Image loading, reconstruction and recolouring run in background workers. New inputs and tab closing are blocked while their worker is running.
 
-During reconstruction, the Results panel shows the percentage of the mapping CSV processed and the elapsed time; blur/QC cleanup is the last step. Image loading and heatmap rendering are shorter and show the elapsed time with an activity bar.
+During reconstruction, the Results panel shows the percentage of the mapping CSV processed and the elapsed time; blur/QC cleanup is the last step. Heatmap rendering after a threshold or opacity change also shows its percentage and elapsed time; with Compare Thresholds on, the percentage covers every setting being rendered. Image loading is shorter and shows the elapsed time with an activity bar.
 
 For threshold-analysis CSVs containing `new_Labels`, the viewer uses those updated labels for blur/QC and anomaly percentage. It averages all raw distances as in `threshold_analysis.py`, without zeroing blur/QC distances. Saved `ood` and `new_ood` scores are recalculated from raw distances at the current LT/UT.
 

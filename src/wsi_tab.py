@@ -684,17 +684,27 @@ class WsiTab(W.QWidget):
         keys = [(self.input_revision,lower,upper,opacity) for lower,upper in settings]
         cached = [(self.cache_key_a,self.overlay_composite),(self.cache_key_b,self.overlay_b)]
         base,mask,distance,blur = self.base,self.mask,self.distance,self.blur
-        def render_settings():
+        # Only changed settings are rendered; identical A/B settings share one array.
+        changed = [key != cached_key or array is None for key,(cached_key,array) in zip(keys,cached)]
+        shared = len(keys) == 2 and changed[1] and keys[1] == keys[0]
+        renders = sum(changed) - shared
+        def render_settings(progress):
             images = []
+            done = 0
             for index,((lower,upper),key) in enumerate(zip(settings,keys)):
-                cached_key,array = cached[index]
-                if key != cached_key or array is None:
-                    # Identical A/B settings can share the same rendered array.
-                    array = images[0] if index == 1 and key == keys[0] else render(base,mask,distance,blur,lower,upper,opacity)
+                array = cached[index][1]
+                if changed[index]:
+                    if index == 1 and shared:
+                        array = images[0]
+                    else:
+                        # Progress across all heatmaps being rendered.
+                        array = render(base,mask,distance,blur,lower,upper,opacity,
+                                       progress=lambda fraction,done=done:progress((done+fraction)/renders))
+                        done += 1
                 images.append(array)
             return rev,(images,keys)
-        stage = 'Rendering comparison heatmaps' if len(settings) == 2 else 'Rendering heatmap'
-        self.run(render_settings,self.rendered,stage,RENDER_LOG)
+        stage = 'Rendering comparison heatmaps' if renders == 2 else 'Rendering heatmap'
+        self.run(render_settings,self.rendered,stage,RENDER_LOG,progress=True)
 
     def anomaly_percentage(self,lower,upper):
         return anomaly_percentage(self.distances,self.labels,lower,upper)
