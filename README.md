@@ -1,8 +1,8 @@
 # WSI Anomaly Heatmap Visualizer
 
-Current development version: **1.1.0-dev.2**. The toolbar and **About** dialog display the version and application identity. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
+Current development version: **1.1.0-dev.2**. Development builds show the version beside the title; the **About** dialog always shows it, together with the log file location. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
 
-Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files.
+Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files. The launcher window logs each step; if `.venv` is missing, it prints the commands to create it.
 
 ## Windows installer
 
@@ -29,17 +29,19 @@ Stable releases use Semantic Versioning:
 
 Tag each stable release as `vX.Y.Z` and create a matching GitHub Release containing the setup executable, its SHA-256 checksum and release notes. After releasing, advance `dev` to the next planned version with the `-dev` suffix.
 
-Source builds with a development version (containing `-dev`) include **Refresh preview** in the toolbar. It restarts the preview to load saved code changes, preserving window size, position and maximized state. Open inputs and settings reset. Wait for processing to finish before refreshing. This action is excluded from stable versions and packaged executables.
+Source builds with a development version (containing `-dev`) include **Refresh Preview** in the toolbar. It restarts the preview to load saved code changes, preserving window size, position and maximized state. Open inputs and settings reset. Wait for processing to finish before refreshing. This action is excluded from stable versions and packaged executables.
 
 Those development source builds also automatically load a sample WSI at startup and after Refresh: the first base image, tissue mask and mapping CSV with matching WSI names in the sample folder. Set that folder as `dev_preview_masks_folder_windows` in `local_paths.json` (copy `local_paths.example.json`; the copy is not committed). Without it, the project's `Masks` folder is used. If no complete sample is found, the preview remains open for manual loading. Stable versions and packaged executables do not auto-load a sample.
 
-Each tab holds one WSI. Clicking a loaded tab selects it and copies its full WSI name to the clipboard, even when the tab label is shortened. Load a base thumbnail (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base and mask dimensions must match. Raw SVS reading is not included in this version.
+Each tab holds one WSI. Clicking a loaded tab selects it and copies its full WSI name to the clipboard, even when the tab label is shortened. Load a base image (PNG/JPEG/TIFF), a grayscale tissue mask, and its mapping CSV. Base image and tissue mask dimensions must match. Raw SVS reading is not included in this version.
 
-Use the three individual input buttons to select the base image, tissue mask and mapping CSV. These files can be in separate folders; their WSI names must match. A small bottom popup confirms each successful file load. Loaded buttons also show their full file paths on hover.
+Use **Load Base Image**, **Load Tissue Mask** and **Load Mapping CSV** to select the inputs. These files can be in separate folders; their WSI names must match. Images load in the background. A small bottom popup confirms each successful file load, and loaded buttons show their full file paths on hover. To switch WSI without opening a new tab, load a base image from another WSI: the tab clears its previous tissue mask and mapping CSV and keeps the thresholds.
 
-All studies use fixed internal settings: patch size 224, stride 112, analysis magnification 40, and mask magnification 2.5. These settings have no editable UI controls or experiment JSON loader. Loading all three inputs builds the heatmap automatically; **Build / rebuild heatmap** remains available. A CSV alone cannot establish its coordinate scale. Do not assume that matching dimensions prove slide identity: check the displayed filenames.
+All studies use fixed internal settings: patch size 224, stride 112, analysis magnification 40, and mask magnification 2.5. These settings have no editable UI controls or experiment JSON loader. Loading all three inputs builds the distance map automatically; **Build Heatmap** remains available. A CSV alone cannot establish its coordinate scale. Do not assume that matching dimensions prove slide identity: check the displayed filenames.
 
-Thresholds start at LT=500 and UT=580 and are always edited independently. Numeric fields accept decimal values; sliders provide coarse adjustment. Press Enter after typing LT or UT to apply it immediately; leaving the field also commits the value. Sliders update live. Changing thresholds recolours the cached map without rerunning inference, including changes made while reconstruction is running.
+The threshold fields start empty, showing `e.g. 500` and `e.g. 580` as examples, and are always edited independently. Until both are entered, a **No Thresholds Entered** card over the slide explains the next step. Type a value and press Enter: Enter moves to the other threshold while it is empty, and once both are filled it builds the heatmap and returns focus to the image. Leaving a field also commits its value. Changing thresholds recolours the cached map without rerunning inference.
+
+Controls are available only when they can be used. The threshold fields unlock when the distance map is ready. **Show Overlay**, **Overlay Opacity**, **Compare Thresholds**, **Save Visualization PNG** and **Export Settings CSV** need a heatmap; **Build Heatmap** needs all three inputs, and **Fit (F)** needs a base image. Keyboard shortcuts follow the same rules.
 
 ## Keyboard shortcuts
 
@@ -49,8 +51,8 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 | ------------------------------ | ----------------------------------------- |
 | L / Shift+L                    | Decrease / increase LT by 1               |
 | U / Shift+U                    | Decrease / increase UT by 1                |
-| H / h                          | Toggle overlay                            |
-| C / c                          | Toggle threshold comparison               |
+| H / h                          | Show / hide overlay                       |
+| C / c                          | Turn Compare Thresholds on / off          |
 | Shift+< / Shift+>              | Decrease / increase opacity by 5 percentage points (Shift+comma / Shift+period) |
 | R / r (dev only)               | Refresh development source preview        |
 | F                              | Fit image                                 |
@@ -59,31 +61,41 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 | Ctrl+wheel                     | Zoom                                      |
 | Touchpad scroll / wheel / drag | Pan without changing zoom                 |
 | Shift+wheel                    | Pan horizontally                          |
-| F1                             | Open keyboard shortcuts                   |
+| F1                             | Open Keyboard Help                        |
 | Ctrl+S                         | Save visualization as PNG                 |
 
 Overlay visibility switches immediately between cached base and heatmap images, without the threshold debounce or another render. Threshold and opacity changes refresh the cached heatmap in the background, even while the overlay is hidden. A newly requested heatmap must finish rendering before it can be shown.
 
 Typed overlay opacity is applied when committed with Enter or by leaving the field, rather than on each keystroke. Enter returns focus to the active image. Opacity keyboard shortcuts bypass the 180 ms debounce. If a calculation is already running, the latest requested opacity renders immediately after it finishes, without queuing intermediate shortcut values.
 
-New images open fitted to the workspace. Fit follows window and tab size changes until you manually zoom; **Fit** or **F** restores this behavior. The editable zoom percentage and **Fit** button sit at the right of the **Slide image** bar above the image workspace. Click a location on the image, then type a zoom value and press Enter or leave the field to zoom with that location centred where image bounds allow. Dragging to pan does not select a new zoom location. Fit clears the selection; without a selection, typed zoom keeps the current view centre. The field also updates on Ctrl+wheel zoom and fit. 100% is the loaded thumbnail's native pixel scale, not the original slide's microscope magnification.
+New images open fitted to the workspace. Fit follows window and tab size changes until you manually zoom; **Fit (F)** restores this behavior. The window opens at 1400 x 940, or at 90% of the screen when that is smaller, so the same image fits the same way on every launch. The editable zoom percentage and **Fit (F)** button sit at the right of the **Slide Image** bar above the image workspace. Click a location on the image, then type a zoom value and press Enter or leave the field to zoom with that location centred where image bounds allow; leaving the field without changing the value keeps Fit active. Dragging to pan does not select a new zoom location. Fit clears the selection; without a selection, typed zoom keeps the current view centre. The field also updates on Ctrl+wheel zoom and fit. 100% is the base image's native pixel scale, not the original slide's microscope magnification.
 
-**Save visualization PNG** in the top toolbar exports the active WSI tab's full composite at base-image resolution, with the current overlay opacity. Its suggested name includes the study, LT and UT values. Each PNG also contains embedded analysis metadata and is accompanied by a readable `_metadata.csv` containing source filenames, thresholds, opacity, anomaly results and mapping parameters. Settings export writes one row per open tab. Settings are retained while tabs are open, not automatically restored after restart.
+**Save Visualization PNG** in the top toolbar exports the active WSI tab's full composite at base-image resolution, with the current overlay opacity. Its suggested name includes the WSI name, LT and UT values. Each PNG also contains embedded analysis metadata and is accompanied by a readable `_metadata.csv` containing source filenames, thresholds, opacity, anomaly results and mapping parameters. **Export Settings CSV** writes one row per setting for each tab with a heatmap and confirms when it is done; if the file cannot be written (for example, because it is open in Excel), it explains why. Settings are retained while tabs are open, not automatically restored after restart.
 
 For original inference CSVs, reconstruction follows `knn_ood_multi_input.py`: average overlapping raw distances, treating labels 3/4/5 as zero contributions; skip negative origins; normalize after averaging; use JET, grey blur/QC with a 15x15 closing kernel for two iterations, and transparency outside the tissue mask. Reported anomaly percentage is based on label-0 patches with normalized scores greater than the fixed cutoff of 0.25, not pixel area. The cutoff and mapping settings remain included in settings exports. Overlay opacity remains adjustable. Equal thresholds use a binary cutoff. The previously saved `ood` column is not used for recalculation.
 
-Large slides can consume substantial RAM, especially with several tabs. Close unused tabs to release their arrays. Image loading is synchronous; reconstruction and recolouring run in background workers. New inputs and tab closing are blocked while their worker is running.
+Large slides can consume substantial RAM, especially with several tabs. Close unused tabs to release their arrays. Image loading, reconstruction and recolouring run in background workers. New inputs and tab closing are blocked while their worker is running.
 
-During reconstruction and heatmap rendering, the Results panel shows the current operation, elapsed time and an animated activity bar. The bar indicates ongoing work rather than a percentage complete. Blur/QC cleanup also runs in the reconstruction worker to keep the interface responsive.
+During reconstruction, the Results panel shows the percentage of the mapping CSV processed and the elapsed time; blur/QC cleanup is the last step. Image loading and heatmap rendering are shorter and show the elapsed time with an activity bar.
 
 For threshold-analysis CSVs containing `new_Labels`, the viewer uses those updated labels for blur/QC and anomaly percentage. It averages all raw distances as in `threshold_analysis.py`, without zeroing blur/QC distances. Saved `ood` and `new_ood` scores are recalculated from raw distances at the current LT/UT.
 
-Inputs in a tab must have matching WSI names. The check ignores case, known image/slide extensions, the CSV extension, and the tissue mask suffix `_mask` (for example `slide.svs.png`, `slide.svs_mask.png`, and `slide.csv`). Mismatched selections are rejected before replacing existing inputs; reconstruction also checks the names. This checks filenames, not the identity of the image contents.
+Inputs in a tab must have matching WSI names. The check ignores case, known image/slide extensions, the CSV extension, and the tissue mask suffix `_mask` (for example `slide.svs.png`, `slide.svs_mask.png`, and `slide.csv`). A tissue mask or mapping CSV from another WSI is rejected before replacing existing inputs; a base image from another WSI starts that tab over, as described above. Reconstruction also checks the names. This checks filenames, not the identity of the image contents.
 
-The Results panel reports **Non-overlapping patches**: distinct CSV coordinates on the fixed 224-pixel-spaced subgrid starting at `1_1` (every second row and column of the 112-pixel-stride input). Missing CSV patches are not invented; duplicate coordinates and skipped negative-origin border patches are excluded. This is a selected non-overlapping subset of the existing CSV, not a new extraction or tissue-area estimate. PNG metadata exports this count as `number_of_patches`, alongside `total_csv_patches` and the counting method. Heatmap reconstruction and anomaly percentage continue using the original overlapping input patches.
+The Results panel reports **Non-Overlapping Patches**: distinct CSV coordinates on the fixed 224-pixel-spaced subgrid starting at `1_1` (every second row and column of the 112-pixel-stride input). Missing CSV patches are not invented; duplicate coordinates and skipped negative-origin border patches are excluded. This is a selected non-overlapping subset of the existing CSV, not a new extraction or tissue-area estimate. PNG metadata exports this count as `number_of_patches`, alongside `total_csv_patches` and the counting method. Heatmap reconstruction and anomaly percentage continue using the original overlapping input patches.
 
-## Compare thresholds
+## Compare Thresholds
 
-Enable **Compare thresholds** above the image to show settings A and B side by side for the same WSI. B starts as a copy of A on first use and retains its edits when comparison is toggled off and on. Each side has independent lower and upper thresholds; opacity and overlay visibility are shared. Both heatmaps reuse the same reconstructed distance map, and editing one setting reuses the other setting's cached render. Results show the shared non-overlapping patch count and separate anomaly percentages.
+Once a heatmap is shown, enable **Compare Thresholds** above the image to show settings A and B side by side for the same WSI. B starts as a copy of A on first use and retains its edits when comparison is toggled off and on. Each side has independent lower and upper thresholds; opacity and overlay visibility are shared. Both heatmaps reuse the same reconstructed distance map, and editing one setting reuses the other setting's cached render. Results show the shared non-overlapping patch count and separate anomaly percentages.
 
-Zooming or panning either image synchronizes the other. Click a location in either image before typing a shared zoom percentage; **Fit / F** fits both views. L / U threshold shortcuts act on the last focused image's setting. Enter in a threshold field returns focus to its corresponding image. Comparison PNG export places A on the left and B on the right at original thumbnail resolution and includes both settings in its filename and metadata. Settings CSV export includes a row for each active setting.
+Zooming or panning either image synchronizes the other. Click a location in either image before typing a shared zoom percentage; **Fit (F)** fits both views. L / U threshold shortcuts act on the last focused image's setting. Setting B's threshold fields work like Setting A's, and Enter returns focus to the corresponding image. Comparison PNG export places A on the left and B on the right at base-image resolution and includes both settings in its filename and metadata. Settings CSV export includes a row for each active setting.
+
+## Logging
+
+The app keeps a readable log of what it does: start and close, files loaded and saved with their sizes and counts, notes, and errors with full details. Data values such as distances are never logged.
+
+- Logs are stored per user in `%LOCALAPPDATA%\WSIAnomalyHeatmapVisualizer\logs\`, never in the project folder or on a network share. The installed app writes `wsi_viewer.log`; runs from source write `wsi_viewer-dev.log` and also print the lines in the launcher window.
+- Each file rolls over at 1 MB and keeps three older files, so the logs stay under about 4 MB.
+- Each run starts with a header showing the date and version. Each line shows the time, level (blank for information, `NOTE`, `WARN`, `ERROR` or `CRASH`), area (App, Load, Build, Render, Save or Export) and message.
+- Unexpected errors are recorded with their full details. If the log folder cannot be created, the app still runs, without a log file.
+- **About** shows the log file location, so it can be attached when reporting a problem.
