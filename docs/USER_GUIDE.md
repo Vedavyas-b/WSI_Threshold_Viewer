@@ -28,10 +28,9 @@ Tab** or Ctrl+T. When every tab is closed, the workspace shows **No WSI Tabs
 Open** with how to open one.
 
 - Clicking a tab only switches to it.
-- A dot before the name shows the tab's state: grey while its WSI is being
-  prepared, teal once its heatmap is shown.
-- Hover over a loaded tab to show a copy button that copies its full WSI name,
-  even when the label is shortened. The tooltip shows the full name.
+- The active loaded tab always shows a copy button; inactive loaded tabs show it
+  on hover. It copies the full WSI name even when the label is shortened. The
+  tooltip shows the full name.
 - Right-click a tab for **Copy WSI Name**, **Copy File Paths** (base image,
   tissue mask and mapping CSV), **Close Tab** and **Close Other Tabs**. Tabs
   that are still processing stay open.

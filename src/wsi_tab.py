@@ -547,7 +547,7 @@ class WsiTab(W.QWidget):
         self.fit_button.setEnabled(self.base is not None or (self.comparing() and self.right_has_image()))
         self.update_threshold_prompts()
         self.window.update_actions()
-        self.window.tabs.tabBar().update()   # the status dot follows the heatmap
+        self.window.tabs.tabBar().update()
 
     def update_compare_layout(self):
         """Show the right image, its sidebar settings and the image headers only in Compare."""
@@ -601,7 +601,6 @@ class WsiTab(W.QWidget):
 
     @busy.setter
     def busy(self,value):
-        # The tab's status dot shows while a WSI is being prepared.
         self._busy = value
         self.window.tabs.tabBar().update()
 
@@ -1870,16 +1869,19 @@ def elide_tab_name(metrics,text,width):
 
 
 class WsiTabBar(W.QTabBar):
-    """WSI tabs: a status dot, an imported mark, the WSI name, and copy and close buttons.
+    """WSI tabs: an imported mark, the WSI name with an M badge while an
+    imported view has unexported changes, and copy and close buttons.
 
-    A click only switches tabs. The copy button shows on the hovered tab once
-    its base image is loaded. The close button stays on the current tab and
+    A click only switches tabs. The copy button stays on the current loaded tab
+    and appears on hovered loaded tabs. The close button stays on the current tab and
     fades in on hovered inactive tabs.
     Right-click offers copying and closing.
     """
-    DOT_SPACE = 19       # room for the status dot before the name
     IMPORT_SPACE = 22    # room for the imported icon before the name
     COMPARE_SPACE = 23   # room for the Compare icon before the name
+    MODIFIED_GAP = 6     # between the name and the M badge after it
+    BUTTON_GAP = 8       # equal spacing between the M, copy and close slots
+    BUTTON_SIZE = 22
 
     def __init__(self,window):
         super().__init__()
@@ -1894,10 +1896,10 @@ class WsiTabBar(W.QTabBar):
     def add_buttons(self,index,tab):
         """Copy and close buttons on the right of a tab; every tab reserves the same space."""
         slot = W.QWidget(self)
-        slot.setFixedSize(60,22)
+        slot.setFixedSize(66,22)
         layout = W.QHBoxLayout(slot)
-        layout.setContentsMargins(0,0,8,0)
-        layout.setSpacing(8)
+        layout.setContentsMargins(0,0,14,0)
+        layout.setSpacing(self.BUTTON_GAP)
         copy = self.tab_button(slot,'tabCopy','Copy WSI name',line_icon(draw_copy),FadingButton)
         copy.clicked.connect(lambda checked=False,t=tab:self.window.copy_tab_name(self.window.tabs.indexOf(t)))
         close = self.tab_button(slot,'tabClose','Close tab',line_icon(draw_close),FadingButton)
@@ -1928,7 +1930,8 @@ class WsiTabBar(W.QTabBar):
             tab = self.window.tabs.widget(index)
             if slot is None or tab is None:
                 continue
-            slot.findChild(W.QToolButton,'tabCopy').set_shown(index == self.hovered_tab and tab.wsi_name() is not None)
+            slot.findChild(W.QToolButton,'tabCopy').set_shown(
+                (index == self.currentIndex() or index == self.hovered_tab) and tab.wsi_name() is not None)
             slot.findChild(W.QToolButton,'tabClose').set_shown(
                 index == self.currentIndex() or index == self.hovered_tab)
 
@@ -1978,15 +1981,6 @@ class WsiTabBar(W.QTabBar):
             action.triggered.connect(callback)
         return menu
 
-    def status_color(self,index):
-        """Teal once the WSI has a heatmap, grey while it is being prepared, else None."""
-        tab = self.window.tabs.widget(index)
-        if tab is None:
-            return None
-        if tab.has_heatmap():
-            return '#0f7e87'
-        return '#94a3b8' if tab.busy else None
-
     def comparing(self,index):
         tab = self.window.tabs.widget(index)
         return tab is not None and tab.comparing()
@@ -1995,10 +1989,62 @@ class WsiTabBar(W.QTabBar):
         tab = self.window.tabs.widget(index)
         return tab is not None and bool(tab.imported)
 
+    def modified(self,index):
+        tab = self.window.tabs.widget(index)
+        return tab is not None and tab.import_changed
+
+    def badge_space(self,index):
+        """Room after the name for the M badge. Imported views always keep it, so the
+        tab neither widens nor shortens its name when the M appears; other tabs never
+        show the M and need none."""
+        tab = self.window.tabs.widget(index)
+        if tab is None or tab.import_baseline is None:
+            return 0
+        return self.MODIFIED_GAP + max(self.BUTTON_SIZE,round(self.badge_size().width()))
+
+    def name_middle(self,text_rect):
+        """The height of the middle of the name's capital letters, which the eye reads
+        as the middle of the line (the font box also holds room below the line)."""
+        metrics = G.QFontMetricsF(self.font())
+        baseline = text_rect.top() + (text_rect.height()-metrics.height())/2 + metrics.ascent()
+        return baseline - metrics.capHeight()/2
+
+    def badge_font(self):
+        """A slightly smaller, semi-bold font for the M badge."""
+        font = G.QFont(self.font())
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(max(7.,font.pointSizeF()-1.5))
+        elif font.pixelSize() > 0:
+            font.setPixelSize(max(9,font.pixelSize()-2))
+        font.setWeight(G.QFont.DemiBold)
+        return font
+
+    def badge_size(self):
+        metrics = G.QFontMetricsF(self.badge_font())
+        return C.QSizeF(round(metrics.horizontalAdvance('M'))+10,round(metrics.capHeight())+8)
+
+    def draw_modified(self,painter,left,middle):
+        """An amber M badge: the imported view has changes that were not exported."""
+        size = self.badge_size()
+        rect = C.QRectF(left,middle-size.height()/2,size.width(),size.height())
+        painter.save()
+        painter.setPen(G.QPen(G.QColor('#f2d78a'),1))
+        painter.setBrush(G.QColor('#fdf4dc'))
+        painter.drawRoundedRect(rect.adjusted(.5,.5,-.5,-.5),4,4)
+        font = self.badge_font()
+        metrics = G.QFontMetricsF(font)
+        painter.setFont(font)
+        painter.setPen(G.QColor('#9a6700'))
+        # Centre the letter itself on the badge, not its font box.
+        painter.drawText(C.QPointF(rect.center().x()-metrics.horizontalAdvance('M')/2,
+                                   middle+metrics.capHeight()/2),'M')
+        painter.restore()
+
     def tabSizeHint(self,index):
         size = super().tabSizeHint(index)
-        size.setWidth(size.width()+self.DOT_SPACE+(self.IMPORT_SPACE if self.imported(index) else 0)
-                      +(self.COMPARE_SPACE if self.comparing(index) else 0))
+        size.setWidth(size.width()+(self.IMPORT_SPACE if self.imported(index) else 0)
+                      +(self.COMPARE_SPACE if self.comparing(index) else 0)
+                      +self.badge_space(index))
         return size
 
     def tab_text_rect(self,index):
@@ -2006,10 +2052,24 @@ class WsiTabBar(W.QTabBar):
         rect = self.tabRect(index).adjusted(14,0,-14,0)
         slot = self.tabButton(index,W.QTabBar.RightSide)
         if slot is not None:
-            # Use the reserved width, not child positions that Qt can update
-            # later when selecting a tab or showing a fading button.
-            rect.setRight(rect.right()-slot.width())
+            # The slot already includes the trailing margin. Subtracting its
+            # width from another padded edge counted that space twice.
+            left = slot.geometry().left()
+            if self.tabRect(index).left() < left <= self.tabRect(index).right():
+                rect.setRight(left-self.BUTTON_GAP-1)
+            else:
+                rect.setRight(rect.right()-slot.width())
         return rect
+
+    def modified_badge_rect(self,index):
+        """Anchor M beside the buttons, independent of the shortened name length."""
+        area = self.tab_text_rect(index)
+        size = self.badge_size()
+        # Centre M in a slot the same width as the copy and close buttons.
+        # The badge artwork itself keeps its existing size and appearance.
+        center = area.right()+1-self.BUTTON_SIZE/2
+        return C.QRectF(center-size.width()/2,
+                        self.name_middle(area)-size.height()/2,size.width(),size.height())
 
     def paintEvent(self,event):
         painter = W.QStylePainter(self)
@@ -2022,19 +2082,22 @@ class WsiTabBar(W.QTabBar):
             painter.setClipRect(self.tabRect(index),C.Qt.IntersectClip)
             # Keep names left-aligned independently of their length or selection.
             text_rect = self.tab_text_rect(index)
-            color = self.status_color(index)
-            if color is not None:
-                painter.setPen(C.Qt.NoPen)
-                painter.setBrush(G.QColor(color))
-                painter.drawEllipse(C.QPointF(text_rect.left()+4,text_rect.center().y()+1),3.5,3.5)
-                text_rect.setLeft(text_rect.left()+self.DOT_SPACE)
             if self.imported(index):
-                draw_imported(painter,text_rect.left(),text_rect.center().y())
+                # The arrow's drawn bounds are -6 .. +5.5 around its origin.
+                draw_imported(painter,text_rect.left(),self.name_middle(text_rect)+.25)
                 text_rect.setLeft(text_rect.left()+self.IMPORT_SPACE)
             if self.comparing(index):
                 draw_compare(painter,text_rect.left(),text_rect.center().y()+1)
                 text_rect.setLeft(text_rect.left()+self.COMPARE_SPACE)
-            text = elide_tab_name(self.fontMetrics(),self.tabText(index),max(0,text_rect.width()))
+            # Keep the same reserved badge area whether M is visible or not.
+            # Align its right edge with the button gap instead of leaving the
+            # unused remainder of an elided name between M and the copy button.
+            badge_rect = self.modified_badge_rect(index)
+            if self.modified(index):
+                self.draw_modified(painter,badge_rect.left(),badge_rect.center().y())
+            text_rect.setRight(text_rect.right()-self.badge_space(index))
+            text = elide_tab_name(self.fontMetrics(),self.tabText(index),
+                                  max(0,text_rect.width()))
             color = G.QColor('#1d2939' if index == self.currentIndex() else '#64748b')
             painter.setClipRect(text_rect,C.Qt.IntersectClip)
             painter.setPen(color)
