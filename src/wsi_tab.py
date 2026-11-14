@@ -36,6 +36,7 @@ SAVE_LOG = logging.getLogger('app.save')
 
 
 PANE_NAMES = ('left','right')
+COMPARE_JOIN = ' vs '   # between the two WSI names of a Compare tab
 INPUT_TITLES = {'base':'Load Base Image','mask':'Load Tissue Mask','csv':'Load Mapping CSV'}
 CHIP_TITLES = {'base':'Base Image','mask':'Tissue Mask','csv':'Mapping CSV'}
 SLIDE_SERIALS = itertools.count(1)
@@ -351,7 +352,7 @@ class WsiTab(W.QWidget):
         return caption
 
     def pane_placeholder(self,pane):
-        """An empty side in Compare: load a WSI there; the right side can also show the left WSI again."""
+        """An empty side in Compare: load a WSI there, or show the other side's WSI again."""
         page = W.QWidget()
         page.setFocusPolicy(C.Qt.ClickFocus)
         column = W.QVBoxLayout(page)
@@ -368,6 +369,8 @@ class WsiTab(W.QWidget):
         hint.setAlignment(C.Qt.AlignCenter)
         hint.setWordWrap(True)
         column.addWidget(hint)
+        if pane:
+            self.right_hint = hint   # names the left WSI only while there is one (update_controls)
         column.addSpacing(8)
         buttons = W.QWidget()
         buttons.setFixedWidth(260)
@@ -377,14 +380,22 @@ class WsiTab(W.QWidget):
         load_buttons,ticks = self.load_buttons(pane,stack)
         self.placeholder_buttons.append(load_buttons)
         self.placeholder_ticks.append(ticks)
+        either = W.QLabel('or')
+        either.setObjectName('emptyHint')
+        either.setAlignment(C.Qt.AlignCenter)
+        stack.addWidget(either)
         if pane:
-            either = W.QLabel('or')
-            either.setObjectName('emptyHint')
-            either.setAlignment(C.Qt.AlignCenter)
-            stack.addWidget(either)
+            # Shown only while the left side has a WSI (see update_controls).
+            self.right_either = either
             self.same_wsi_button = W.QPushButton('Use the Same WSI as Left')
             self.same_wsi_button.clicked.connect(self.use_same_wsi)
             stack.addWidget(self.same_wsi_button)
+        else:
+            # Shown only while the right side has its own WSI (see update_controls).
+            self.left_either = either
+            self.same_wsi_as_right_button = W.QPushButton('Use the Same WSI as Right')
+            self.same_wsi_as_right_button.clicked.connect(self.use_same_wsi_as_right)
+            stack.addWidget(self.same_wsi_as_right_button)
         column.addWidget(buttons,0,C.Qt.AlignHCenter)
         column.addStretch()
         return page
@@ -459,7 +470,7 @@ class WsiTab(W.QWidget):
         if self.comparing() and self.right_is_other_wsi():
             names.append(self.slides[1].name())
         names = [name for index,name in enumerate(names) if name and name not in names[:index]]
-        return ' vs '.join(names) or None
+        return COMPARE_JOIN.join(names) or None
 
     # ----- controls
 
@@ -502,7 +513,15 @@ class WsiTab(W.QWidget):
             control.setEnabled(right is not None and right.distance is not None)
         for control in (self.opacity,self.show_overlay):
             control.setEnabled(self.has_heatmap())
-        self.same_wsi_button.setEnabled(self.base is not None)
+        # Each side offers the other side's WSI only while there is one to use.
+        left_available = self.base is not None
+        self.right_either.setVisible(left_available)
+        self.same_wsi_button.setVisible(left_available)
+        self.right_hint.setText('Load another WSI, or show the left one again with other thresholds.'
+                                if left_available else 'Load its base image, tissue mask and mapping CSV.')
+        right_available = self.right_is_other_wsi() and self.right_has_image()
+        self.left_either.setVisible(right_available)
+        self.same_wsi_as_right_button.setVisible(right_available)
         self.fit_button.setEnabled(self.base is not None or (self.comparing() and self.right_has_image()))
         self.update_threshold_prompts()
         self.window.update_actions()
@@ -775,6 +794,35 @@ class WsiTab(W.QWidget):
         self.update_results_if_ready()
         self.focus_image()
 
+    def use_same_wsi_as_right(self):
+        """Show the right WSI on the empty left side too, like Use the Same WSI as Left the
+        other way round: the right keeps its thresholds and heatmap, the left's start empty,
+        and both sides share one WSI (and its distance map)."""
+        right = self.slides[1]
+        if self.busy or self.base is not None or not self.right_is_other_wsi() or not self.right_has_image():
+            return
+        if self.uses_same_thresholds():
+            # The right heatmap was made with the left fields: keep that setting on the right.
+            self.lower_b.setValue(self.lower.value())
+            self.upper_b.setValue(self.upper.value())
+        self.same_thresholds.setChecked(False)
+        LOAD_LOG.log(NOTE,'Showing the right WSI on the left as well')
+        self.slides[0] = right
+        self.composite = self.overlay_composite = None
+        self.cache_key_a = None
+        self.lower.setValue(None)
+        self.upper.setValue(None)
+        # One image in memory for both sides; the left follows the right's view.
+        self.view.display(right.base,True,self.view_b.item.pixmap())
+        self.set_active_view(self.view_b)   # before linking, so the right leads
+        self.link_views.setChecked(True)
+        self.sync_views(self.view_b)
+        self.update_compare_layout()
+        self.schedule()
+        self.update_controls()
+        self.update_results_if_ready()
+        self.focus_image()
+
     def clear_right(self):
         if self.busy:
             return
@@ -936,7 +984,10 @@ class WsiTab(W.QWidget):
             # Setting the text also resizes the tab for its Compare icon.
             self.tab_shows_compare = comparing
             self.window.tabs.setTabText(index,text)
-            self.window.tabs.setTabToolTip(index,text + ('\nComparing' if comparing else ''))
+            names = text.split(COMPARE_JOIN)
+            # Two WSIs: each full name on its own line, so the shortened tab loses nothing.
+            tooltip = f'Left: {names[0]}\nRight: {names[1]}' if len(names) == 2 else text
+            self.window.tabs.setTabToolTip(index,tooltip + ('\nComparing' if comparing else ''))
             self.window.tabs.tabBar().update_buttons()
 
     def set_tab_name(self,base_path=None):
@@ -1326,7 +1377,7 @@ class WsiTab(W.QWidget):
                 return 'N/A'
             lower,upper = (field.value() for field in self.threshold_fields(pane))
             value = self.anomaly_percentage(lower,upper,slide)
-            return f'{value:.3f}%' if value is not None else 'N/A'
+            return f'{value:.2f}%' if value is not None else 'N/A'
         panes = (0,1) if self.comparing() and self.slides[1] is not None else (0,)
         metrics = self.status.fontMetrics()
         columns = []
@@ -1504,6 +1555,33 @@ class FadingButton(W.QToolButton):
             self.hide()
 
 
+def elide_tab_name(metrics,text,width):
+    """text shortened to width for a tab. 'left vs right' keeps ' vs ' and shortens each
+    name in its own middle (11a639ce…160216 vs 6e3c923e…143918), so a tab never shows the
+    start of one WSI joined to the end of the other. A short name stays whole and leaves
+    its unused share to the longer one."""
+    names = text.split(COMPARE_JOIN)
+    if len(names) != 2 or metrics.horizontalAdvance(text) <= width:
+        return metrics.elidedText(text,C.Qt.ElideMiddle,max(0,width))
+    room = width - metrics.horizontalAdvance(COMPARE_JOIN)
+    if room < 2*metrics.horizontalAdvance('…') + 20:
+        return metrics.elidedText(text,C.Qt.ElideMiddle,max(0,width))   # too narrow for both
+    widths = [metrics.horizontalAdvance(name) for name in names]
+    if widths[0] <= room/2:
+        shares = [widths[0],room-widths[0]]
+    elif widths[1] <= room/2:
+        shares = [room-widths[1],widths[1]]
+    else:
+        shares = [room/2,room/2]
+    # A name that fits its share is used as it is: elidedText measures more finely than
+    # horizontalAdvance and could cut a name that fits exactly.
+    left = names[0] if widths[0] <= shares[0] else metrics.elidedText(names[0],C.Qt.ElideMiddle,int(shares[0]))
+    # The right name gets whatever the shortened left one left over, so no room is wasted.
+    share = room - metrics.horizontalAdvance(left)
+    right = names[1] if widths[1] <= share else metrics.elidedText(names[1],C.Qt.ElideMiddle,int(share))
+    return left + COMPARE_JOIN + right
+
+
 class WsiTabBar(W.QTabBar):
     """WSI tabs: a status dot, the WSI name, and copy and close buttons.
 
@@ -1532,6 +1610,7 @@ class WsiTabBar(W.QTabBar):
         layout.setContentsMargins(0,0,12,0)
         layout.setSpacing(2)
         copy = self.tab_button(slot,'tabCopy','Copy WSI name',line_icon(draw_copy),FadingButton)
+        copy.fade.valueChanged.connect(lambda value:self.update())   # the name fades with it
         copy.clicked.connect(lambda checked=False,t=tab:self.window.copy_tab_name(self.window.tabs.indexOf(t)))
         close = self.tab_button(slot,'tabClose','Close tab',line_icon(draw_close))
         close.clicked.connect(lambda checked=False,t=tab:self.window.close_tab(self.window.tabs.indexOf(t)))
@@ -1638,8 +1717,13 @@ class WsiTabBar(W.QTabBar):
             # Keep names left-aligned independently of their length or selection.
             text_rect = self.tabRect(index).adjusted(14,0,-14,0)
             slot = self.tabButton(index,W.QTabBar.RightSide)
+            copy = close = None
             if slot is not None:
-                text_rect.setRight(slot.geometry().left()-8)
+                copy = slot.findChild(W.QToolButton,'tabCopy')
+                close = slot.findChild(W.QToolButton,'tabClose')
+                # The name may run under the copy button's place; it is hidden until hover.
+                left = slot.geometry().left()
+                text_rect.setRight(left+close.x()-6 if close.isVisible() else left+close.x()+close.width()-6)
             color = self.status_color(index)
             if color is not None:
                 painter.setPen(C.Qt.NoPen)
@@ -1649,7 +1733,35 @@ class WsiTabBar(W.QTabBar):
             if self.comparing(index):
                 draw_compare(painter,text_rect.left(),text_rect.center().y()+1)
                 text_rect.setLeft(text_rect.left()+self.COMPARE_SPACE)
-            text = self.fontMetrics().elidedText(self.tabText(index),C.Qt.ElideMiddle,max(0,text_rect.width()))
-            painter.setPen(G.QColor('#1d2939' if index == self.currentIndex() else '#64748b'))
-            painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,text)
+            text = elide_tab_name(self.fontMetrics(),self.tabText(index),text_rect.width())
+            color = G.QColor('#1d2939' if index == self.currentIndex() else '#64748b')
+            shown = copy.opacity.opacity() if copy is not None and copy.isVisible() else 0
+            if shown <= 0:
+                painter.setPen(color)
+                painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,text)
+            else:
+                fade_end = slot.geometry().left()+copy.x()
+                painter.drawImage(text_rect.topLeft(),self.fading_text(text,color,text_rect,fade_end,shown))
         painter.end()
+
+    def fading_text(self,text,color,rect,fade_end,amount):
+        """The tab name as an image whose end fades out (by amount, 0 to 1) towards
+        fade_end, where the copy button fades in, like a browser tab title. Fading the
+        text itself, not painting over it, works on every tab background."""
+        ratio = self.devicePixelRatioF()
+        image = G.QImage(round(rect.width()*ratio),round(rect.height()*ratio),G.QImage.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(ratio)
+        image.fill(C.Qt.transparent)
+        painter = G.QPainter(image)
+        painter.setRenderHint(G.QPainter.TextAntialiasing)
+        painter.setFont(self.font())
+        painter.setPen(color)
+        painter.drawText(C.QRect(0,0,rect.width(),rect.height()),C.Qt.AlignLeft | C.Qt.AlignVCenter,text)
+        end = fade_end - rect.left()
+        gradient = G.QLinearGradient(end-18,0,end,0)
+        gradient.setColorAt(0,G.QColor(0,0,0,255))
+        gradient.setColorAt(1,G.QColor(0,0,0,round(255*(1-amount))))
+        painter.setCompositionMode(G.QPainter.CompositionMode_DestinationIn)
+        painter.fillRect(C.QRect(0,0,rect.width(),rect.height()),gradient)
+        painter.end()
+        return image
