@@ -18,7 +18,8 @@ thresholds. Installed users do not need Python or source code.
 | **Heatmap** | Build the distance map once, then set the lower and upper thresholds and overlay opacity and see the result at once. |
 | **Compare** | View two WSIs, or one WSI at two settings, side by side with linked zoom and pan. |
 | **Results** | Read the anomaly percentage and the non-overlapping patch count for each image. |
-| **Save and export** | Save captioned PNGs and export the settings of every heatmap as a CSV. |
+| **Save and export** | Save captioned PNGs and export the settings and results of every heatmap as a CSV. |
+| **Share a view** | Save a tab as a `.wsiview` file; a colleague double-clicks it to open the same view, whatever their drive letter. |
 
 Work in several tabs at once, zoom to any place, and use keyboard shortcuts for
 the thresholds, overlay and opacity. Loading, building and rendering run in the
@@ -49,8 +50,8 @@ stable behavior. To produce an installer, follow the
 
 | Guide | What it covers |
 | --- | --- |
-| [User Guide](docs/USER_GUIDE.md) | Tabs, inputs, thresholds, zoom, Compare, results, saving, messages, log file and shortcuts |
-| [Developer Guide](docs/DEVELOPER_GUIDE.md) | Setup, preview behavior, architecture, calculations and logging |
+| [User Guide](docs/USER_GUIDE.md) | Tabs, inputs, thresholds, zoom, Compare, results, saving, sharing views, messages, log file and shortcuts |
+| [Developer Guide](docs/DEVELOPER_GUIDE.md) | Setup, preview behavior, architecture, the view file format, calculations and logging |
 | [Build and Release](docs/BUILD_AND_RELEASE.md) | Windows packaging, versions, Git tags, installation and upgrades |
 | [Testing and Validation](docs/TESTING.md) | Automated tests, review checks, installer checks and known limits |
 

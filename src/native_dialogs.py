@@ -1,10 +1,11 @@
-"""The message (information, warning, error), Keyboard Help and About dialogs."""
+"""The message (information, warning, error), name, Keyboard Help and About dialogs."""
 import logging
 
 import shiboken6
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from icons import WARNING_COLOR, ring_pixmap
+from view_file import MAX_NAME_LENGTH, clean_name
 
 LOG = logging.getLogger('app')
 
@@ -83,8 +84,10 @@ class MessageDialog(W.QDialog):
     A ring icon in the notice's colour sits on one line with a short heading; the
     plain explanation lines up under the heading, and details (a path, or the
     files to check) sit below in a grey box that grows with its text up to a few
-    lines, then scrolls. The one button, OK, sits at the bottom right. Enter or
-    Esc closes it. The dialog is exactly as tall as its content.
+    lines, then scrolls. The buttons sit at the bottom right: OK, or the given
+    labels with the first as the main one (Enter); choice holds the clicked label,
+    None after Esc. extra is an optional widget (a text field) under the text.
+    The dialog is exactly as tall as its content.
     """
     KINDS = {'info':('info','#0f7e87'),'warning':('warning',WARNING_COLOR),'error':('warning','#b42318')}
     ICON_SIZE = 28
@@ -92,9 +95,11 @@ class MessageDialog(W.QDialog):
     WIDTH = 460
     DETAILS_MAX_HEIGHT = 168
 
-    def __init__(self,parent,kind,window_title,title,message,details=None,details_heading='DETAILS'):
+    def __init__(self,parent,kind,window_title,title,message,details=None,details_heading='DETAILS',
+                 buttons=('OK',),extra=None):
         super().__init__(parent)
         self.kind = kind
+        self.choice = None
         self.setObjectName('messageDialog')
         self.setWindowTitle(window_title)
         self.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
@@ -148,17 +153,27 @@ class MessageDialog(W.QDialog):
             self.details.setFixedWidth(text_width)
             self.details.setFixedHeight(self.details_height(details,text_width))
             text.addWidget(self.details)
+        if extra is not None:
+            text.addSpacing(6)
+            extra.setFixedWidth(text_width)
+            text.addWidget(extra)
         layout.addLayout(text)
         layout.addSpacing(20)
-        buttons = W.QHBoxLayout()
-        buttons.addStretch()
-        self.ok = W.QPushButton('OK')
+        row = W.QHBoxLayout()
+        row.setSpacing(10)
+        row.addStretch()
+        # The main button is on the right; the others lead up to it.
+        self.buttons = {}
+        for label in list(buttons[1:])[::-1] + [buttons[0]]:
+            button = W.QPushButton(label)
+            button.setMinimumWidth(84)
+            button.clicked.connect(lambda checked=False,label=label:self.choose(label))
+            row.addWidget(button)
+            self.buttons[label] = button
+        self.ok = self.buttons[buttons[0]]
         self.ok.setObjectName('primary')
-        self.ok.setMinimumWidth(84)
         self.ok.setDefault(True)
-        self.ok.clicked.connect(self.accept)
-        buttons.addWidget(self.ok)
-        layout.addLayout(buttons)
+        layout.addLayout(row)
         # Exactly as tall as the content: no space spread between the lines.
         self.ensurePolished()
         for label in (self.title,self.message):
@@ -166,6 +181,10 @@ class MessageDialog(W.QDialog):
         height = layout.totalHeightForWidth(width)
         self.setFixedHeight(height if height > 0 else layout.totalSizeHint().height())
         open_without_button_focus(self)
+
+    def choose(self,label):
+        self.choice = label
+        self.accept()
 
     def details_height(self,details,width):
         """Just tall enough for details at width (box padding and border included),
@@ -190,6 +209,43 @@ def show_message(parent,kind,window_title,title,message,details=None):
     dialog = MessageDialog(parent,kind,window_title,title,message,details)
     dialog.exec()
     dialog.deleteLater()
+
+
+def ask(parent,kind,window_title,title,message,buttons,details=None,details_heading='DETAILS'):
+    """Show a MessageDialog with buttons and return the clicked label, or None after Esc."""
+    dialog = MessageDialog(parent,kind,window_title,title,message,details,details_heading,buttons)
+    dialog.exec()
+    choice = dialog.choice
+    dialog.deleteLater()
+    return choice
+
+
+class NameDialog(MessageDialog):
+    """Asks for the user's name, which is recorded in the views and settings they export.
+
+    name() gives the cleaned name after Save. Cancel stops the export or leaves
+    the existing name unchanged when editing from About.
+    """
+    def __init__(self,parent,name=''):
+        field = W.QLineEdit(name)
+        field.setObjectName('nameField')
+        field.setPlaceholderText('Your name')
+        palette = field.palette()
+        palette.setColor(G.QPalette.PlaceholderText,G.QColor('#94a3b8'))
+        field.setPalette(palette)
+        field.setMaxLength(MAX_NAME_LENGTH)
+        field.setAccessibleName('Your name')
+        super().__init__(parent,'info','Your Name','Name to Include in Exports',
+                         'It is saved on this computer and added to the views and settings you export, '
+                         'so others can see who shared them. You can change it in About.',
+                         buttons=('Save','Cancel'),extra=field)
+        self.field = field
+        field.textChanged.connect(lambda text:self.ok.setEnabled(bool(clean_name(text))))
+        self.ok.setEnabled(bool(clean_name(name)))
+        C.QTimer.singleShot(0,self,lambda:(field.setFocus(),field.selectAll()))
+
+    def name(self):
+        return clean_name(self.field.text())
 
 
 class ErrorDialog(MessageDialog):
@@ -261,6 +317,8 @@ class KeyboardHelpDialog(W.QDialog):
             ('Application',[
                 ('F1','Open Keyboard Help'),
                 ('Ctrl+S','Save visualization as PNG'),
+                ('Ctrl+E','Export this view as a .wsiview file'),
+                ('Ctrl+O','Open a shared view in a new tab'),
             ]),
             ('Image Navigation',[
                 ('Ctrl+Scroll','Zoom in / out'),
@@ -317,9 +375,10 @@ class KeyboardHelpDialog(W.QDialog):
 class AboutDialog(W.QDialog):
     """The app's name, version and inputs, with optional credit lines beside the buttons.
 
-    log_file is None when logging is unavailable.
+    log_file is None when logging is unavailable. edit_name, when given, is called
+    from Edit Your Name… once About has closed.
     """
-    def __init__(self,parent,name,version,log_file,credits=()):
+    def __init__(self,parent,name,version,log_file,credits=(),edit_name=None):
         super().__init__(parent)
         self.log_file = log_file
         self.setObjectName('aboutDialog')
@@ -375,6 +434,13 @@ class AboutDialog(W.QDialog):
             credit.setTextFormat(C.Qt.PlainText)
             buttons.addWidget(credit,0,C.Qt.AlignVCenter)
         buttons.addStretch()
+        if edit_name is not None:
+            rename = W.QPushButton('Edit Your Name…')
+            rename.setFocusPolicy(C.Qt.TabFocus)
+            rename.setToolTip('Change the name added to the views and settings you export')
+            # About closes first: it closes on any click outside it, including in the name dialog.
+            rename.clicked.connect(lambda:(self.reject(),C.QTimer.singleShot(0,edit_name)))
+            buttons.addWidget(rename)
         open_logs = W.QPushButton('Open Log Folder')
         # A click does not leave it outlined; Tab still reaches it.
         open_logs.setFocusPolicy(C.Qt.TabFocus)

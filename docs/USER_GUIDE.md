@@ -11,7 +11,15 @@ source code. **About** shows the version and has an **Open Log Folder** button.
 
 The window opens at 1400 × 940, or at 90% of the screen when that is smaller, so
 the same image fits the same way on every launch. Settings are kept while tabs
-are open; they are not restored after a restart.
+are open; they are not restored after a restart. To keep or pass on a view, export
+it as a [shared view](#share-a-view).
+
+**Your name.** At your first view or CSV export the app asks for your name, which it adds to the
+views and settings you export so others can see who shared them. It is saved on
+this computer for your Windows account, kept across updates and reinstalls, and
+reused for later exports. **Cancel** stops that export; you can keep viewing and
+opening shared views without entering a name. Change it
+with **Edit Your Name…** in **About**.
 
 ## Tabs
 
@@ -27,6 +35,8 @@ Open** with how to open one.
 - Right-click a tab for **Copy WSI Name**, **Copy File Paths** (base image,
   tissue mask and mapping CSV), **Close Tab** and **Close Other Tabs**. Tabs
   that are still processing stay open.
+- A teal arrow into a tray marks a view opened from a shared file; see
+  [Share a view](#share-a-view).
 
 ## Load a WSI
 
@@ -141,8 +151,9 @@ the left.
   one, and identical settings share one render.
 - **Tab.** The tab shows a teal split-view icon before its name and is named
   `left vs right` for two WSIs. A long name is shortened in the middle of each
-  WSI name (for example `11a639ce…160216 vs 6e3c923e…143918`) and fades out under
-  the copy button on hover. The tooltip lists the full left and right names.
+  WSI name (for example `11a639ce…160216 vs 6e3c923e…143918`). Space is reserved
+  for the copy and close buttons so hovering and switching tabs keep the title
+  layout stable. The tooltip lists the full left and right names.
 
 ## Results
 
@@ -181,17 +192,59 @@ base-image resolution, with the current overlay opacity.
   again adds `_1`, `_2`, and so on. The confirmation repeats the thresholds and
   names the file when a number was added.
 
-**Export Settings CSV** writes one row per setting for each tab with a heatmap
-(in Compare, a row for each image with that image's files) and confirms when it
-is done.
+**Export ▾** in the toolbar offers **This View…** (Ctrl+E), which saves the current
+tab as a [shared view](#share-a-view), and **All Tabs as CSV…**, which writes one
+row per setting for each tab with a heatmap (in Compare, a row for each image with
+that image's files) and confirms when it is done.
 
-- Each row records the thresholds and opacity the shown heatmap was made with. A
-  threshold typed just before exporting, or one that cannot be used (such as an
+- Each CSV row records the thresholds and opacity the shown heatmap was made with,
+  and its results at those settings (`anomaly_percent`, `nonoverlapping_patches`).
+  A threshold typed just before exporting, or one that cannot be used (such as an
   upper threshold below the lower one), is not recorded until its heatmap has
   rendered; the confirmation says when that happened.
-- The cutoff and mapping settings are included in every row.
+- The cutoff and mapping settings are included in every row, with your name and
+  the export time (`exported_by`, `exported_at`, in UTC).
 - If the file cannot be written (for example, because it is open in Excel), a
   message explains what to do.
+
+## Share a view
+
+A shared view is a small `.wsiview` file that holds one tab: its input files, mode,
+thresholds, opacity, overlay, Compare options, zoom and position, and its results.
+It does not contain the images or the CSV; whoever opens it needs access to the
+same files on the network share.
+
+**Export.** Choose **Export ▾ → This View…** (Ctrl+E). The tab needs all its inputs,
+a built distance map and valid thresholds (in Compare, on both sides); typed values
+are applied first, and a message says what is still missing.
+
+- The suggested name is `SlideName_YourName_YYYY-MM-DD.wsiview`, or
+  `SlideA_vs_SlideB_YourName_YYYY-MM-DD.wsiview`. The dialog opens in the folder of
+  your last view, and an existing file is never replaced (`_1`, `_2`, … are added).
+- Each file is recorded by its network share and its place inside it, so a
+  colleague who maps the same share as another drive letter (`Z:` instead of `Y:`)
+  still opens it. Files on your own disk are exported with a warning, because others
+  cannot open them.
+
+**Open.** Double-click a `.wsiview` file, choose **Open View…** (Ctrl+O), or drag it
+onto the window. A summary shows who shared it and when, and each image's WSI,
+thresholds and result; **Open** opens it in a new tab and leaves your other tabs as
+they are. If the app is already open, a double-clicked file opens there.
+
+- The images load and the heatmaps are rebuilt from the shared files, with
+  progress; the settings stay locked until the view is ready. Then the zoom and
+  position are restored (Fit adapts to your window).
+- If a file cannot be found, the summary lists it: connect the network drive and
+  **Retry**, or **Locate…** the file yourself (it must have the same WSI name).
+- If a file changed since the view was shared, or a rebuilt result differs from
+  the shared one (for example `shared 33.41%, now 31.02%`), a message says so.
+- The tab shows a teal arrow into a tray before its name. Its tooltip says which
+  file it came from, who shared it and when, and **Changed since import** once you
+  change a setting. Replacing or clearing a file makes it an ordinary tab again.
+- You can edit the view and export it again; the new file carries your name.
+
+A `.wsiview` file is indented JSON: open it in Notepad (right-click → **Open
+with**) to read it. **Open View…** also accepts the same content saved as `.json`.
 
 ## Messages
 
@@ -220,7 +273,7 @@ values such as distances are never logged.
   under about 4 MB.
 - Each run starts with a header showing the date and version. Each line shows the
   time, level (blank for information, `NOTE`, `WARN`, `ERROR` or `CRASH`), area
-  (App, Load, Build, Render, Save or Export) and message.
+  (App, Load, Build, Render, Save, Export or Import) and message.
 - If the log folder cannot be created, the app still runs, without a log file.
 - **Open Log Folder** in **About** opens the folder in File Explorer, so the log
   can be attached when reporting a problem.
@@ -244,6 +297,8 @@ numbers. **Keyboard Help** (F1) lists the same shortcuts.
 | Ctrl+T / Ctrl+W | New / close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | Ctrl+S | Save the visualization as PNG |
+| Ctrl+E | Export this view as a `.wsiview` file |
+| Ctrl+O | Open a shared view in a new tab |
 | F1 | Open Keyboard Help |
 
 Opacity shortcuts apply at once, without the 180 ms wait used for typed

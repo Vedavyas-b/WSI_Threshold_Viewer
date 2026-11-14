@@ -38,6 +38,10 @@ A development version (containing `-dev`) adds, in source runs only:
   `local_paths.example.json`; the copy is not committed). Without it, the
   project's `Masks` folder is used. If no complete sample is found, the preview
   stays open for manual loading.
+  To always open a particular slide instead, set all three
+  `dev_preview_base_windows`, `dev_preview_mask_windows` and
+  `dev_preview_csv_windows` paths in `local_paths.json`. These take precedence
+  over folder discovery. Use `_linux` instead of `_windows` for Linux paths.
 
 Stable versions and packaged executables include none of these. Source runs
 write `wsi_viewer-dev.log` and also print the log lines in the launcher window.
@@ -51,10 +55,13 @@ write `wsi_viewer-dev.log` and also print the log lines in the launcher window.
 | [wsi_tab.py](../src/wsi_tab.py) | One WSI tab: inputs, thresholds, building, Compare, results, saving; the tab bar |
 | [slide_view.py](../src/slide_view.py) | Slide image view: layers, zoom, fit, pan, notice card |
 | [native_controls.py](../src/native_controls.py) | Toggle switch, number and threshold fields, bottom notice |
-| [native_dialogs.py](../src/native_dialogs.py) | Message (info, warning, error), Keyboard Help and About dialogs |
+| [native_dialogs.py](../src/native_dialogs.py) | Message (info, warning, error, with optional buttons), name, Keyboard Help and About dialogs |
 | [wsi_data.py](../src/wsi_data.py) | Image reading, WSI name matching, CSV checks (no Qt) |
 | [heatmap_export.py](../src/heatmap_export.py) | Anomaly percentage, saved PNGs, settings CSV (no Qt) |
 | [image_captions.py](../src/image_captions.py) | WSI name and threshold captions drawn on saved PNGs |
+| [view_file.py](../src/view_file.py) | Shared view files (`.wsiview`): writing, reading, checking, locating inputs (no Qt) |
+| [share_paths.py](../src/share_paths.py) | Paths on network shares, whatever each computer's drive letter (no Qt) |
+| [single_instance.py](../src/single_instance.py) | One window per user; a later launch hands its files to it |
 | [file_tasks.py](../src/file_tasks.py) | Background jobs in the thread pool, and plain error messages |
 | [icons.py](../src/icons.py) | Ring icons (tick, warning, info) drawn for the screen's scaling |
 | [preview_defaults.py](../src/preview_defaults.py) | Dev preview sample from `local_paths.json` |
@@ -70,7 +77,7 @@ window.
 Image loading, reconstruction and recolouring run in background workers. Each
 tab caches the rendered heatmap of each side together with the settings it was
 made with; unchanged settings reuse it without starting a worker, and
-**Export Settings CSV** reports those recorded settings.
+**All Tabs as CSV** reports those recorded settings.
 
 ## Messages
 
@@ -84,6 +91,52 @@ Errors reach the dialog as plain advice from `plain_message` in
 [file_tasks.py](../src/file_tasks.py). Input checks raise `ValueError` with a
 message written for the user; other errors are described by what the user can
 do, and their exception and traceback go to the log only.
+
+## Shared views
+
+A `.wsiview` file is indented UTF-8 JSON (schema version 1). The writer and the
+checks live in [view_file.py](../src/view_file.py); the window gathers the tab's
+state with `WsiTab.view_state()` and adds the file entries in the background.
+
+| Field | Contents |
+| --- | --- |
+| `format`, `schema_version` | `wsi-anomaly-heatmap-view`, `1` |
+| `app_version`, `exported_by`, `exported_at` | Exporting app version, the user's name, UTC time |
+| `mode`, `active_pane` | `single` or `compare`; `left` or `right` |
+| `analysis` | Patch size, stride, magnifications and anomaly cutoff; must match the app's |
+| `display` | `opacity` (0 to 1), `show_overlay` |
+| `comparison` | `link_zoom_and_pan`, `same_thresholds` (Compare only) |
+| `panes` | One per image: `side`, `files`, `thresholds`, `view` (`fit`, `zoom_percent`, `center` as image fractions), `results` (`anomaly_percent`, `nonoverlapping_patches`) |
+
+Each of `base`, `mask` and `mapping_csv` in `files` records `share`
+(`\\server\share`), `path` (inside the share, `/`-separated), `as_saved`, `size`
+and `modified`. [share_paths.py](../src/share_paths.py) finds the share of a path
+from the Windows drive mappings (`WNetGetConnectionW`) or the Linux mount table,
+and on opening tries, in order: a drive mapped to the same share, the share's UNC
+path, and `as_saved`. Files on a local disk have no share and are exported with a
+warning.
+
+Reading refuses files over 1 MB, other formats, newer schema versions, other
+analysis settings, non-finite numbers, an upper threshold below the lower one, and
+values outside their ranges; unknown extra fields are allowed. Writing goes to a
+`.partial` file that is then renamed, falling back to a direct write where the
+share refuses the rename.
+
+Opening a view reads and locates it in the background, shows a summary, then
+creates a new tab: `WsiTab.start_import()` loads the images in a worker, sets the
+mode and settings, builds the distance maps and renders; `finish_import()` restores
+each side's navigation with linking paused, then compares the results. A failure
+removes the tab. The tab's `imported` details drive the tab bar's imported icon and
+tooltip.
+
+The installer registers `.wsiview` for the current user. The app listens on a
+local channel per user (`single_instance.py`): a second launch, such as a
+double-clicked file while the app is open, sends its file paths there and exits.
+Refresh Preview never hands over, since its new window starts while the old one
+closes.
+
+The user's name is stored with `QSettings` (`user/name`), and the last view folder
+as `views/folder`; neither is tied to the app version.
 
 ## Calculations
 
@@ -130,7 +183,8 @@ Reconstruction checks the names again. It compares filenames, not image contents
 
 Logs are written per user to `%LOCALAPPDATA%\WSIAnomalyHeatmapVisualizer\logs\`:
 `wsi_viewer.log` for the installed app and `wsi_viewer-dev.log` for source runs.
-Files roll over at 1 MB and keep three backups. Unexpected errors are logged with
+Files roll over at 1 MB and keep three backups. Exports log under **Export**,
+opened views under **Import**. Unexpected errors are logged with
 their full details by [app_logging.py](../src/app_logging.py). See the
 [User Guide](USER_GUIDE.md#log-file) for the line format.
 

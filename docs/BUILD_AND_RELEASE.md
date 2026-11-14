@@ -132,12 +132,14 @@ published as release assets.
 
 Setup installs per user without administrator rights, creates a Start menu
 shortcut, offers a desktop shortcut, registers the app in Windows Settings with
-an uninstaller, and offers to launch the app when it finishes. The package
-targets x64-compatible Windows.
+an uninstaller, and offers to launch the app when it finishes. It also registers
+`.wsiview` shared views for the current user, with the app's icon, so a
+double-click opens them in the app. The package targets x64-compatible Windows.
 
 For an update, run the newer setup; uninstalling first is not needed. Close the
-app first, or let setup close it. Uninstalling removes the program files and
-shortcuts, not your images, CSVs, saved PNGs or the log folder.
+app first, or let setup close it. Uninstalling removes the program files,
+shortcuts and the `.wsiview` registration, not your images, CSVs, saved PNGs,
+shared views, the log folder or the saved name.
 
 ## Build files
 
@@ -145,5 +147,5 @@ shortcuts, not your images, CSVs, saved PNGs or the log folder.
 - [build_from_main.ps1](../packaging/build_from_main.ps1): checks the working tree, switches to main and back.
 - [build_installer.ps1](../packaging/build_installer.ps1): version checks, PyInstaller and Inno Setup.
 - [WSI_Anomaly_Heatmap_Visualizer.spec](../packaging/WSI_Anomaly_Heatmap_Visualizer.spec): the application folder and EXE details.
-- [WSI_Anomaly_Heatmap_Visualizer.iss](../packaging/WSI_Anomaly_Heatmap_Visualizer.iss): installer identity, paths and shortcuts.
+- [WSI_Anomaly_Heatmap_Visualizer.iss](../packaging/WSI_Anomaly_Heatmap_Visualizer.iss): installer identity, paths, shortcuts and the `.wsiview` file type.
 - [version_info.txt](../packaging/version_info.txt): Windows version details for the EXE.

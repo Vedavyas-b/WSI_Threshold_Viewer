@@ -28,6 +28,16 @@ def local_setting(key):
     return ''
 
 
+def configured_study():
+    """Explicit preview inputs, or None when folder discovery should be used."""
+    paths = {kind: local_setting(f'dev_preview_{kind}') for kind in ('base','mask','csv')}
+    if not any(paths.values()):
+        return None
+    if not all(paths.values()):
+        raise ValueError('Set all three dev_preview_base, dev_preview_mask and dev_preview_csv paths in local_paths.json.')
+    return paths
+
+
 def find_study(folder):
     """The first base image, tissue mask and mapping CSV in folder that share a WSI name."""
     files = sorted(path for path in Path(folder).iterdir() if path.is_file())
