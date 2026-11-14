@@ -77,12 +77,14 @@ QPushButton[loaded="true"] { background: #eef8f8; border-color: #b4d8dc; color: 
 QPushButton[loaded="true"]:hover { background: #dceff0; border-color: #b4d8dc; }
 QPushButton[loaded="true"]:pressed { background: #dceff0; border-color: #0f7e87; }
 QPushButton[loaded="true"]:focus { border-color: #0f7e87; }
+QPushButton#inputChip { padding: 2px 10px; border-radius: 11px; font-size: 12px; min-height: 16px; }
 QPushButton#primary { background: #0f7e87; color: white; border: 1px solid #0f7e87; font-weight: 600; }
 QPushButton#primary:hover { background: #0b6a73; }
 QPushButton#primary:pressed { background: #075961; }
 QPushButton:disabled { background: #f8fafc; color: #94a3b8; border-color: #e2e8f0; }
 QPushButton#primary:disabled { background: #e2e8f0; color: #94a3b8; border-color: #e2e8f0; }
 QDoubleSpinBox, QLineEdit#thresholdField { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 9px; selection-background-color: #0f7e87; selection-color: #ffffff; }
+QDoubleSpinBox, QLineEdit#thresholdField { min-height: 22px; }
 QDoubleSpinBox:focus, QLineEdit#thresholdField:focus { border-color: #0f7e87; background: white; }
 QDoubleSpinBox:disabled, QLineEdit#thresholdField:disabled { color: #94a3b8; background: #f8fafc; border-color: #e2e8f0; }
 QCheckBox { spacing: 8px; padding: 3px 0; }
