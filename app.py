@@ -20,7 +20,6 @@ from native_controls import CopyNotice
 from native_dialogs import AboutDialog, ErrorDialog, KeyboardHelpDialog, show_closing_on_outside_click
 from preview_defaults import find_study, local_setting
 from ui_theme import STYLE, use_button_pointer
-from wsi_data import INPUT_NAMES, slide_name
 from wsi_tab import WsiTab, WsiTabBar
 
 LOG = logging.getLogger('app')
@@ -199,9 +198,10 @@ class Window(W.QMainWindow):
             self.copy_notice.reposition()
 
     def copy_tab_name(self,index):
+        """Copy the tab's WSI name, or 'left vs right' when it compares two WSIs."""
         tab = self.tabs.widget(index)
-        if tab is not None and tab.paths.get('base'):
-            name = slide_name(tab.paths['base'])
+        name = tab.wsi_name() if tab is not None else None
+        if name:
             clipboard = W.QApplication.clipboard()
             clipboard.setText(name)
             self.copy_notice.notify('WSI name copied' if clipboard.text() == name else 'Could not copy WSI name')
@@ -209,9 +209,9 @@ class Window(W.QMainWindow):
     def copy_tab_paths(self,index):
         """Copy the full paths of a tab's loaded inputs, one per line."""
         tab = self.tabs.widget(index)
-        if tab is None or not tab.paths:
+        text = tab.input_lines() if tab is not None else ''
+        if not text:
             return
-        text = '\n'.join(f'{INPUT_NAMES[key]}: {tab.paths[key]}' for key in ('base','mask','csv') if key in tab.paths)
         clipboard = W.QApplication.clipboard()
         clipboard.setText(text)
         self.copy_notice.notify('File paths copied' if clipboard.text() == text else 'Could not copy file paths')
@@ -250,8 +250,8 @@ class Window(W.QMainWindow):
         tab = self.tabs.currentWidget()
         if tab is None:
             return
-        setting_b = tab.compare.isChecked() and tab.active_view is tab.view_b
-        lower,upper = (tab.lower_b,tab.upper_b) if setting_b else (tab.lower,tab.upper)
+        right = tab.compare.isChecked() and tab.active_view is tab.view_b
+        lower,upper = tab.threshold_fields(1 if right else 0)
         field = lower if which == 'lower' else upper
         if field.isEnabled() and field.value() is not None:
             field.setValue(field.value()+KEYBOARD_STEP*direction)
@@ -292,11 +292,9 @@ class Window(W.QMainWindow):
             return
         rows = []
         for tab in tabs:
-            settings = [('A',tab.lower,tab.upper)]
-            if tab.compare.isChecked():
-                settings.append(('B',tab.lower_b,tab.upper_b))
-            for name,lower,upper in settings:
-                rows.append(settings_row(tab.paths,name,lower.value(),upper.value(),tab.opacity.value()))
+            # One row per image with a heatmap; the right one may be another WSI.
+            for name,paths,lower,upper in tab.heatmap_settings():
+                rows.append(settings_row(paths,name,lower,upper,tab.opacity.value()))
         try:
             write_settings_csv(path,rows)
         except OSError as exc:

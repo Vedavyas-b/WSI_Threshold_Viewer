@@ -1,5 +1,6 @@
 """Anomaly percentage, saved visualization PNGs and settings CSV rows. No Qt."""
 import csv
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -28,6 +29,16 @@ def threshold_label(settings):
 def save_visualization(path,image):
     """Write the visualization as a plain PNG, without metadata."""
     Image.fromarray(image).save(path,format='PNG')
+
+
+def unique_path(path):
+    """path, or the first free name_1, name_2, ... beside it, so nothing is overwritten."""
+    path = Path(path)
+    candidate,number = path,1
+    while candidate.exists():
+        candidate = path.with_name(f'{path.stem}_{number}{path.suffix}')
+        number += 1
+    return candidate
 
 
 def settings_row(paths,setting,lower,upper,opacity):

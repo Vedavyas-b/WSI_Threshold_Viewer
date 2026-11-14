@@ -131,6 +131,15 @@ class SlideView(W.QGraphicsView):
         else:
             self.zoom_changed.emit(self.transform().m11()*100)
 
+    def clear(self):
+        """Show no image, as in an empty tab."""
+        self.zoom_point = None
+        self.zoom_press_position = None
+        self.item.setPixmap(G.QPixmap())
+        self.clear_overlay()
+        self.scene().setSceneRect(C.QRectF())
+        self.viewport().update()
+
     def clear_overlay(self):
         self.overlay_item.setPixmap(G.QPixmap())
         self.overlay_source = None

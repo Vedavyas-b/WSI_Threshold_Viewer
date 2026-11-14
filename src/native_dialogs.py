@@ -166,7 +166,7 @@ class KeyboardHelpDialog(W.QDialog):
                 ('L / Shift+L','Lower threshold: decrease / increase by 1'),
                 ('U / Shift+U','Upper threshold: decrease / increase by 1'),
                 ('H','Show / hide overlay'),
-                ('C','Turn Compare Thresholds on / off'),
+                ('C','Turn Compare on / off'),
                 ('Shift+< / Shift+>','Overlay opacity: decrease / increase by 5 percentage points'),
             ]),
             ('Application',[
