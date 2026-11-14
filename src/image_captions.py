@@ -11,11 +11,13 @@ def captioned(panels):
     """Place panels side by side, each under a white band with its caption.
 
     panels: [(image, title, subtitle or None)], RGB uint8 arrays. Text scales
-    with the narrowest image so it reads the same on every side; shorter
-    images are padded with white at the bottom.
+    with the shortest image side, so a wide slide does not get an oversized
+    heading and every side's caption has the same size; shorter images are
+    padded with white at the bottom.
     """
     widths = [image.shape[1] for image,_,_ in panels]
-    title_px = max(14,round(min(widths)*.02))
+    shortest_side = min(min(image.shape[:2]) for image,_,_ in panels)
+    title_px = max(14,round(shortest_side*.02))
     title_font = font(title_px,G.QFont.DemiBold)
     subtitle_font = font(max(11,round(title_px*.72)),G.QFont.Normal)
     pad = max(8,round(title_px*.7))
