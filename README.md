@@ -1,6 +1,6 @@
 # WSI Anomaly Heatmap Visualizer
 
-Current development version: **1.1.1-dev.5**. Development builds show the version beside the title; the **About** dialog always shows it and has an **Open Log Folder** button. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
+Current development version: **1.2.0-dev.1**. Development builds show the version beside the title; the **About** dialog always shows it and has an **Open Log Folder** button. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files. The launcher window logs each step; if `.venv` is missing, it prints the commands to create it.
 
@@ -16,6 +16,7 @@ src/
   native_dialogs.py     Error, Keyboard Help and About dialogs
   wsi_data.py           Image reading, WSI name matching, CSV checks (no Qt)
   heatmap_export.py     Anomaly percentage, saved PNGs, settings CSV (no Qt)
+  image_captions.py     WSI name and threshold captions drawn on saved PNGs
   file_tasks.py         Background jobs in the thread pool
   preview_defaults.py   Dev preview sample from local_paths.json
   app_logging.py        Rolling per-user log file
@@ -63,7 +64,7 @@ All studies use fixed internal settings: patch size 224, stride 112, analysis ma
 
 The threshold fields start empty, showing `e.g. 500` and `e.g. 580` as examples, and are always edited independently. Until both are entered, a **No Thresholds Entered** card over the slide explains the next step. Type a value and press Enter: Enter moves to the other threshold while it is empty, and once both are filled it builds the heatmap and returns focus to the image. Leaving a field also commits its value. Changing thresholds recolours the cached map without rerunning inference.
 
-Controls are available only when they can be used. The threshold fields unlock when the distance map is ready. **Show Overlay**, **Overlay Opacity**, **Compare Thresholds**, **Save Visualization PNG** and **Export Settings CSV** need a heatmap; **Build Heatmap** needs all three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing); **Fit (F)** needs a base image. Keyboard shortcuts follow the same rules.
+Controls are available only when they can be used. The threshold fields unlock when the distance map is ready. **Show Overlay**, **Overlay Opacity**, **Save Visualization PNG** and **Export Settings CSV** need a heatmap; **Build Heatmap** needs all three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing); **Fit (F)** needs a base image. Keyboard shortcuts follow the same rules.
 
 ## Keyboard shortcuts
 
@@ -74,7 +75,7 @@ Click the image first. Threshold shortcuts are suspended while editing text or n
 | L / Shift+L                    | Decrease / increase LT by 1               |
 | U / Shift+U                    | Decrease / increase UT by 1                |
 | H / h                          | Show / hide overlay                       |
-| C / c                          | Turn Compare Thresholds on / off          |
+| C / c                          | Turn Compare on / off                     |
 | Shift+< / Shift+>              | Decrease / increase opacity by 5 percentage points (Shift+comma / Shift+period) |
 | R / r (dev only)               | Refresh development source preview        |
 | F                              | Fit image                                 |
@@ -92,25 +93,27 @@ Typed overlay opacity is applied when committed with Enter or by leaving the fie
 
 New images open fitted to the workspace. Fit follows window and tab size changes until you manually zoom; **Fit (F)** restores this behavior. The window opens at 1400 x 940, or at 90% of the screen when that is smaller, so the same image fits the same way on every launch. The editable zoom percentage and **Fit (F)** button sit at the right of the **Slide Image** bar above the image workspace. Click a location on the image, then type a zoom value and press Enter or leave the field to zoom with that location centred where image bounds allow; leaving the field without changing the value keeps Fit active. Dragging to pan does not select a new zoom location. Fit clears the selection; without a selection, typed zoom keeps the current view centre. The field also updates on Ctrl+wheel zoom and fit. 100% is the base image's native pixel scale, not the original slide's microscope magnification.
 
-**Save Visualization PNG** in the top toolbar exports the active WSI tab's full composite at base-image resolution, with the current overlay opacity. Its suggested name records the WSI name and the thresholds used, for example `slide_LT500_UT580.png`; the PNG itself carries no metadata and no other files are written. The confirmation popup repeats the thresholds that were saved. **Export Settings CSV** writes one row per setting for each tab with a heatmap and confirms when it is done; if the file cannot be written (for example, because it is open in Excel), it explains why. Settings are retained while tabs are open, not automatically restored after restart.
+**Save Visualization PNG** in the top toolbar exports the active WSI tab's full composite at base-image resolution, with the current overlay opacity. A white band above the image names the WSI and the lower and upper thresholds used, so the PNG explains itself wherever it is opened. The suggested name records the same, for example `slide_LT500_UT580.png`; the PNG carries no metadata and no other files are written. The save dialog opens in the folder you last saved to (the Pictures folder the first time), not the WSI's folder. An existing file is never replaced: saving again adds `_1`, `_2`, and so on. The confirmation popup repeats the thresholds that were saved and names the file when a number was added. **Export Settings CSV** writes one row per setting for each tab with a heatmap and confirms when it is done; if the file cannot be written (for example, because it is open in Excel), it explains why. Settings are retained while tabs are open, not automatically restored after restart.
 
 For original inference CSVs, reconstruction follows `knn_ood_multi_input.py`: average overlapping raw distances, treating labels 3/4/5 as zero contributions; skip negative origins; normalize after averaging; use JET, grey blur/QC with a 15x15 closing kernel for two iterations, and transparency outside the tissue mask. Reported anomaly percentage is based on label-0 patches with normalized scores greater than the fixed cutoff of 0.25, not pixel area. The cutoff and mapping settings remain included in settings exports. Overlay opacity remains adjustable. Equal thresholds use a binary cutoff. The previously saved `ood` column is not used for recalculation.
 
 Large slides can consume substantial RAM, especially with several tabs. Close unused tabs to release their arrays. Image loading, reconstruction and recolouring run in background workers. New inputs and tab closing are blocked while their worker is running.
 
-During reconstruction, the Results panel shows the percentage of the mapping CSV processed and the elapsed time; blur/QC cleanup is the last step. Heatmap rendering after a threshold or opacity change also shows its percentage and elapsed time; with Compare Thresholds on, the percentage covers every setting being rendered. Image loading is shorter and shows the elapsed time with an activity bar.
+During reconstruction, the Results panel shows the percentage of the mapping CSV processed and the elapsed time; blur/QC cleanup is the last step. Heatmap rendering after a threshold or opacity change also shows its percentage and elapsed time; with Compare on, the percentage covers every image being rendered. Image loading is shorter and shows the elapsed time with an activity bar.
 
 For threshold-analysis CSVs containing `new_Labels`, the viewer uses those updated labels for blur/QC and anomaly percentage. It averages all raw distances as in `threshold_analysis.py`, without zeroing blur/QC distances. Saved `ood` and `new_ood` scores are recalculated from raw distances at the current LT/UT.
 
 Inputs in a tab must have matching WSI names. The check ignores case, known image/slide extensions, the CSV extension, and the tissue mask suffix `_mask` (for example `slide.svs.png`, `slide.svs_mask.png`, and `slide.csv`). A tissue mask or mapping CSV from another WSI is rejected before replacing existing inputs; a base image from another WSI starts that tab over, as described above. Reconstruction also checks the names. This checks filenames, not the identity of the image contents.
 
-The Results panel reports **Non-Overlapping Patches**: distinct CSV coordinates on the fixed 224-pixel-spaced subgrid starting at `1_1` (every second row and column of the 112-pixel-stride input). Missing CSV patches are not invented; duplicate coordinates and skipped negative-origin border patches are excluded. This is a selected non-overlapping subset of the existing CSV, not a new extraction or tissue-area estimate. Heatmap reconstruction and anomaly percentage continue using the original overlapping input patches.
+The Results panel shows a small table headed by the WSI name, with its **Anomaly** percentage and **Patches**, the non-overlapping patch count (in Compare, one column per image). Non-overlapping patches are distinct CSV coordinates on the fixed 224-pixel-spaced subgrid starting at `1_1` (every second row and column of the 112-pixel-stride input). Missing CSV patches are not invented; duplicate coordinates and skipped negative-origin border patches are excluded. This is a selected non-overlapping subset of the existing CSV, not a new extraction or tissue-area estimate. Heatmap reconstruction and anomaly percentage continue using the original overlapping input patches.
 
-## Compare Thresholds
+## Compare
 
-Once a heatmap is shown, enable **Compare Thresholds** above the image to show settings A and B side by side for the same WSI. B starts as a copy of A on first use and retains its edits when comparison is toggled off and on. Each side has independent lower and upper thresholds; opacity and overlay visibility are shared. Both heatmaps reuse the same reconstructed distance map, and editing one setting reuses the other setting's cached render. Results show the shared non-overlapping patch count and separate anomaly percentages.
+Turn on **Compare (C)** above the image at any time, even in a new tab. A loaded WSI moves to the left; an empty left side shows **Load a WSI** with its three load buttons. The right side shows **Add a WSI to Compare**: load another WSI's base image, tissue mask and mapping CSV there, or click **Use the Same WSI as Left** to compare the same WSI at other thresholds. While Compare is on, each image loads and replaces its files from the chips under its name (**Base Image**, **Tissue Mask**, **Mapping CSV**; a tick marks loaded ones, and hovering shows the path), and the sidebar's Inputs section is hidden. The × beside an image's chips clears that side so another WSI can be loaded there instead of opening a new tab. Clearing the left image also clears the right one when it shows the same WSI; another WSI on the right stays. The right image keeps its WSI and thresholds when Compare is turned off and on.
 
-Zooming or panning either image synchronizes the other. Click a location in either image before typing a shared zoom percentage; **Fit (F)** fits both views. L / U threshold shortcuts act on the last focused image's setting. Setting B's threshold fields work like Setting A's, and Enter returns focus to the corresponding image. Comparison PNG export places A on the left and B on the right at base-image resolution and records both settings in its filename, for example `slide_A_LT500_UT580_B_LT510_UT590.png`. Settings CSV export includes a row for each active setting.
+The sidebar holds the thresholds of both images under **LEFT** and **RIGHT**. The right image starts with empty thresholds, and its image asks for them. For another WSI, turn on **Same Thresholds for Both** to judge both slides by the left thresholds. **Link Zoom and Pan** starts on for the same WSI and off for another WSI. Opacity and overlay visibility are shared. Results show both images side by side under their WSI names, with each anomaly percentage and non-overlapping patch count. While Compare is on, the tab shows a teal split-view icon before its name (and says so in its tooltip); it is named `left vs right` when it compares two WSIs.
+
+Each WSI builds its own distance map; the same WSI reuses one, and identical settings share one render. Click a location in either image before typing a zoom percentage; **Fit (F)** fits both views. L / U threshold shortcuts act on the last focused image's thresholds, and Enter in a threshold field returns focus to its image. The comparison PNG places the left image beside the right one, each under its own caption, and records both in its name, for example `slide_A_LT500_UT580_B_LT510_UT590.png` or `slideA_vs_slideB_LT500_UT580.png`. Settings CSV export includes a row for each image with a heatmap, with that image's files.
 
 ## Logging
 
