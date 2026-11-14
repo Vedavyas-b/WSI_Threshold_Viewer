@@ -11,7 +11,7 @@ The test suite lives in `tests/`, which is kept locally and is not part of the
 repository. Run it on Windows from the project root:
 
 ```powershell
-.venv\Scripts\python.exe -m unittest tests.test_zoom_fit tests.test_controls tests.test_logging_export -v
+.venv\Scripts\python.exe -m unittest tests.test_zoom_fit tests.test_controls tests.test_logging_export tests.test_shared_views -v
 ```
 
 | Module | Covers |
@@ -19,6 +19,7 @@ repository. Run it on Windows from the project root:
 | `test_zoom_fit` | Default window size, Fit, typed zoom and Compare views sharing the fit |
 | `test_controls` | Build Heatmap availability, shortcuts, tabs, Compare, saving PNGs, captions, the sidebar and dialogs |
 | `test_logging_export` | Log files, crash logging, progress reporting and the settings CSV |
+| `test_shared_views` | Share paths across drive letters, the `.wsiview` format and its checks, export and open round trips, the imported tab, missing and damaged files, handing files to the running app |
 
 Set `WSI_TEST_HIDE=1` to run the windows off screen. The tests never start a real
 render from their small sample heatmaps and never wait for a click.
@@ -44,6 +45,9 @@ Load a matching base image, tissue mask and mapping CSV, then check:
 | Clear the left side in Compare with another WSI on the right | **Use the Same WSI as Right** appears; clicking it keeps the right's thresholds and heatmap |
 | Compare two WSIs with long names | The tab reads like `11a639ce…160216 vs 6e3c923e…143918`; the tooltip lists both full names |
 | Close the app while a WSI is processing | A **Please Wait** notice; the app stays open |
+| Export ▾ → This View…, then open it with **Open View…** | A new tab with the arrow-into-tray mark, the same thresholds, opacity, overlay and zoom |
+| Open that view after changing a threshold in its source tab | Unaffected: the file holds the exported settings |
+| Open a view whose CSV was moved | **Some Files Were Not Found** lists it; **Locate…** accepts only a file with the same WSI name |
 
 ## Windows installation and upgrade
 
@@ -54,8 +58,14 @@ On a Windows computer, with the built installer:
    version tag appears beside the title; **Refresh Preview** is absent.
 3. Load a sample WSI, build a heatmap, save a PNG and export the settings CSV.
 4. Open **About → Open Log Folder**: `wsi_viewer.log` lists those steps.
-5. Install the same or a newer version over it: setup upgrades in place.
-6. Uninstall from Windows Settings: program files and shortcuts are removed.
+5. Export a view, then double-click the `.wsiview` file: it opens in a new tab. With
+   the app already open, a second double-click opens in the same window.
+6. On another computer, or with the share mapped to another drive letter, open the
+   same view: its files are found.
+7. Install the same or a newer version over it: setup upgrades in place, and the
+   saved name is kept.
+8. Uninstall from Windows Settings: program files, shortcuts and the `.wsiview`
+   registration are removed.
 
 ## Known limits
 
