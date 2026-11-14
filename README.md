@@ -1,6 +1,6 @@
 # WSI Anomaly Heatmap Visualizer
 
-Current development version: **1.2.0-dev.2**. Development builds show the version beside the title; the **About** dialog always shows it and has an **Open Log Folder** button. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
+Current development version: **1.2.0-dev.3**. Development builds show the version beside the title; the **About** dialog always shows it and has an **Open Log Folder** button. Desktop builds use the project icon from `assets/` and the reproducible PyInstaller configuration in `packaging/`.
 
 Double-click **Start_Viewer.bat** to open the application. Keep the `.venv` directory alongside the source files. The launcher window logs each step; if `.venv` is missing, it prints the commands to create it.
 
@@ -13,7 +13,7 @@ src/
   wsi_tab.py            One WSI tab: inputs, thresholds, building, results, saving
   slide_view.py         Slide image view: layers, zoom, fit, pan, notice card
   native_controls.py    Toggle switch, number and threshold fields, bottom notice
-  native_dialogs.py     Error, Keyboard Help and About dialogs
+  native_dialogs.py     Message (info, warning, error), Keyboard Help and About dialogs
   wsi_data.py           Image reading, WSI name matching, CSV checks (no Qt)
   heatmap_export.py     Anomaly percentage, saved PNGs, settings CSV (no Qt)
   image_captions.py     WSI name and threshold captions drawn on saved PNGs

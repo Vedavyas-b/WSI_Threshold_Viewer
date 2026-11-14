@@ -1,4 +1,4 @@
-"""Ring icons (green tick / amber !) drawn for the exact size and screen scaling.
+"""Ring icons (green tick / amber ! / info i) drawn for the exact size and screen scaling.
 
 Source: KNN Distance Explorer, src/native_controls.py (same author, Vedavyas;
 internal project, no third-party licence).
@@ -25,6 +25,12 @@ def _draw_ring_icon(painter, side, kind, color):
         tick.lineTo(C.QPointF(side * .44, side * .66))
         tick.lineTo(C.QPointF(side * .71, side * .37))
         painter.drawPath(tick)
+    elif kind == "info":                        # "i": a round dot above a line
+        painter.drawLine(C.QPointF(side * .5, side * .46), C.QPointF(side * .5, side * .72))
+        dot = pen.widthF() * .62
+        painter.setPen(C.Qt.PenStyle.NoPen)
+        painter.setBrush(G.QColor(color))
+        painter.drawEllipse(C.QPointF(side * .5, side * .29), dot, dot)
     else:                                       # "!": a line plus a round dot
         painter.drawLine(C.QPointF(side * .5, side * .28), C.QPointF(side * .5, side * .54))
         dot = pen.widthF() * .62
@@ -62,7 +68,7 @@ class _RingIconEngine(G.QIconEngine):
 
 
 def ring_icon(kind, color=None):
-    """QIcon: "success" (green tick) or "warning" (amber !)."""
+    """QIcon: "success" (green tick), "warning" (amber !) or "info" (an i; give its color)."""
     return G.QIcon(_RingIconEngine(kind, color or (SUCCESS_COLOR if kind == "success" else WARNING_COLOR)))
 
 

@@ -17,7 +17,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from app_logging import NOTE, setup_logging
 from heatmap_export import settings_row, write_settings_csv
 from native_controls import CopyNotice
-from native_dialogs import AboutDialog, ErrorDialog, KeyboardHelpDialog, show_closing_on_outside_click
+from native_dialogs import AboutDialog, ErrorDialog, KeyboardHelpDialog, show_closing_on_outside_click, show_message
 from preview_defaults import find_study, local_setting
 from ui_theme import STYLE, use_button_pointer
 from wsi_tab import WsiTab, WsiTabBar
@@ -28,7 +28,7 @@ EXPORT_LOG = logging.getLogger('app.export')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.2.0-dev.2'
+APP_VERSION = '1.2.0-dev.3'
 APP_AUTHOR = 'Vedavyas'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -326,7 +326,8 @@ class Window(W.QMainWindow):
         if not is_dev_preview():
             return
         if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
-            W.QMessageBox.information(self,'Please Wait','Image processing is still running. Refresh after it finishes.')
+            show_message(self,'info','Please Wait','Image Processing Is Still Running',
+                         'Refresh the preview once it finishes, so its work is not lost.')
             return
         source = Path(__file__).resolve()
         geometry = bytes(self.saveGeometry().toBase64()).decode('ascii')
@@ -336,7 +337,8 @@ class Window(W.QMainWindow):
             self.close()
         else:
             LOG.error('Could not restart for Refresh Preview\n%s',sys.executable)
-            W.QMessageBox.warning(self,'Refresh Preview','Could not restart the preview. Open Start_Viewer.bat to try again.')
+            show_message(self,'warning','Refresh Preview','Could Not Restart the Preview',
+                         'Close the app and open Start_Viewer.bat to start it again.')
 
     def load_preview_sample(self):
         if not is_dev_preview():
@@ -365,7 +367,8 @@ class Window(W.QMainWindow):
 
     def closeEvent(self,event):
         if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
-            W.QMessageBox.information(self,'Please Wait','Image processing is still running. Close after it finishes.')
+            show_message(self,'info','Please Wait','Image Processing Is Still Running',
+                         'Close the app once it finishes, so its work is not lost.')
             event.ignore()
         else:
             LOG.info('Closed')
