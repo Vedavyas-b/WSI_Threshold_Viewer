@@ -943,12 +943,26 @@ class WsiTab(W.QWidget):
                            for pane,slide in enumerate(self.slides) if slide.paths)
 
     def heatmap_settings(self):
-        """(setting, paths, lower, upper) for each image showing a heatmap: A, and B in Compare."""
-        rows = [('A',self.paths,self.lower.value(),self.upper.value())] if self.overlay_composite is not None else []
-        if self.comparing() and self.slides[1] is not None and self.overlay_b is not None:
-            lower,upper = self.threshold_fields(1)
-            rows.append(('B',self.slides[1].paths,lower.value(),upper.value()))
+        """(setting, paths, lower, upper, opacity) for each image showing a heatmap: A, and
+        B in Compare.
+
+        The values are those the shown heatmap was rendered with (kept in its cache key),
+        not the fields: after a change the fields may hold newer, or not yet valid, values
+        whose heatmap is still waiting to render.
+        """
+        shown = [('A',self.slides[0],self.overlay_composite,self.cache_key_a)]
+        if self.comparing() and self.slides[1] is not None:
+            shown.append(('B',self.slides[1],self.overlay_b,self.cache_key_b))
+        rows = []
+        for name,slide,overlay,key in shown:
+            if overlay is not None and key is not None:
+                *_,lower,upper,opacity = key
+                rows.append((name,slide.paths,lower,upper,opacity))
         return rows
+
+    def heatmap_up_to_date(self):
+        """Whether the shown heatmaps already use the current fields (nothing waiting to render)."""
+        return not self.busy and not self.timer.isActive() and self.overlay_revision == self.revision
 
     # ----- loading
 

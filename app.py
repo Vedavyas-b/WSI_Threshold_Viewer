@@ -28,7 +28,7 @@ EXPORT_LOG = logging.getLogger('app.export')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.2.0-dev.3'
+APP_VERSION = '1.2.0-dev.4'
 APP_AUTHOR = 'Vedavyas'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -285,16 +285,16 @@ class Window(W.QMainWindow):
         # Only WSIs with a heatmap have settings worth exporting.
         tabs = [self.tabs.widget(index) for index in range(self.tabs.count())]
         tabs = [tab for tab in tabs if tab.has_heatmap()]
-        if not tabs:
+        # One row per image with a heatmap (the right one may be another WSI), with the
+        # settings that heatmap was rendered with, even if newer ones are still rendering.
+        rows = [settings_row(paths,name,lower,upper,opacity)
+                for tab in tabs for name,paths,lower,upper,opacity in tab.heatmap_settings()]
+        if not rows:
             return
+        updating = any(not tab.heatmap_up_to_date() for tab in tabs)
         path,_ = W.QFileDialog.getSaveFileName(self,'Export Settings CSV','threshold_settings.csv','CSV (*.csv)')
         if not path:
             return
-        rows = []
-        for tab in tabs:
-            # One row per image with a heatmap; the right one may be another WSI.
-            for name,paths,lower,upper in tab.heatmap_settings():
-                rows.append(settings_row(paths,name,lower,upper,tab.opacity.value()))
         try:
             write_settings_csv(path,rows)
         except OSError as exc:
@@ -306,7 +306,11 @@ class Window(W.QMainWindow):
             dialog.deleteLater()
             return
         EXPORT_LOG.info('Exported settings for %d WSI%s\n%s',len(tabs),'' if len(tabs) == 1 else 's',path)
-        self.copy_notice.notify(f'Settings exported for {len(tabs)} WSI' + ('' if len(tabs) == 1 else 's'),4000)
+        notice = f'Settings exported for {len(tabs)} WSI' + ('' if len(tabs) == 1 else 's')
+        if updating:
+            EXPORT_LOG.log(NOTE,'A heatmap did not show its latest thresholds yet; its shown settings were exported')
+            notice += '. A heatmap does not show its latest thresholds yet, so the settings it shows were saved'
+        self.copy_notice.notify(notice,5000 if updating else 4000)
 
     def help(self):
         self.show_info(KeyboardHelpDialog(self,dev=is_dev_preview()))
