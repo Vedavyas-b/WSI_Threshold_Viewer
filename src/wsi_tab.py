@@ -7,6 +7,7 @@ wsi_data and heatmap_export; this module keeps only their UI.
 """
 import itertools
 import logging
+import os
 import traceback
 from html import escape
 from pathlib import Path
@@ -38,12 +39,27 @@ PANE_NAMES = ('left','right')
 INPUT_TITLES = {'base':'Load Base Image','mask':'Load Tissue Mask','csv':'Load Mapping CSV'}
 CHIP_TITLES = {'base':'Base Image','mask':'Tissue Mask','csv':'Mapping CSV'}
 SLIDE_SERIALS = itertools.count(1)
+# Narrow enough to leave the images most of the window, wide enough for the threshold rows.
+SIDEBAR_WIDTH = 284
+FIELD_WIDTH = 100
 # Where the last saved PNG folder is remembered between sessions.
 SETTINGS_NAME = ('WSI Anomaly Heatmap Visualizer','WSI Anomaly Heatmap Visualizer')
 
 
 def lower_first(text):
     return text[0].lower() + text[1:]
+
+
+def same_file(first,second):
+    """Whether two paths name one file, also when written differently (case, mapped drive or share)."""
+    def normal(path):
+        return os.path.normcase(os.path.realpath(path))
+    if normal(first) == normal(second):
+        return True
+    try:
+        return os.path.samefile(first,second)
+    except OSError:
+        return False
 
 
 def app_settings():
@@ -78,6 +94,11 @@ class Slide:
 
     def complete(self):
         return len(self.paths) == 3
+
+    def same_files(self,other):
+        """Whether other is a separate Slide loaded from the same three files."""
+        return (other is not None and other is not self and self.complete() and other.complete()
+                and all(same_file(self.paths[key],other.paths[key]) for key in INPUT_NAMES))
 
     def copy_inputs(self):
         """A separate Slide with the same files, so one of them can be changed."""
@@ -137,7 +158,6 @@ class WsiTab(W.QWidget):
         workspace_layout = W.QVBoxLayout(workspace_frame)
         workspace_layout.setContentsMargins(6,6,6,6)
         workspace_layout.setSpacing(0)
-        workspace_layout.addWidget(self.add_zoom_controls())
         image_row = W.QHBoxLayout()
         image_row.setSpacing(8)
         self.image_labels = []
@@ -190,10 +210,12 @@ class WsiTab(W.QWidget):
         scroll = W.QScrollArea()
         scroll.setObjectName('sidebarScroll')
         scroll.setWidgetResizable(True)
-        scroll.setFixedWidth(340)
+        scroll.setFixedWidth(SIDEBAR_WIDTH)
         scroll.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
         scroll.setWidget(panel)
+        self.sidebar = scroll
         layout.addWidget(scroll)
+        self.add_view_section()
         # With Compare on, each image loads from its own header instead.
         self.inputs_section = self.section('Inputs')
         self.upload_buttons,self.input_ticks = self.load_buttons(0,self.form)
@@ -231,14 +253,6 @@ class WsiTab(W.QWidget):
         self.opacity.focus_after_enter = self.view
         self.applied_opacity = self.opacity.value()
         self.opacity.editingFinished.connect(self.apply_opacity)
-        self.show_overlay = ToggleSwitch('Show Overlay (H)')
-        self.show_overlay.setChecked(True)
-        self.form.addWidget(self.show_overlay)
-        self.link_views = ToggleSwitch('Link Zoom and Pan')
-        self.link_views.setToolTip('Zoom and pan both images together')
-        self.link_views.hide()   # off until the right side shows the same WSI
-        self.link_views.toggled.connect(self.set_link_views)
-        self.form.addWidget(self.link_views)
         self.form.addSpacing(2)
         self.build_button = W.QPushButton('Build Heatmap')
         self.build_button.setObjectName('primary')
@@ -523,11 +537,13 @@ class WsiTab(W.QWidget):
                 # An empty side shows its own load buttons instead.
                 chip.setVisible(self.pane_has_image(pane))
                 path = slide.paths.get(key) if slide is not None else None
+                # A loaded input shows a tick; a missing one is a dashed "+ Tissue Mask" to click.
+                chip.setText(CHIP_TITLES[key] if path else '+ ' + CHIP_TITLES[key])
                 chip.setIcon(ring_icon('success') if path else G.QIcon())
                 chip.setProperty('loaded',path is not None)
-                where = PANE_NAMES[pane]
-                chip.setToolTip(f'Loaded: {path}\nClick to replace it for the {where} image' if path
-                                else f'Load the {lower_first(INPUT_NAMES[key])} for the {where} image')
+                name = f'{lower_first(INPUT_NAMES[key])} for the {PANE_NAMES[pane]} image'
+                chip.setToolTip(f'Click to replace the {name}\nLoaded: {path}' if path
+                                else f'Click to load the {name}')
                 chip.style().unpolish(chip)
                 chip.style().polish(chip)
             name = slide.name() if slide is not None else None
@@ -587,29 +603,33 @@ class WsiTab(W.QWidget):
         self.status.setText(text)
         self.status.setToolTip(tooltip)
 
-    def add_zoom_controls(self):
-        header = W.QWidget()
-        header.setObjectName('imageHeader')
-        view_controls = W.QHBoxLayout(header)
-        view_controls.setContentsMargins(8,4,8,8)
-        view_controls.setSpacing(8)
-        title = W.QLabel('Slide Image')
-        title.setObjectName('imageTitle')
-        view_controls.addWidget(title)
-        view_controls.addStretch()
+    def add_view_section(self):
+        """The top of the sidebar: the Compare, overlay and link switches, then zoom and Fit."""
+        self.section('View')
         self.compare = ToggleSwitch('Compare (C)')
         self.compare.setToolTip('Show a second WSI, or the same WSI at other thresholds, beside this one (C)')
         self.compare.toggled.connect(self.set_comparison)
-        view_controls.addWidget(self.compare)
-        view_controls.addSpacing(12)
-        view_controls.addWidget(W.QLabel('Zoom'))
+        self.form.addWidget(self.compare)
+        self.show_overlay = ToggleSwitch('Show Overlay (H)')
+        self.show_overlay.setChecked(True)
+        self.form.addWidget(self.show_overlay)
+        self.link_views = ToggleSwitch('Link Zoom and Pan')
+        self.link_views.setToolTip('Zoom and pan both images together')
+        self.link_views.hide()   # shown in Compare; on only when the right side shows the same WSI
+        self.link_views.toggled.connect(self.set_link_views)
+        self.form.addWidget(self.link_views)
+        # The percentage sits right beside its label; Fit is a separate button at the end.
+        zoom_row = W.QHBoxLayout()
+        zoom_row.setSpacing(10)
+        zoom_row.addWidget(W.QLabel('Zoom'))
         self.zoom_field = NumberField()
         self.zoom_field.focus_after_enter = self.view
         self.zoom_field.setRange(.1,10000)
         self.zoom_field.setDecimals(1)
         self.zoom_field.setSuffix('%')
         self.zoom_field.setValue(100)
-        self.zoom_field.setFixedWidth(92)
+        self.zoom_field.setFixedWidth(86)
+        self.zoom_field.setAlignment(C.Qt.AlignRight)
         self.zoom_field.setKeyboardTracking(False)
         self.zoom_field.setEnabled(False)
         self.zoom_field.setAccessibleName('Zoom percentage')
@@ -617,13 +637,14 @@ class WsiTab(W.QWidget):
         self.zoom_field.editingFinished.connect(self.apply_zoom_field)
         self.view.zoom_changed.connect(self.sync_zoom_percentage)
         self.view_b.zoom_changed.connect(self.sync_zoom_percentage)
-        view_controls.addWidget(self.zoom_field)
+        zoom_row.addWidget(self.zoom_field)
+        zoom_row.addStretch()
         self.fit_button = W.QPushButton('Fit (F)')
         self.fit_button.setToolTip('Fit image to workspace (F)')
         self.fit_button.setAccessibleName('Fit image to workspace')
         self.fit_button.clicked.connect(self.fit_views)
-        view_controls.addWidget(self.fit_button)
-        return header
+        zoom_row.addWidget(self.fit_button)
+        self.form.addLayout(zoom_row)
 
     def set_active_view(self,view):
         self.active_view = view
@@ -817,7 +838,7 @@ class WsiTab(W.QWidget):
         row = W.QHBoxLayout()
         field.title_label = W.QLabel(title)
         row.addWidget(field.title_label,1)
-        field.setFixedWidth(116)
+        field.setFixedWidth(FIELD_WIDTH)
         field.setAlignment(C.Qt.AlignRight)
         row.addWidget(field)
         self.form.addLayout(row)
@@ -956,7 +977,10 @@ class WsiTab(W.QWidget):
         self.update_inputs()
         self.set_status('3 of 3 inputs loaded')
         self.window.copy_notice.notify('All inputs loaded successfully')
-        self.build()
+        if self.slides[0].same_files(self.slides[1]):
+            self.share_same_wsi()
+        else:
+            self.build()
 
     def load(self,key,pane=0):
         if self.busy:
@@ -1028,8 +1052,26 @@ class WsiTab(W.QWidget):
             self.window.copy_notice.notify(f'New base image loaded{side}. Load its {cleared}.',4000)
         else:
             self.window.copy_notice.notify(INPUT_NAMES[key]+' loaded successfully'+side)
-        if slide.complete():
+        if self.slides[0].same_files(self.slides[1]):
+            self.share_same_wsi()
+        elif slide.complete():
             self.build(slide)
+
+    def share_same_wsi(self):
+        """Both sides were loaded from the same files: show the left WSI on the right,
+        just as Use the Same WSI as Left does, instead of holding it twice."""
+        left,right = self.slides
+        if left.distance is None and right.distance is not None:
+            # The right was built first: the left reuses its distance map.
+            for name in ('distance','blur','distances','labels','skipped','nonoverlapping_patches'):
+                setattr(left,name,getattr(right,name))
+        LOAD_LOG.log(NOTE,'The right image has the same files as the left; showing the left WSI there')
+        self.set_right(left)
+        self.window.copy_notice.notify('Same files as the left WSI, so both sides now share it',4000)
+        if left.distance is None:
+            self.build(left)
+        else:
+            self.update_results_if_ready()
 
     # ----- background work
 
@@ -1248,7 +1290,7 @@ class WsiTab(W.QWidget):
             slide = self.slides[pane]
             ready = self.overlay_composite is not None if pane == 0 else self.overlay_b is not None
             fallback = PANE_NAMES[pane].capitalize() if len(panes) == 2 else 'WSI'
-            name = metrics.elidedText(slide.name() or fallback,C.Qt.ElideMiddle,96 if len(panes) == 2 else 190)
+            name = metrics.elidedText(slide.name() or fallback,C.Qt.ElideMiddle,76 if len(panes) == 2 else 160)
             columns.append((name,percentage(pane) if ready else '—',
                             f'{slide.nonoverlapping_patches:,}' if ready else '—'))
         def row(label,values,weight=400):
