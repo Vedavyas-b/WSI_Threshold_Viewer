@@ -18,6 +18,10 @@ class SlideView(W.QGraphicsView):
         self.setScene(W.QGraphicsScene(self))
         self.item = self.scene().addPixmap(G.QPixmap())
         self.overlay_item = self.scene().addPixmap(G.QPixmap())
+        # Slides are rectangular. Alpha-mask hit testing can otherwise scan a
+        # full-resolution pixmap when a second view is shown or resized.
+        for item in (self.item,self.overlay_item):
+            item.setShapeMode(W.QGraphicsPixmapItem.BoundingRectShape)
         self.overlay_item.setZValue(1)
         self.overlay_source = None
         self.setDragMode(W.QGraphicsView.ScrollHandDrag)
@@ -27,6 +31,7 @@ class SlideView(W.QGraphicsView):
         self.zoom_press_position = None
         self.notice = None
         self.auto_fit = True
+        self.frozen = False
         self.fit_timer = C.QTimer(self)
         self.fit_timer.setSingleShot(True)
         self.fit_timer.timeout.connect(self.fit_to_viewport)
@@ -39,16 +44,27 @@ class SlideView(W.QGraphicsView):
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
-        if getattr(self,'auto_fit',False):
+        # A frozen view (while Compare changes the layout) refits once when it thaws.
+        if getattr(self,'auto_fit',False) and not getattr(self,'frozen',False):
             self.fit_timer.start(0)
 
     def showEvent(self,event):
         super().showEvent(event)
-        if self.auto_fit:
+        if self.auto_fit and not self.frozen:
             self.fit_timer.start(0)
 
+    def freeze(self,frozen):
+        """Pause fitting and painting while the layout changes in one step (Compare on or
+        off); on thawing, fit once to the final size and repaint."""
+        self.frozen = frozen
+        self.fit_timer.stop()
+        if not frozen:
+            if self.auto_fit:
+                self.fit_to_viewport()
+            self.viewport().update()
+
     def fit_to_viewport(self):
-        if not self.auto_fit or self.item.pixmap().isNull():
+        if self.frozen or not self.auto_fit or self.item.pixmap().isNull():
             return
         self.fitInView(self.item,C.Qt.KeepAspectRatio)
         self.zoom_changed.emit(self.transform().m11()*100)
@@ -72,6 +88,8 @@ class SlideView(W.QGraphicsView):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self,event):
+        if self.frozen:
+            return
         super().paintEvent(event)
         if self.item.pixmap().isNull():
             painter = G.QPainter(self.viewport())

@@ -665,7 +665,8 @@ class WsiTab(W.QWidget):
             self.view_b.fit()
 
     def sync_views(self,source):
-        if (self.syncing_views or not self.comparing() or not self.link_views.isChecked()
+        if (self.syncing_views or self.view.frozen or self.view_b.frozen
+                or not self.comparing() or not self.link_views.isChecked()
                 or self.base is None or not self.right_has_image()):
             return
         target = self.view_b if source is self.view else self.view
@@ -714,22 +715,30 @@ class WsiTab(W.QWidget):
     def set_comparison(self,enabled):
         center = self.view.mapToScene(self.view.viewport().rect().center())
         auto_fit = self.view.auto_fit
-        self.view_b.auto_fit = auto_fit
-        self.view_b.fit_timer.stop()
-        self.update_compare_layout()
-        if enabled:
-            self.show_right()
-            if self.overlay_b is not None:
-                self.show_overlay_b()
-        else:
-            self.set_active_view(self.view)
-        def restore_view():
-            if auto_fit:
-                self.fit_views()
+        # Change the pane layout as one operation. Intermediate resize/show
+        # events must not refit and synchronize the large pixmaps repeatedly.
+        views = (self.view,self.view_b)
+        blockers = [C.QSignalBlocker(view) for view in views]
+        for view in views:
+            view.freeze(True)
+        try:
+            self.update_compare_layout()
+            if enabled:
+                self.show_right()
+                if self.overlay_b is not None:
+                    self.show_overlay_b()
             else:
+                self.set_active_view(self.view)
+            self.layout().activate()
+        finally:
+            for view in views:
+                view.freeze(False)
+            if not auto_fit:
                 self.view.centerOn(center)
-                self.sync_views(self.view)
-        C.QTimer.singleShot(0,self,restore_view)
+            del blockers
+        self.sync_views(self.view)
+        if not self.active_view.item.pixmap().isNull():
+            self.sync_zoom_percentage(self.active_view.transform().m11()*100)
         self.schedule()
         self.update_controls()
 
@@ -874,7 +883,7 @@ class WsiTab(W.QWidget):
         self.apply_opacity()
 
     def apply_opacity(self):
-        # Qt reports every focus loss as finished editing, e.g. when Ctrl+B moves focus
+        # Qt reports every focus loss as finished editing, e.g. when a click or shortcut moves focus
         # to the image. An unchanged value with nothing pending needs no new render.
         if self.opacity.value() == self.applied_opacity and not self.timer.isActive():
             return
@@ -1257,6 +1266,14 @@ class WsiTab(W.QWidget):
         def reuses_left(pane,key):
             return pane == 1 and work[0][0] == 0 and key == work[0][1]
         renders = sum(1 for pane,key,inputs,_ in work if inputs is not None and not reuses_left(pane,key))
+        if not renders:
+            # Compare toggling often changes only layout; cached heatmaps need
+            # neither another worker nor progress-widget layout changes.
+            images = {}
+            for pane,key,_,array in work:
+                images[pane] = (images[0][0] if reuses_left(pane,key) else array,key)
+            self.rendered((rev,images))
+            return
         def render_settings(progress):
             images = {}
             done = 0
@@ -1277,7 +1294,19 @@ class WsiTab(W.QWidget):
 
     def anomaly_percentage(self,lower,upper,slide=None):
         slide = slide or self.slides[0]
-        return anomaly_percentage(slide.distances,slide.labels,lower,upper)
+        # Cached per threshold pair for the arrays it was computed from. The cache keeps
+        # those arrays and starts over when a rebuild replaces them: comparing memory
+        # addresses alone could match a new array placed where a freed one was.
+        cached = getattr(slide,'percentage_cache',None)
+        if cached is None or cached[0] is not slide.distances or cached[1] is not slide.labels:
+            cached = slide.percentage_cache = (slide.distances,slide.labels,{})
+        results = cached[2]
+        if (lower,upper) not in results:
+            # Enough for both Compare settings, without growing with every edit.
+            if len(results) >= 4:
+                results.clear()
+            results[lower,upper] = anomaly_percentage(slide.distances,slide.labels,lower,upper)
+        return results[lower,upper]
 
     def results_tooltip(self):
         lines = ['224 x 224 patches from a fixed non-overlapping CSV subgrid (every second row and column, starting at 1_1).']
