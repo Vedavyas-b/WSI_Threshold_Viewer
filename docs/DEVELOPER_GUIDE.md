@@ -38,6 +38,10 @@ A development version (containing `-dev`) adds, in source runs only:
   `local_paths.example.json`; the copy is not committed). Without it, the
   project's `Masks` folder is used. If no complete sample is found, the preview
   stays open for manual loading.
+  To always open a particular slide instead, set all three
+  `dev_preview_base_windows`, `dev_preview_mask_windows` and
+  `dev_preview_csv_windows` paths in `local_paths.json`. These take precedence
+  over folder discovery. Use `_linux` instead of `_windows` for Linux paths.
 
 Stable versions and packaged executables include none of these. Source runs
 write `wsi_viewer-dev.log` and also print the log lines in the launcher window.

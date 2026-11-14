@@ -18,7 +18,7 @@ from app_logging import NOTE, setup_logging
 from heatmap_export import settings_row, write_settings_csv
 from native_controls import CopyNotice
 from native_dialogs import AboutDialog, ErrorDialog, KeyboardHelpDialog, show_closing_on_outside_click, show_message
-from preview_defaults import find_study, local_setting
+from preview_defaults import configured_study, find_study, local_setting
 from ui_theme import STYLE, use_button_pointer
 from wsi_tab import WsiTab, WsiTabBar
 
@@ -28,7 +28,7 @@ EXPORT_LOG = logging.getLogger('app.export')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.2.2-dev.1'
+APP_VERSION = '1.2.2-dev.2'
 APP_AUTHOR = 'Vedavyas'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -354,9 +354,14 @@ class Window(W.QMainWindow):
         # local_paths.json, or keep a Masks folder in the project.
         folder = Path(local_setting('dev_preview_masks_folder') or resource_path('Masks'))
         try:
-            paths = find_study(folder)
+            paths = configured_study()
+            if paths is None:
+                paths = find_study(folder)
         except OSError:
             paths = None
+        except ValueError as exc:
+            tab.error('Could not load preview sample: ' + str(exc),log=LOAD_LOG)
+            return
         if paths is None:
             LOAD_LOG.log(NOTE,'No preview sample found\n%s',folder)
             tab.status.setText(f'No preview sample found in {folder}. Load the inputs manually.')
