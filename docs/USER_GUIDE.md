@@ -28,10 +28,9 @@ Tab** or Ctrl+T. When every tab is closed, the workspace shows **No WSI Tabs
 Open** with how to open one.
 
 - Clicking a tab only switches to it.
-- A dot before the name shows the tab's state: grey while its WSI is being
-  prepared, teal once its heatmap is shown.
-- Hover over a loaded tab to show a copy button that copies its full WSI name,
-  even when the label is shortened. The tooltip shows the full name.
+- The active loaded tab always shows a copy button; inactive loaded tabs show it
+  on hover. It copies the full WSI name even when the label is shortened. The
+  tooltip shows the full name.
 - Right-click a tab for **Copy WSI Name**, **Copy File Paths** (base image,
   tissue mask and mapping CSV), **Close Tab** and **Close Other Tabs**. Tabs
   that are still processing stay open.
@@ -142,8 +141,9 @@ the left.
   **RIGHT**. The right image starts with empty thresholds and asks for them. For
   another WSI, **Same Thresholds for Both** judges both slides by the left
   thresholds. Opacity and overlay visibility are shared.
-- **Navigation.** **Link Zoom and Pan** starts on for the same WSI and off for
-  another WSI. Click a place in either image before typing a zoom percentage;
+- **Navigation.** **Link Zoom and Pan** starts on for the same WSI and can be
+  switched off. For different WSIs or an empty side, it is off and disabled,
+  including when opening a shared view. Click a place in either image before typing a zoom percentage;
   **Fit (F)** fits both. The L / U shortcuts act on the last focused image's
   thresholds, and Enter in a threshold field returns focus to its image.
 - **Keeping work.** The right image keeps its WSI and thresholds when Compare is
@@ -197,6 +197,8 @@ tab as a [shared view](#share-a-view), and **All Tabs as CSV…**, which writes 
 row per setting for each tab with a heatmap (in Compare, a row for each image with
 that image's files) and confirms when it is done.
 
+- The suggested CSV filename is `WSI_Results_YourName_YYYY-MM-DD.csv`; you can
+  change it in the save dialog. Unsupported filename characters are replaced.
 - Each CSV row records the thresholds and opacity the shown heatmap was made with,
   and its results at those settings (`anomaly_percent`, `nonoverlapping_patches`).
   A threshold typed just before exporting, or one that cannot be used (such as an
@@ -228,8 +230,9 @@ are applied first, and a message says what is still missing.
 
 **Open.** Double-click a `.wsiview` file, choose **Open View…** (Ctrl+O), or drag it
 onto the window. A summary shows who shared it and when, and each image's WSI,
-thresholds and result; **Open** opens it in a new tab and leaves your other tabs as
-they are. If the app is already open, a double-clicked file opens there.
+thresholds and result; **Open** reuses the current tab if it has no loaded inputs,
+otherwise it opens a new tab. Other tabs stay as they are. If all tabs are closed,
+one tab is created. If the app is already open, a double-clicked file opens there.
 
 - The images load and the heatmaps are rebuilt from the shared files, with
   progress; the settings stay locked until the view is ready. Then the zoom and
@@ -239,9 +242,19 @@ they are. If the app is already open, a double-clicked file opens there.
 - If a file changed since the view was shared, or a rebuilt result differs from
   the shared one (for example `shared 33.41%, now 31.02%`), a message says so.
 - The tab shows a teal arrow into a tray before its name. Its tooltip says which
-  file it came from, who shared it and when, and **Changed since import** once you
-  change a setting. Replacing or clearing a file makes it an ordinary tab again.
-- You can edit the view and export it again; the new file carries your name.
+  file it came from, who shared it and when. An **M** to the right of the name
+  means **Modified**: settings or inputs differ from the imported or last exported
+  view. Returning all settings to that state removes the M. Zoom and pan alone
+  are browsing and do not mark it modified.
+- Exporting **This View…** successfully removes the M and records your current
+  name in a new copy. CSV and PNG exports do not clear it. Changes made while
+  a view export is running remain marked if they were not included in that export.
+- Closing a modified imported view offers **Export Updated View…**, **Discard
+  Changes** or **Cancel**. Cancelling or failing an export keeps the tab open.
+  This also applies to Close Other Tabs, closing the app and Refresh Preview.
+  Ordinary tabs and unchanged imported views close without this prompt.
+- Replacing or clearing a file removes the imported icon, but unexported edits
+  keep their M and close protection.
 
 A `.wsiview` file is indented JSON: open it in Notepad (right-click → **Open
 with**) to read it. **Open View…** also accepts the same content saved as `.json`.
@@ -298,7 +311,7 @@ numbers. **Keyboard Help** (F1) lists the same shortcuts.
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | Ctrl+S | Save the visualization as PNG |
 | Ctrl+E | Export this view as a `.wsiview` file |
-| Ctrl+O | Open a shared view in a new tab |
+| Ctrl+O | Open a shared view |
 | F1 | Open Keyboard Help |
 
 Opacity shortcuts apply at once, without the 180 ms wait used for typed

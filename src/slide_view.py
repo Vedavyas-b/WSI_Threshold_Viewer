@@ -15,6 +15,8 @@ class SlideView(W.QGraphicsView):
         self.viewport().setObjectName('slideViewport')
         self.setFrameShape(W.QFrame.NoFrame)
         self.setBackgroundBrush(G.QColor('#e2e8f0'))
+        # Repaint the visible viewport as one frame while panning and zooming.
+        self.setViewportUpdateMode(W.QGraphicsView.FullViewportUpdate)
         self.setScene(W.QGraphicsScene(self))
         self.item = self.scene().addPixmap(G.QPixmap())
         self.overlay_item = self.scene().addPixmap(G.QPixmap())
@@ -22,6 +24,9 @@ class SlideView(W.QGraphicsView):
         # full-resolution pixmap when a second view is shown or resized.
         for item in (self.item,self.overlay_item):
             item.setShapeMode(W.QGraphicsPixmapItem.BoundingRectShape)
+            # Pixmap items select their own sampling mode; the view's painter
+            # hint alone does not enable smooth scaling for these layers.
+            item.setTransformationMode(C.Qt.SmoothTransformation)
         self.overlay_item.setZValue(1)
         self.overlay_source = None
         self.setDragMode(W.QGraphicsView.ScrollHandDrag)
