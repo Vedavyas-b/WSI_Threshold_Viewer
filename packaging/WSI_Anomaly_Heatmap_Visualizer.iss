@@ -1,6 +1,6 @@
 #define AppName "WSI Anomaly Heatmap Visualizer"
-#define AppVersion "1.3.0"
-#define AppNumericVersion "1.3.0.0"
+#define AppVersion "1.3.1"
+#define AppNumericVersion "1.3.1.0"
 #define AppPublisher "Vedavyas"
 #define AppExeName "WSI_Anomaly_Heatmap_Visualizer.exe"
 #define AppFolderName "WSI_Anomaly_Heatmap_Visualizer"
