@@ -18,6 +18,18 @@ without single-file extraction on every launch. Inno Setup packages the whole
 folder into one installer; recipients need neither Python nor the source files.
 Sharing only the inner EXE without its folder does not give a portable app.
 
+The application icon combines H&E-stained tissue, a translucent anomaly heatmap
+and a two-handle threshold slider. Keep both icon assets in sync:
+
+- `assets/app_icon.png`: the application windows, About dialog and README.
+- `assets/app_icon.ico`: the Windows EXE and setup icon; installed shortcuts and
+  the uninstaller inherit the EXE icon. It contains 16, 24, 32, 48, 64, 128 and
+  256 px frames for different Windows display sizes.
+
+Icon changes take effect in the distributed application after rebuilding both
+the application and installer. Include the updated assets in the `main` commit
+used for the release build.
+
 ## Windows prerequisites
 
 Install these once on the build computer:
