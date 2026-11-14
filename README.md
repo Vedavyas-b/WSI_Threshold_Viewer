@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/app_icon.png" width="72" alt="WSI Anomaly Heatmap Visualizer icon">
+  <img src="assets/app_icon.png" width="96" alt="H&amp;E tissue with an anomaly heatmap and a two-handle threshold slider">
 </p>
 
 <h1 align="center">WSI Anomaly Heatmap Visualizer</h1>
