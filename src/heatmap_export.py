@@ -1,0 +1,54 @@
+"""Anomaly percentage, saved visualization PNGs and settings CSV rows. No Qt."""
+import csv
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from engine import scores
+from wsi_data import MAPPING_PARAMETERS
+
+ANOMALY_CUTOFF = .25
+
+
+def anomaly_percentage(distances,labels,lower,upper):
+    """The percentage of label-0 patches scoring above the cutoff, or None without any."""
+    valid = distances[labels==0]
+    return 100*np.mean(scores(valid,lower,upper)>ANOMALY_CUTOFF) if len(valid) else None
+
+
+def threshold_label(settings):
+    """The thresholds as named in saved files, e.g. LT500_UT580, or
+    A_LT500_UT580_B_LT510_UT590 for a comparison. settings: [(lower, upper), ...]."""
+    parts = [f'LT{lower:g}_UT{upper:g}' for lower,upper in settings]
+    if len(parts) == 1:
+        return parts[0]
+    return '_'.join(f'{name}_{part}' for name,part in zip('AB',parts))
+
+
+def save_visualization(path,image):
+    """Write the visualization as a plain PNG, without metadata."""
+    Image.fromarray(image).save(path,format='PNG')
+
+
+def unique_path(path):
+    """path, or the first free name_1, name_2, ... beside it, so nothing is overwritten."""
+    path = Path(path)
+    candidate,number = path,1
+    while candidate.exists():
+        candidate = path.with_name(f'{path.stem}_{number}{path.suffix}')
+        number += 1
+    return candidate
+
+
+def settings_row(paths,setting,lower,upper,opacity):
+    """One row of the settings CSV: a WSI's inputs and one threshold setting."""
+    return dict(base=paths['base'],mask=paths['mask'],mapping=paths['csv'],setting=setting,
+                LT=lower,UT=upper,cutoff=ANOMALY_CUTOFF,opacity=opacity,**MAPPING_PARAMETERS)
+
+
+def write_settings_csv(path,rows):
+    with open(path,'w',newline='',encoding='utf-8') as handle:
+        writer = csv.DictWriter(handle,fieldnames=rows[0].keys())
+        writer.writeheader()
+        writer.writerows(rows)

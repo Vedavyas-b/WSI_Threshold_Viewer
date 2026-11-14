@@ -24,7 +24,7 @@ for /f "delims=" %%v in ('"%PYTHON%" --version 2^>^&1') do echo [%date% %time%] 
 echo [%date% %time%] Starting viewer...
 echo [%date% %time%] Keep this window open while the viewer is running.
 
-"%PYTHON%" viewer.py
+"%PYTHON%" app.py
 set "EXIT_CODE=%errorlevel%"
 
 if "%EXIT_CODE%"=="0" (

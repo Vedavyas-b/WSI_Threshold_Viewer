@@ -63,7 +63,10 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5, progr
                 if not math.isfinite(d) or not math.isfinite(label) or min(x,y) < 0:
                     raise ValueError('non-finite value or negative coordinate')
             except Exception as exc:
-                parse_error = ValueError(f'Invalid CSV row {line}: {exc}')
+                # The exact cause stays in the log (as __cause__ in the traceback).
+                parse_error = ValueError(f'Row {line} of the mapping CSV could not be read. Each row needs a patch '
+                                         f'name in Imgs and numbers in distance and {label_column}; check that row '
+                                         'or export the CSV again.')
                 parse_error.__cause__ = exc
                 break
             grid_y.append(y)
@@ -127,12 +130,31 @@ def scores(values, lower, upper):
     return np.clip((values-lower)/(upper-lower),0,1)
 
 
-def render(base, mask, distance, blur, lower, upper, opacity):
-    # Render full-size slide thumbnails without NumPy's costly boolean-indexed
-    # RGB blending.  Keeping one reusable floating-point work array and using
-    # OpenCV for blending/copying substantially reduces both time and peak RAM.
+def render(base, mask, distance, blur, lower, upper, opacity, progress=None):
+    """The heatmap over the base image inside the tissue mask.
+
+    The slide is rendered in horizontal bands so progress can be reported
+    (fraction done, 0 to 1). Every step works pixel by pixel, so the result is
+    identical to rendering the whole slide at once.
+    """
     if upper < lower:
         raise ValueError('Upper threshold must be at least the lower threshold.')
+    result = base.copy()
+    height = distance.shape[0]
+    step = max(64, math.ceil(height/40))
+    for top in range(0, height, step):
+        rows = slice(top, min(top+step, height))
+        result[rows] = _render_rows(result[rows], base[rows], mask[rows], distance[rows], blur[rows],
+                                    lower, upper, opacity)
+        if progress is not None:
+            progress(rows.stop/height)
+    return result
+
+
+def _render_rows(result, base, mask, distance, blur, lower, upper, opacity):
+    # Render without NumPy's costly boolean-indexed RGB blending. Keeping one
+    # reusable floating-point work array and using OpenCV for blending/copying
+    # substantially reduces both time and peak RAM.
     if upper == lower:
         colour_values = (distance >= upper).astype(np.uint8)
         colour_values *= 255
@@ -144,7 +166,5 @@ def render(base, mask, distance, blur, lower, upper, opacity):
     heat = cv2.applyColorMap(colour_values, cv2.COLORMAP_JET)
     heat[blur] = (127,127,127)
     heat = cv2.cvtColor(heat, cv2.COLOR_BGR2RGB)
-    result = base.copy()
     blended = cv2.addWeighted(base, 1-opacity, heat, opacity, 0)
-    cv2.copyTo(blended, mask, result)
-    return result
+    return cv2.copyTo(blended, mask, result)

@@ -4,8 +4,9 @@ from pathlib import Path
 project_root = Path(SPECPATH).parent
 
 a = Analysis(
-    [str(project_root/'viewer.py')],
-    pathex=[str(project_root)],
+    [str(project_root/'app.py')],
+    # app.py imports its modules from src/ by name.
+    pathex=[str(project_root),str(project_root/'src')],
     binaries=[],
     datas=[(str(project_root/'assets'/'app_icon.png'),'assets')],
     hiddenimports=[],
