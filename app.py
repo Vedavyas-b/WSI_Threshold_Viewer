@@ -408,9 +408,9 @@ class Window(W.QMainWindow):
     def user_name(self):
         return clean_name(app_settings().value('user/name','') or '')
 
-    def edit_name(self,later_label='Cancel'):
+    def edit_name(self):
         """Ask for the name recorded in exports; returns the saved name, or '' when skipped."""
-        dialog = NameDialog(self,self.user_name(),later_label)
+        dialog = NameDialog(self,self.user_name())
         dialog.exec()
         name = dialog.name() if dialog.choice == 'Save' else ''
         dialog.deleteLater()
@@ -419,15 +419,8 @@ class Window(W.QMainWindow):
             LOG.info('Name for exports saved')
         return name
 
-    def ask_name_once(self):
-        """On the first launch only: ask for the name. Later skips; exports ask again."""
-        settings = app_settings()
-        if self.user_name() or settings.value('user/asked',False,type=bool):
-            return
-        settings.setValue('user/asked',True)
-        self.edit_name('Later')
-
     def require_name(self):
+        """Ask at the first export only; reuse the name on later exports."""
         return self.user_name() or self.edit_name()
 
     # ----- shared views
@@ -729,7 +722,6 @@ if __name__=='__main__':
         LOG.log(NOTE,'Another window is still closing; files opened meanwhile start a new window')
     instance.files_received.connect(window.receive_files)
     show_preview_window(window,preview_options.preview_geometry)
-    C.QTimer.singleShot(0,window.ask_name_once)
     if files:
         C.QTimer.singleShot(0,lambda:window.open_views(files))
     elif is_dev_preview():

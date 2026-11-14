@@ -14,10 +14,11 @@ the same image fits the same way on every launch. Settings are kept while tabs
 are open; they are not restored after a restart. To keep or pass on a view, export
 it as a [shared view](#share-a-view).
 
-**Your name.** On first launch the app asks for your name, which it adds to the
+**Your name.** At your first view or CSV export the app asks for your name, which it adds to the
 views and settings you export so others can see who shared them. It is saved on
 this computer for your Windows account, kept across updates and reinstalls, and
-asked only once. Choose **Later** to skip it; the first export then asks. Change it
+reused for later exports. **Cancel** stops that export; you can keep viewing and
+opening shared views without entering a name. Change it
 with **Edit Your Name…** in **About**.
 
 ## Tabs

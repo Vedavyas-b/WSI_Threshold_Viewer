@@ -223,10 +223,10 @@ def ask(parent,kind,window_title,title,message,buttons,details=None,details_head
 class NameDialog(MessageDialog):
     """Asks for the user's name, which is recorded in the views and settings they export.
 
-    name() gives the cleaned name after Save. later_label names the other button:
-    Later on first launch, Cancel when changing the name or before an export.
+    name() gives the cleaned name after Save. Cancel stops the export or leaves
+    the existing name unchanged when editing from About.
     """
-    def __init__(self,parent,name='',later_label='Later'):
+    def __init__(self,parent,name=''):
         field = W.QLineEdit(name)
         field.setObjectName('nameField')
         field.setPlaceholderText('Your name')
@@ -235,10 +235,10 @@ class NameDialog(MessageDialog):
         field.setPalette(palette)
         field.setMaxLength(MAX_NAME_LENGTH)
         field.setAccessibleName('Your name')
-        super().__init__(parent,'info','Your Name','What Is Your Name?',
+        super().__init__(parent,'info','Your Name','Name to Include in Exports',
                          'It is saved on this computer and added to the views and settings you export, '
                          'so others can see who shared them. You can change it in About.',
-                         buttons=('Save',later_label),extra=field)
+                         buttons=('Save','Cancel'),extra=field)
         self.field = field
         field.textChanged.connect(lambda text:self.ok.setEnabled(bool(clean_name(text))))
         self.ok.setEnabled(bool(clean_name(name)))
