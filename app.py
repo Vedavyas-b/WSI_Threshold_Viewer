@@ -28,7 +28,7 @@ EXPORT_LOG = logging.getLogger('app.export')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.2.0-dev.5'
+APP_VERSION = '1.2.1-dev.1'
 APP_AUTHOR = 'Vedavyas'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
