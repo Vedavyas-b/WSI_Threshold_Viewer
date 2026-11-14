@@ -1,0 +1,68 @@
+# Testing and Validation
+
+[Overview](../README.md) · [User Guide](USER_GUIDE.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Build and Release](BUILD_AND_RELEASE.md)
+
+Use these repeatable checks when reviewing a change or preparing an installer.
+They describe expected behavior rather than a log of past test runs.
+
+## Automated tests
+
+The test suite lives in `tests/`, which is kept locally and is not part of the
+repository. Run it on Windows from the project root:
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_zoom_fit tests.test_controls tests.test_logging_export -v
+```
+
+| Module | Covers |
+| --- | --- |
+| `test_zoom_fit` | Default window size, Fit, typed zoom and Compare views sharing the fit |
+| `test_controls` | Build Heatmap availability, shortcuts, tabs, Compare, saving PNGs, captions, the sidebar and dialogs |
+| `test_logging_export` | Log files, crash logging, progress reporting and the settings CSV |
+
+Set `WSI_TEST_HIDE=1` to run the windows off screen. The tests never start a real
+render from their small sample heatmaps and never wait for a click.
+
+To look at every warning and notice dialog one after another, run:
+
+```powershell
+.venv\Scripts\python.exe tests\show_dialogs.py
+```
+
+## Review checks
+
+Load a matching base image, tissue mask and mapping CSV, then check:
+
+| Check | Expected result |
+| --- | --- |
+| Load a tissue mask from another WSI | Rejected with **WSI Names Do Not Match**; the existing inputs stay |
+| Enter both thresholds and press Enter | The heatmap builds and focus returns to the image |
+| Enter an upper threshold below the lower one | No heatmap is drawn for it; the Results panel explains why |
+| Change a threshold, then export at once | The CSV holds the thresholds of the heatmap on screen, and the confirmation says a heatmap does not show its latest thresholds yet |
+| Save a PNG twice | The second file gets `_1`; both carry the WSI name and thresholds in their caption |
+| Turn on Compare, click **Use the Same WSI as Left** | The right shows the same WSI with empty thresholds; zoom and pan are linked |
+| Clear the left side in Compare with another WSI on the right | **Use the Same WSI as Right** appears; clicking it keeps the right's thresholds and heatmap |
+| Compare two WSIs with long names | The tab reads like `11a639ce…160216 vs 6e3c923e…143918`; the tooltip lists both full names |
+| Close the app while a WSI is processing | A **Please Wait** notice; the app stays open |
+
+## Windows installation and upgrade
+
+On a Windows computer, with the built installer:
+
+1. Install it. Setup needs no administrator rights and offers a desktop shortcut.
+2. Open the app from the Start menu. **About** shows the stable version and no
+   version tag appears beside the title; **Refresh Preview** is absent.
+3. Load a sample WSI, build a heatmap, save a PNG and export the settings CSV.
+4. Open **About → Open Log Folder**: `wsi_viewer.log` lists those steps.
+5. Install the same or a newer version over it: setup upgrades in place.
+6. Uninstall from Windows Settings: program files and shortcuts are removed.
+
+## Known limits
+
+- Raw SVS slides are not read; use a PNG, JPEG or TIFF base image.
+- The WSI name check compares filenames, not image contents, and matching
+  dimensions do not prove two files belong to one slide.
+- A CSV alone cannot establish its coordinate scale; the fixed mapping settings
+  (patch 224, stride 112, magnifications 40 and 2.5) are assumed.
+- Large slides can use a lot of memory, especially with several tabs open.
+- Settings are kept only while tabs are open; nothing is restored after restart.
