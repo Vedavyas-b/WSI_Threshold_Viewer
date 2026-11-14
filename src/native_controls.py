@@ -2,6 +2,41 @@
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 
+class ToolbarMenu(W.QMenu):
+    """A softly opening popup aligned below its toolbar button."""
+    def __init__(self,button,parent=None):
+        super().__init__(parent)
+        self.anchor_button = button
+        self.fade = C.QPropertyAnimation(self,b'windowOpacity',self)
+        self.fade.setDuration(140)
+        self.fade.setStartValue(0.)
+        self.fade.setEndValue(1.)
+        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+
+    def showEvent(self,event):
+        self.fade.stop()
+        self.setWindowOpacity(0.)
+        super().showEvent(event)
+        button = self.anchor_button
+        position = button.mapToGlobal(C.QPoint(0,button.height()+6))
+        screen = button.screen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            position.setX(max(available.left(),min(position.x(),available.right()-self.width()+1)))
+            if position.y()+self.height() > available.bottom()+1:
+                position.setY(button.mapToGlobal(C.QPoint(0,-self.height()-6)).y())
+            position.setY(max(available.top(),position.y()))
+        self.move(position)
+        self.fade.start()
+
+    def hideEvent(self,event):
+        # Closing or choosing an item during the fade must not leave a running
+        # animation or a partially transparent menu on the next opening.
+        self.fade.stop()
+        super().hideEvent(event)
+        self.setWindowOpacity(1.)
+
+
 class ToggleSwitch(W.QCheckBox):
     """A styled switch retaining QCheckBox signals and keyboard accessibility."""
     def __init__(self,text):

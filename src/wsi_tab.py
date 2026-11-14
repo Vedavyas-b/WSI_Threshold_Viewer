@@ -9,6 +9,7 @@ import itertools
 import logging
 import os
 import traceback
+from datetime import datetime
 from html import escape
 from pathlib import Path
 
@@ -33,6 +34,7 @@ LOAD_LOG = logging.getLogger('app.load')
 BUILD_LOG = logging.getLogger('app.build')
 RENDER_LOG = logging.getLogger('app.render')
 SAVE_LOG = logging.getLogger('app.save')
+IMPORT_LOG = logging.getLogger('app.import')
 
 
 PANE_NAMES = ('left','right')
@@ -148,6 +150,11 @@ class WsiTab(W.QWidget):
         self.cache_key_a = self.cache_key_b = None
         self.view_b_source = None
         self.syncing_views = False
+        # A view opened from a .wsiview file: where it came from, and whether it was
+        # edited since. importing holds the view while it is still being opened.
+        self.imported = None
+        self.import_changed = False
+        self.importing = None
         layout = W.QHBoxLayout(self)
         layout.setContentsMargins(0,4,0,0)
         layout.setSpacing(16)
@@ -298,6 +305,11 @@ class WsiTab(W.QWidget):
         for control in (self.build_button,self.fit_button,self.show_overlay,self.compare,
                         self.same_thresholds,self.link_views):
             control.clicked.connect(self.focus_image)
+        # Any settings change marks an imported view as changed since import.
+        for field in (self.lower,self.upper,self.lower_b,self.upper_b,self.opacity):
+            field.valueChanged.connect(self.note_change)
+        for switch in (self.show_overlay,self.compare,self.same_thresholds,self.link_views):
+            switch.toggled.connect(self.note_change)
         self.update_inputs()
         self.update_controls()
 
@@ -826,6 +838,7 @@ class WsiTab(W.QWidget):
     def clear_right(self):
         if self.busy:
             return
+        self.drop_import_mark()
         self.set_right(None)
         self.update_results_if_ready()
         self.focus_image()
@@ -835,6 +848,7 @@ class WsiTab(W.QWidget):
         same WSI is cleared too; another WSI on the right stays."""
         if self.busy:
             return
+        self.drop_import_mark()
         if self.slides[1] is self.slides[0]:
             self.set_right(None)
         self.slides[0] = Slide()
@@ -980,14 +994,24 @@ class WsiTab(W.QWidget):
             return
         text = self.wsi_name() or 'New WSI'
         comparing = self.comparing()
-        if self.window.tabs.tabText(index) != text or getattr(self,'tab_shows_compare',None) != comparing:
-            # Setting the text also resizes the tab for its Compare icon.
-            self.tab_shows_compare = comparing
+        names = text.split(COMPARE_JOIN)
+        # Two WSIs: each full name on its own line, so the shortened tab loses nothing.
+        lines = [f'Left: {names[0]}',f'Right: {names[1]}'] if len(names) == 2 else [text]
+        if comparing:
+            lines.append('Comparing')
+        if self.imported:
+            lines.append(f'Imported from {self.imported["file"]}, shared by {self.imported["by"]}'
+                         + (f' on {self.imported["day"]}' if self.imported['day'] else ''))
+            if self.import_changed:
+                lines.append('Changed since import')
+        tooltip = '\n'.join(lines)
+        marks = (comparing,bool(self.imported))
+        if (self.window.tabs.tabText(index) != text or getattr(self,'tab_marks',None) != marks
+                or self.window.tabs.tabToolTip(index) != tooltip):
+            # Setting the text also resizes the tab for its Compare and imported icons.
+            self.tab_marks = marks
             self.window.tabs.setTabText(index,text)
-            names = text.split(COMPARE_JOIN)
-            # Two WSIs: each full name on its own line, so the shortened tab loses nothing.
-            tooltip = f'Left: {names[0]}\nRight: {names[1]}' if len(names) == 2 else text
-            self.window.tabs.setTabToolTip(index,tooltip + ('\nComparing' if comparing else ''))
+            self.window.tabs.setTabToolTip(index,tooltip)
             self.window.tabs.tabBar().update_buttons()
 
     def set_tab_name(self,base_path=None):
@@ -1003,8 +1027,8 @@ class WsiTab(W.QWidget):
                            for pane,slide in enumerate(self.slides) if slide.paths)
 
     def heatmap_settings(self):
-        """(setting, paths, lower, upper, opacity) for each image showing a heatmap: A, and
-        B in Compare.
+        """(setting, paths, lower, upper, opacity, slide) for each image showing a heatmap:
+        A, and B in Compare.
 
         The values are those the shown heatmap was rendered with (kept in its cache key),
         not the fields: after a change the fields may hold newer, or not yet valid, values
@@ -1017,12 +1041,197 @@ class WsiTab(W.QWidget):
         for name,slide,overlay,key in shown:
             if overlay is not None and key is not None:
                 *_,lower,upper,opacity = key
-                rows.append((name,slide.paths,lower,upper,opacity))
+                rows.append((name,slide.paths,lower,upper,opacity,slide))
         return rows
 
     def heatmap_up_to_date(self):
         """Whether the shown heatmaps already use the current fields (nothing waiting to render)."""
         return not self.busy and not self.timer.isActive() and self.overlay_revision == self.revision
+
+    # ----- shared views
+
+    def view_problem(self):
+        """Why this tab cannot be exported as a view yet, or None when it can."""
+        for pane in ((0,1) if self.comparing() else (0,)):
+            slide = self.slides[pane]
+            where = self.where(pane)
+            if slide is None or not slide.complete():
+                return 'Load the base image, tissue mask and mapping CSV' + where + ' first.'
+            if slide.distance is None:
+                return 'Wait until the distance map' + where + ' is built.'
+            lower,upper = (field.value() for field in self.threshold_fields(pane))
+            if lower is None or upper is None:
+                return 'Enter the lower and upper thresholds' + where + '.'
+            if upper < lower:
+                return 'The upper threshold must be at least the lower threshold' + where + '.'
+        return None
+
+    def view_state(self):
+        """This tab as a shared view, without the file entries (the window adds those in the
+        background): mode, settings, navigation and results. Typed values are committed
+        first; ValueError says what is still missing."""
+        for field in (self.lower,self.upper,self.lower_b,self.upper_b):
+            field.commit()
+        self.opacity.interpretText()
+        problem = self.view_problem()
+        if problem:
+            raise ValueError(problem)
+        compare = self.comparing()
+        panes = []
+        for pane in ((0,1) if compare else (0,)):
+            slide = self.slides[pane]
+            lower,upper = (field.value() for field in self.threshold_fields(pane))
+            percent = self.anomaly_percentage(lower,upper,slide)
+            panes.append({'side':PANE_NAMES[pane],'paths':dict(slide.paths),
+                          'thresholds':{'lower':lower,'upper':upper},
+                          'view':self.navigation(self.view if pane == 0 else self.view_b),
+                          'results':{'anomaly_percent':None if percent is None else round(float(percent),4),
+                                     'nonoverlapping_patches':int(slide.nonoverlapping_patches)}})
+        state = {'mode':'compare' if compare else 'single',
+                 'active_pane':'right' if compare and self.active_view is self.view_b else 'left',
+                 'display':{'opacity':round(float(self.opacity.value()),4),
+                            'show_overlay':self.show_overlay.isChecked()},
+                 'panes':panes}
+        if compare:
+            state['comparison'] = {'link_zoom_and_pan':self.link_views.isChecked(),
+                                   'same_thresholds':self.uses_same_thresholds()}
+        return state
+
+    @staticmethod
+    def navigation(view):
+        """Fit, or the zoom and the image point at the centre as fractions of the image."""
+        rect = view.item.boundingRect()
+        center = view.mapToScene(view.viewport().rect().center())
+        fraction = lambda value,size:round(min(max(value/size,0.),1.),6) if size else .5
+        return {'fit':bool(view.auto_fit),
+                'zoom_percent':round(min(max(view.transform().m11()*100,.1),10000.),4),
+                'center':[fraction(center.x(),rect.width()),fraction(center.y(),rect.height())]}
+
+    @staticmethod
+    def restore_navigation(view,navigation):
+        rect = view.item.boundingRect()
+        if rect.isEmpty():
+            return
+        if navigation['fit']:
+            view.fit()
+            return
+        view.zoom_point = None
+        view.set_zoom_percentage(navigation['zoom_percent'])
+        x,y = navigation['center']
+        view.centerOn(C.QPointF(x*rect.width(),y*rect.height()))
+
+    def start_import(self,data,paths,source,warnings=()):
+        """Open a shared view in this new tab. paths: for each pane, its local input paths.
+        The images load in the background, then the distance maps build and the heatmaps
+        render; finish_import restores the navigation and checks the results."""
+        when = data.get('exported_at') or ''
+        try:
+            day = datetime.fromisoformat(when.replace('Z','+00:00')).astimezone().strftime('%d %b %Y').lstrip('0')
+        except ValueError:
+            day = ''
+        self.imported = {'file':Path(source).name,'by':data['exported_by'],'day':day}
+        self.import_changed = False
+        same = len(paths) == 2 and all(same_file(paths[0][key],paths[1][key]) for key in INPUT_NAMES)
+        unique = paths[:1] if same else paths
+        self.importing = {'data':data,'warnings':list(warnings),'unique':unique,'same':same}
+        self.sidebar.setEnabled(False)   # settings stay as shared until the view is ready
+        IMPORT_LOG.info('Opening shared view by %s\n%s\n%s',data['exported_by'],source,
+                        '\n'.join(f'{INPUT_NAMES[key]}: {files[key]}' for files in unique for key in INPUT_NAMES))
+        def read_inputs():
+            images = []
+            for files in unique:
+                validate_slide_names(files)
+                validate_mapping_csv(files['csv'])
+                base,mask = read_image(files['base'],'RGB'),read_image(files['mask'],'L')
+                if base.shape[:2] != mask.shape:
+                    raise ValueError('Base image and tissue mask dimensions must match. Use the base image at mask magnification.')
+                images.append((base,mask))
+            return images
+        self.update_tab_name()
+        self.run(read_inputs,self.import_loaded,'Opening shared view',IMPORT_LOG)
+
+    def import_loaded(self,images):
+        self.finish_processing()
+        self.busy = False
+        importing = self.importing
+        data,unique = importing['data'],importing['unique']
+        left = self.slides[0]
+        left.paths = dict(unique[0])
+        left.base,left.mask = images[0]
+        compare = data['mode'] == 'compare'
+        if compare:
+            self.compare.setChecked(True)
+            if importing['same']:
+                self.set_right(left)
+            else:
+                right = Slide()
+                right.paths = dict(unique[1])
+                right.base,right.mask = images[1]
+                self.set_right(right)
+        panes,display = data['panes'],data['display']
+        self.lower.setValue(panes[0]['thresholds']['lower'])
+        self.upper.setValue(panes[0]['thresholds']['upper'])
+        if compare:
+            comparison = data['comparison']
+            self.same_thresholds.setChecked(comparison['same_thresholds'] and self.right_is_other_wsi())
+            if not self.uses_same_thresholds():
+                self.lower_b.setValue(panes[1]['thresholds']['lower'])
+                self.upper_b.setValue(panes[1]['thresholds']['upper'])
+            self.link_views.setChecked(comparison['link_zoom_and_pan'])
+        self.opacity.setValue(display['opacity'])
+        self.applied_opacity = self.opacity.value()
+        self.show_overlay.setChecked(display['show_overlay'])
+        self.invalidate()
+        self.display_base(True)
+        self.update_inputs()
+        self.build()
+
+    def import_ready(self):
+        compare = self.importing['data']['mode'] == 'compare'
+        return (not self.busy and not self.build_queue and not self.timer.isActive()
+                and self.overlay_revision == self.revision and self.overlay_composite is not None
+                and (not compare or self.overlay_b is not None))
+
+    def finish_import(self):
+        """The shared view is rebuilt: restore its navigation, compare its results."""
+        importing,self.importing = self.importing,None
+        data,warnings = importing['data'],importing['warnings']
+        self.sidebar.setEnabled(True)
+        for pane,shared in enumerate(data['panes']):
+            recorded = (shared.get('results') or {}).get('anomaly_percent')
+            lower,upper = (field.value() for field in self.threshold_fields(pane))
+            now = self.anomaly_percentage(lower,upper,self.slides[pane])
+            if isinstance(recorded,(int,float)) and now is not None and abs(recorded-now) >= .005:
+                side = PANE_NAMES[pane].capitalize() + ' image: ' if len(data['panes']) == 2 else ''
+                warnings.append(f'{side}shared {recorded:.2f}%, now {now:.2f}%. A file may have changed.')
+        def restore():
+            # Restore each side by itself: linked navigation would let one overwrite the other.
+            self.syncing_views = True
+            try:
+                for shared,view in zip(data['panes'],(self.view,self.view_b)):
+                    self.restore_navigation(view,shared['view'])
+            finally:
+                self.syncing_views = False
+            self.set_active_view(self.view_b if data['active_pane'] == 'right' else self.view)
+            self.sync_zoom_percentage(self.active_view.transform().m11()*100)
+        # After the layout has settled, so the views have their final size.
+        C.QTimer.singleShot(0,self,restore)
+        IMPORT_LOG.info('Shared view opened' + ('' if not warnings else '\n' + '\n'.join(warnings)))
+        self.update_tab_name()
+        self.update_controls()
+        self.window.view_opened(self,warnings)
+
+    def note_change(self,*args):
+        if self.imported and not self.importing and not self.import_changed:
+            self.import_changed = True
+            self.update_tab_name()
+
+    def drop_import_mark(self):
+        """Replacing or clearing an input makes an imported view an ordinary tab."""
+        if self.imported:
+            self.imported = None
+            self.import_changed = False
+            self.update_tab_name()
 
     # ----- loading
 
@@ -1099,6 +1308,7 @@ class WsiTab(W.QWidget):
         self.apply_input(*self.pending_input,array)
 
     def apply_input(self,pane,key,path,stale,array=None):
+        self.drop_import_mark()
         slide = self.own_slide(pane)
         side = f' for the {PANE_NAMES[pane]} image' if pane else ''
         if array is not None:
@@ -1200,9 +1410,14 @@ class WsiTab(W.QWidget):
         self.finish_processing()
         summary = message.split('\n\n',1)[0]
         self.set_status(summary,message)
+        importing,self.importing = self.importing,None
         dialog = ErrorDialog(self,message)
         dialog.exec()
         dialog.deleteLater()
+        if importing:
+            # An incomplete shared view is removed; the other tabs are untouched.
+            IMPORT_LOG.log(NOTE,'Removed the tab of the shared view that could not be opened')
+            self.window.discard_tab(self)
 
     def build(self,slide=None):
         """Reconstruct distance maps: slide's, or (from the button) those still missing on
@@ -1434,6 +1649,8 @@ class WsiTab(W.QWidget):
         self.composite = self.overlay_composite if self.show_overlay.isChecked() else self.base
         self.update_results()
         self.update_controls()
+        if self.importing and self.import_ready():
+            self.finish_import()
 
     # ----- saving
 
@@ -1511,6 +1728,20 @@ def draw_compare(painter,left,middle):
         painter.drawRoundedRect(C.QRectF(x,middle-5,5.6,10),1.4,1.4)
 
 
+def draw_imported(painter,left,middle):
+    """An arrow down into a tray, in teal: the tab shows a view opened from a file."""
+    painter.save()
+    pen = G.QPen(G.QColor('#0f7e87'),1.4,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(C.Qt.NoBrush)
+    x = left + 6.5
+    painter.drawLine(C.QPointF(x,middle-6),C.QPointF(x,middle+1.5))
+    painter.drawPolyline(G.QPolygonF([C.QPointF(x-3,middle-1.5),C.QPointF(x,middle+1.5),C.QPointF(x+3,middle-1.5)]))
+    painter.drawPolyline(G.QPolygonF([C.QPointF(left+1,middle+2),C.QPointF(left+1,middle+5.5),
+                                      C.QPointF(left+12,middle+5.5),C.QPointF(left+12,middle+2)]))
+    painter.restore()
+
+
 def draw_copy(painter):
     # Two overlapping sheets: the back one as an outline corner, the front one whole.
     back = G.QPainterPath(C.QPointF(3.5,10.5))
@@ -1529,13 +1760,26 @@ class FadingButton(W.QToolButton):
     def __init__(self,parent):
         super().__init__(parent)
         self.shown = False
-        self.opacity = W.QGraphicsOpacityEffect(self)
-        self.opacity.setOpacity(0.0)
-        self.setGraphicsEffect(self.opacity)
-        self.fade = C.QPropertyAnimation(self.opacity,b'opacity',self)
+        # Paint only the button itself with alpha. A graphics opacity effect
+        # caches a rectangular background, which can cover the custom tab title
+        # with stale pixels when selection changes during a fade.
+        self.fade_opacity = 0.
+        self.fade = C.QVariantAnimation(self)
         self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.valueChanged.connect(self.set_fade_opacity)
         self.fade.finished.connect(self.fade_finished)
         self.hide()
+
+    def set_fade_opacity(self,value):
+        self.fade_opacity = float(value)
+        self.update()
+
+    def paintEvent(self,event):
+        painter = W.QStylePainter(self)
+        painter.setOpacity(self.fade_opacity)
+        option = W.QStyleOptionToolButton()
+        self.initStyleOption(option)
+        painter.drawComplexControl(W.QStyle.CC_ToolButton,option)
 
     def set_shown(self,shown):
         if shown == self.shown:
@@ -1545,7 +1789,7 @@ class FadingButton(W.QToolButton):
         if shown:
             self.show()
         # Start from the current opacity, so reversing midway does not jump.
-        self.fade.setStartValue(self.opacity.opacity())
+        self.fade.setStartValue(self.fade_opacity)
         self.fade.setEndValue(1.0 if shown else 0.0)
         self.fade.setDuration(self.FADE_IN_MS if shown else self.FADE_OUT_MS)
         self.fade.start()
@@ -1583,14 +1827,16 @@ def elide_tab_name(metrics,text,width):
 
 
 class WsiTabBar(W.QTabBar):
-    """WSI tabs: a status dot, the WSI name, and copy and close buttons.
+    """WSI tabs: a status dot, an imported mark, the WSI name, and copy and close buttons.
 
     A click only switches tabs. The copy button shows on the hovered tab once
-    its base image is loaded, and the close button on the current tab.
+    its base image is loaded. The close button stays on the current tab and
+    fades in on hovered inactive tabs.
     Right-click offers copying and closing.
     """
-    DOT_SPACE = 15       # room for the status dot before the name
-    COMPARE_SPACE = 19   # room for the Compare icon before the name
+    DOT_SPACE = 19       # room for the status dot before the name
+    IMPORT_SPACE = 22    # room for the imported icon before the name
+    COMPARE_SPACE = 23   # room for the Compare icon before the name
 
     def __init__(self,window):
         super().__init__()
@@ -1605,14 +1851,13 @@ class WsiTabBar(W.QTabBar):
     def add_buttons(self,index,tab):
         """Copy and close buttons on the right of a tab; every tab reserves the same space."""
         slot = W.QWidget(self)
-        slot.setFixedSize(58,22)
+        slot.setFixedSize(60,22)
         layout = W.QHBoxLayout(slot)
-        layout.setContentsMargins(0,0,12,0)
-        layout.setSpacing(2)
+        layout.setContentsMargins(0,0,8,0)
+        layout.setSpacing(8)
         copy = self.tab_button(slot,'tabCopy','Copy WSI name',line_icon(draw_copy),FadingButton)
-        copy.fade.valueChanged.connect(lambda value:self.update())   # the name fades with it
         copy.clicked.connect(lambda checked=False,t=tab:self.window.copy_tab_name(self.window.tabs.indexOf(t)))
-        close = self.tab_button(slot,'tabClose','Close tab',line_icon(draw_close))
+        close = self.tab_button(slot,'tabClose','Close tab',line_icon(draw_close),FadingButton)
         close.clicked.connect(lambda checked=False,t=tab:self.window.close_tab(self.window.tabs.indexOf(t)))
         layout.addWidget(copy)
         layout.addWidget(close)
@@ -1641,7 +1886,8 @@ class WsiTabBar(W.QTabBar):
             if slot is None or tab is None:
                 continue
             slot.findChild(W.QToolButton,'tabCopy').set_shown(index == self.hovered_tab and tab.wsi_name() is not None)
-            slot.findChild(W.QToolButton,'tabClose').setVisible(index == self.currentIndex())
+            slot.findChild(W.QToolButton,'tabClose').set_shown(
+                index == self.currentIndex() or index == self.hovered_tab)
 
     def set_hovered(self,index):
         if index != self.hovered_tab:
@@ -1702,10 +1948,25 @@ class WsiTabBar(W.QTabBar):
         tab = self.window.tabs.widget(index)
         return tab is not None and tab.comparing()
 
+    def imported(self,index):
+        tab = self.window.tabs.widget(index)
+        return tab is not None and bool(tab.imported)
+
     def tabSizeHint(self,index):
         size = super().tabSizeHint(index)
-        size.setWidth(size.width()+self.DOT_SPACE+(self.COMPARE_SPACE if self.comparing(index) else 0))
+        size.setWidth(size.width()+self.DOT_SPACE+(self.IMPORT_SPACE if self.imported(index) else 0)
+                      +(self.COMPARE_SPACE if self.comparing(index) else 0))
         return size
+
+    def tab_text_rect(self,index):
+        """A stable title area that never extends beneath either tab button."""
+        rect = self.tabRect(index).adjusted(14,0,-14,0)
+        slot = self.tabButton(index,W.QTabBar.RightSide)
+        if slot is not None:
+            # Use the reserved width, not child positions that Qt can update
+            # later when selecting a tab or showing a fading button.
+            rect.setRight(rect.right()-slot.width())
+        return rect
 
     def paintEvent(self,event):
         painter = W.QStylePainter(self)
@@ -1714,54 +1975,26 @@ class WsiTabBar(W.QTabBar):
             option = W.QStyleOptionTab()
             self.initStyleOption(option,index)
             painter.drawControl(W.QStyle.CE_TabBarTabShape,option)
+            painter.save()
+            painter.setClipRect(self.tabRect(index),C.Qt.IntersectClip)
             # Keep names left-aligned independently of their length or selection.
-            text_rect = self.tabRect(index).adjusted(14,0,-14,0)
-            slot = self.tabButton(index,W.QTabBar.RightSide)
-            copy = close = None
-            if slot is not None:
-                copy = slot.findChild(W.QToolButton,'tabCopy')
-                close = slot.findChild(W.QToolButton,'tabClose')
-                # The name may run under the copy button's place; it is hidden until hover.
-                left = slot.geometry().left()
-                text_rect.setRight(left+close.x()-6 if close.isVisible() else left+close.x()+close.width()-6)
+            text_rect = self.tab_text_rect(index)
             color = self.status_color(index)
             if color is not None:
                 painter.setPen(C.Qt.NoPen)
                 painter.setBrush(G.QColor(color))
                 painter.drawEllipse(C.QPointF(text_rect.left()+4,text_rect.center().y()+1),3.5,3.5)
                 text_rect.setLeft(text_rect.left()+self.DOT_SPACE)
+            if self.imported(index):
+                draw_imported(painter,text_rect.left(),text_rect.center().y())
+                text_rect.setLeft(text_rect.left()+self.IMPORT_SPACE)
             if self.comparing(index):
                 draw_compare(painter,text_rect.left(),text_rect.center().y()+1)
                 text_rect.setLeft(text_rect.left()+self.COMPARE_SPACE)
-            text = elide_tab_name(self.fontMetrics(),self.tabText(index),text_rect.width())
+            text = elide_tab_name(self.fontMetrics(),self.tabText(index),max(0,text_rect.width()))
             color = G.QColor('#1d2939' if index == self.currentIndex() else '#64748b')
-            shown = copy.opacity.opacity() if copy is not None and copy.isVisible() else 0
-            if shown <= 0:
-                painter.setPen(color)
-                painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,text)
-            else:
-                fade_end = slot.geometry().left()+copy.x()
-                painter.drawImage(text_rect.topLeft(),self.fading_text(text,color,text_rect,fade_end,shown))
+            painter.setClipRect(text_rect,C.Qt.IntersectClip)
+            painter.setPen(color)
+            painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,text)
+            painter.restore()
         painter.end()
-
-    def fading_text(self,text,color,rect,fade_end,amount):
-        """The tab name as an image whose end fades out (by amount, 0 to 1) towards
-        fade_end, where the copy button fades in, like a browser tab title. Fading the
-        text itself, not painting over it, works on every tab background."""
-        ratio = self.devicePixelRatioF()
-        image = G.QImage(round(rect.width()*ratio),round(rect.height()*ratio),G.QImage.Format_ARGB32_Premultiplied)
-        image.setDevicePixelRatio(ratio)
-        image.fill(C.Qt.transparent)
-        painter = G.QPainter(image)
-        painter.setRenderHint(G.QPainter.TextAntialiasing)
-        painter.setFont(self.font())
-        painter.setPen(color)
-        painter.drawText(C.QRect(0,0,rect.width(),rect.height()),C.Qt.AlignLeft | C.Qt.AlignVCenter,text)
-        end = fade_end - rect.left()
-        gradient = G.QLinearGradient(end-18,0,end,0)
-        gradient.setColorAt(0,G.QColor(0,0,0,255))
-        gradient.setColorAt(1,G.QColor(0,0,0,round(255*(1-amount))))
-        painter.setCompositionMode(G.QPainter.CompositionMode_DestinationIn)
-        painter.fillRect(C.QRect(0,0,rect.width(),rect.height()),gradient)
-        painter.end()
-        return image

@@ -38,6 +38,8 @@ QToolButton:hover { background: #eef6f7; }
 QToolBar QToolButton { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 12px; margin-left: 8px; }
 QToolBar QToolButton:hover { background: #eef6f7; border-color: #b4d8dc; }
 QToolBar QToolButton:pressed { background: #dceff0; }
+QToolButton#exportButton { margin-left: 0; }
+QToolButton#exportButton::menu-indicator { image: none; width: 0; }
 QToolBar QToolButton:focus { border-color: #0f7e87; }
 QToolBar QToolButton:disabled { background: #f8fafc; color: #94a3b8; border-color: #e2e8f0; }
 QTabWidget::pane { border: none; }
@@ -55,6 +57,8 @@ QMenu::item { color: #1d2939; padding: 6px 28px 6px 12px; border-radius: 6px; mi
 QMenu::item:selected { background: #eef6f7; color: #0b5f66; }
 QMenu::item:disabled { color: #94a3b8; background: transparent; }
 QMenu::separator { height: 1px; background: #e2e8f0; margin: 5px 8px; }
+QMenu#exportMenu { padding: 6px; }
+QMenu#exportMenu::item { padding: 8px 20px 8px 14px; min-width: 190px; margin: 1px 0; }
 QWidget#sidebar { background: #ffffff; border-radius: 10px; }
 QFrame#imageWorkspace { background: #e2e8f0; border: 1px solid #dce2ea; border-radius: 12px; }
 QGraphicsView#slideView { background: #e2e8f0; border: none; outline: none; }
@@ -84,9 +88,9 @@ QPushButton#primary:hover { background: #0b6a73; }
 QPushButton#primary:pressed { background: #075961; }
 QPushButton:disabled { background: #f8fafc; color: #94a3b8; border-color: #e2e8f0; }
 QPushButton#primary:disabled { background: #e2e8f0; color: #94a3b8; border-color: #e2e8f0; }
-QDoubleSpinBox, QLineEdit#thresholdField { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 9px; selection-background-color: #0f7e87; selection-color: #ffffff; }
-QDoubleSpinBox, QLineEdit#thresholdField { min-height: 22px; }
-QDoubleSpinBox:focus, QLineEdit#thresholdField:focus { border-color: #0f7e87; background: white; }
+QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 9px; selection-background-color: #0f7e87; selection-color: #ffffff; }
+QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { min-height: 22px; }
+QDoubleSpinBox:focus, QLineEdit#thresholdField:focus, QLineEdit#nameField:focus { border-color: #0f7e87; background: white; }
 QDoubleSpinBox:disabled, QLineEdit#thresholdField:disabled { color: #94a3b8; background: #f8fafc; border-color: #e2e8f0; }
 QCheckBox { spacing: 8px; padding: 3px 0; }
 QProgressBar { background: #eef2f6; border: none; border-radius: 3px; }

@@ -26,7 +26,7 @@ logging.addLevelName(NOTE, 'NOTE')
 LEVEL_LABELS = {logging.DEBUG:'DEBUG', logging.INFO:'', NOTE:'NOTE',
                 logging.WARNING:'WARN', logging.ERROR:'ERROR', logging.CRITICAL:'CRASH'}
 AREAS = {'app':'App', 'app.load':'Load', 'app.build':'Build', 'app.render':'Render',
-         'app.save':'Save', 'app.export':'Export'}
+         'app.save':'Save', 'app.export':'Export', 'app.import':'Import'}
 LOG_FOLDER_NAME = 'WSIAnomalyHeatmapVisualizer'
 MAX_BYTES = 1_000_000
 BACKUP_COUNT = 3
