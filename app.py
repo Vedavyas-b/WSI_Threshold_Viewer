@@ -25,7 +25,7 @@ from preview_defaults import configured_study, find_study, local_setting
 from single_instance import SingleInstance, channel_name, send_to_running
 from ui_theme import STYLE, use_button_pointer
 from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, analysis_settings, check,
-                       clean_name, described, file_entry, locate_inputs, read_view, suggested_name,
+                       clean_name, described, file_entry, filename_part, locate_inputs, read_view, suggested_name,
                        utc_now, write_view)
 from wsi_data import INPUT_NAMES, input_slide_id, slide_name
 from wsi_tab import WsiTab, WsiTabBar, app_settings
@@ -152,7 +152,7 @@ class Window(W.QMainWindow):
             actions[title] = action
         self.save_action = actions['Save Visualization PNG']
         self.open_view_action = actions['Open View…']
-        self.open_view_action.setToolTip('Open a shared .wsiview file in a new tab (Ctrl+O)')
+        self.open_view_action.setToolTip('Open a shared .wsiview file (Ctrl+O)')
         self.tabs.currentChanged.connect(self.update_actions)
         # Opening views: one job at a time; files that arrive meanwhile wait their turn.
         self.view_job = None
@@ -383,7 +383,8 @@ class Window(W.QMainWindow):
                              slide.nonoverlapping_patches,user,stamp)
                 for tab in tabs for name,paths,lower,upper,opacity,slide in tab.heatmap_settings()]
         updating = any(not tab.heatmap_up_to_date() for tab in tabs)
-        path,_ = W.QFileDialog.getSaveFileName(self,'Export Settings CSV','threshold_settings.csv','CSV (*.csv)')
+        suggested = f'WSI_Results_{filename_part(user)}_{datetime.now():%Y-%m-%d}.csv'
+        path,_ = W.QFileDialog.getSaveFileName(self,'Export All Tabs as CSV',suggested,'CSV (*.csv)')
         if not path:
             return
         try:
@@ -552,7 +553,7 @@ class Window(W.QMainWindow):
         return '\n'.join(lines)
 
     def preview_view(self,path,data,located,missing,changed):
-        """Show what the view holds; Open it in a new tab, or find files that are missing."""
+        """Preview a shared view, then open it without replacing loaded inputs."""
         self.previewing = True
         try:
             summary = self.view_summary(data)
@@ -565,7 +566,8 @@ class Window(W.QMainWindow):
                              summary + '\n\nNOT FOUND\n' + '\n'.join(where),'VIEW')
             else:
                 choice = ask(self,'info','Open View','Open This Shared View?',
-                             'It opens in a new tab; the heatmaps are rebuilt from the shared files.',
+                             'It uses the current tab if empty, otherwise a new tab. '
+                             'The heatmaps are rebuilt from the shared files.',
                              ('Open','Cancel'),summary,'VIEW')
         finally:
             self.previewing = False
@@ -577,7 +579,9 @@ class Window(W.QMainWindow):
             return
         if choice == 'Open':
             remember_view_folder(Path(path).parent)
-            tab = self.add()
+            tab = self.tabs.currentWidget()
+            if tab is None or not tab.can_import_in_place():
+                tab = self.add()
             warnings = [f'Changed since it was shared: {changed_path}' for changed_path in changed]
             tab.start_import(data,located,path,warnings)
         self.open_next_view()

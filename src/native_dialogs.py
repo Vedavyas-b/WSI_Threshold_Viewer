@@ -318,7 +318,7 @@ class KeyboardHelpDialog(W.QDialog):
                 ('F1','Open Keyboard Help'),
                 ('Ctrl+S','Save visualization as PNG'),
                 ('Ctrl+E','Export this view as a .wsiview file'),
-                ('Ctrl+O','Open a shared view in a new tab'),
+                ('Ctrl+O','Open a shared view'),
             ]),
             ('Image Navigation',[
                 ('Ctrl+Scroll','Zoom in / out'),

@@ -123,7 +123,8 @@ values outside their ranges; unknown extra fields are allowed. Writing goes to a
 share refuses the rename.
 
 Opening a view reads and locates it in the background, shows a summary, then
-creates a new tab: `WsiTab.start_import()` loads the images in a worker, sets the
+reuses the current idle tab when neither side has inputs, or creates a new tab:
+`WsiTab.start_import()` loads the images in a worker, sets the
 mode and settings, builds the distance maps and renders; `finish_import()` restores
 each side's navigation with linking paused, then compares the results. A failure
 removes the tab. The tab's `imported` details drive the tab bar's imported icon and

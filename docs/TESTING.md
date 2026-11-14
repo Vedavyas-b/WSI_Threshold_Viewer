@@ -24,6 +24,20 @@ repository. Run it on Windows from the project root:
 Set `WSI_TEST_HIDE=1` to run the windows off screen. The tests never start a real
 render from their small sample heatmaps and never wait for a click.
 
+For focused drag and wheel-pan timing, run
+`.venv\Scripts\python.exe -m unittest tests.test_navigation_performance -v`.
+Keep its windows visible and unobscured. It compares full and minimal viewport
+updates on synthetic 3000 × 2000 heatmaps at 125% zoom, in Single and linked
+Compare. After a warm-up it reports input-processing median/p95/max, paint-handler
+timing, and repaint counts. Timings include Qt event processing, not display
+presentation or compositor latency; they are advisory rather than hardware-dependent
+pass limits. Test windows alone change update modes; the app's settings stay as-is.
+
+Image navigation uses full viewport updates, smooth pixmap scaling,
+and cached heatmaps. Showing or dismissing a centred notice keeps the same
+update mode. Check these behaviors
+with `python -m unittest tests.test_zoom_fit.HeatmapNavigation -v`.
+
 To look at every warning and notice dialog one after another, run:
 
 ```powershell
@@ -38,6 +52,8 @@ Load a matching base image, tissue mask and mapping CSV, then check:
 | --- | --- |
 | Load a tissue mask from another WSI | Rejected with **WSI Names Do Not Match**; the existing inputs stay |
 | Enter both thresholds and press Enter | The heatmap builds and focus returns to the image |
+| Zoom into a heatmap and drag diagonally, in Single and linked Compare | No stale strips; the overlay stays aligned, zoom stays fixed, and both linked views follow |
+| Compare different WSIs, including a shared view saved with navigation linked | Link Zoom and Pan is off and disabled; Same Thresholds for Both remains available |
 | Enter an upper threshold below the lower one | No heatmap is drawn for it; the Results panel explains why |
 | Change a threshold, then export at once | The CSV holds the thresholds of the heatmap on screen, and the confirmation says a heatmap does not show its latest thresholds yet |
 | Save a PNG twice | The second file gets `_1`; both carry the WSI name and thresholds in their caption |
@@ -46,6 +62,8 @@ Load a matching base image, tissue mask and mapping CSV, then check:
 | Compare two WSIs with long names | The tab reads like `11a639ce…160216 vs 6e3c923e…143918`; the tooltip lists both full names |
 | Close the app while a WSI is processing | A **Please Wait** notice; the app stays open |
 | Export ▾ → This View…, then open it with **Open View…** | A new tab with the arrow-into-tray mark, the same thresholds, opacity, overlay and zoom |
+| Open a shared view with an empty current tab | Reuses that tab; creates one if all tabs were closed |
+| Open a shared view with partial inputs or a hidden right WSI | Opens a new tab and preserves the existing inputs |
 | Open that view after changing a threshold in its source tab | Unaffected: the file holds the exported settings |
 | Open a view whose CSV was moved | **Some Files Were Not Found** lists it; **Locate…** accepts only a file with the same WSI name |
 

@@ -142,8 +142,9 @@ the left.
   **RIGHT**. The right image starts with empty thresholds and asks for them. For
   another WSI, **Same Thresholds for Both** judges both slides by the left
   thresholds. Opacity and overlay visibility are shared.
-- **Navigation.** **Link Zoom and Pan** starts on for the same WSI and off for
-  another WSI. Click a place in either image before typing a zoom percentage;
+- **Navigation.** **Link Zoom and Pan** starts on for the same WSI and can be
+  switched off. For different WSIs or an empty side, it is off and disabled,
+  including when opening a shared view. Click a place in either image before typing a zoom percentage;
   **Fit (F)** fits both. The L / U shortcuts act on the last focused image's
   thresholds, and Enter in a threshold field returns focus to its image.
 - **Keeping work.** The right image keeps its WSI and thresholds when Compare is
@@ -197,6 +198,8 @@ tab as a [shared view](#share-a-view), and **All Tabs as CSV…**, which writes 
 row per setting for each tab with a heatmap (in Compare, a row for each image with
 that image's files) and confirms when it is done.
 
+- The suggested CSV filename is `WSI_Results_YourName_YYYY-MM-DD.csv`; you can
+  change it in the save dialog. Unsupported filename characters are replaced.
 - Each CSV row records the thresholds and opacity the shown heatmap was made with,
   and its results at those settings (`anomaly_percent`, `nonoverlapping_patches`).
   A threshold typed just before exporting, or one that cannot be used (such as an
@@ -228,8 +231,9 @@ are applied first, and a message says what is still missing.
 
 **Open.** Double-click a `.wsiview` file, choose **Open View…** (Ctrl+O), or drag it
 onto the window. A summary shows who shared it and when, and each image's WSI,
-thresholds and result; **Open** opens it in a new tab and leaves your other tabs as
-they are. If the app is already open, a double-clicked file opens there.
+thresholds and result; **Open** reuses the current tab if it has no loaded inputs,
+otherwise it opens a new tab. Other tabs stay as they are. If all tabs are closed,
+one tab is created. If the app is already open, a double-clicked file opens there.
 
 - The images load and the heatmaps are rebuilt from the shared files, with
   progress; the settings stay locked until the view is ready. Then the zoom and
@@ -298,7 +302,7 @@ numbers. **Keyboard Help** (F1) lists the same shortcuts.
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | Ctrl+S | Save the visualization as PNG |
 | Ctrl+E | Export this view as a `.wsiview` file |
-| Ctrl+O | Open a shared view in a new tab |
+| Ctrl+O | Open a shared view |
 | F1 | Open Keyboard Help |
 
 Opacity shortcuts apply at once, without the 180 ms wait used for typed

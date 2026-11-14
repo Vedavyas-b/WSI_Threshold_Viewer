@@ -449,6 +449,9 @@ class WsiTab(W.QWidget):
         right = self.slides[1]
         return right is not None and right is not self.slides[0]
 
+    def navigation_link_available(self):
+        return self.slides[1] is self.slides[0] and self.base is not None
+
     def uses_same_thresholds(self):
         return self.comparing() and self.right_is_other_wsi() and self.same_thresholds.isChecked()
 
@@ -517,6 +520,12 @@ class WsiTab(W.QWidget):
             self.build_button.setToolTip('')
 
     def update_controls(self):
+        can_link = self.navigation_link_available()
+        self.link_views.setEnabled(self.comparing() and can_link)
+        self.link_views.setToolTip('Zoom and pan both images together' if can_link else
+                                  'Linked navigation is available when comparing the same WSI.')
+        if not can_link:
+            self.link_views.setChecked(False)
         # Thresholds need their image's distance map; overlay controls need a rendered heatmap.
         for control in (self.lower,self.upper):
             control.setEnabled(self.distance is not None)
@@ -698,6 +707,7 @@ class WsiTab(W.QWidget):
     def sync_views(self,source):
         if (self.syncing_views or self.view.frozen or self.view_b.frozen
                 or not self.comparing() or not self.link_views.isChecked()
+                or not self.navigation_link_available()
                 or self.base is None or not self.right_has_image()):
             return
         target = self.view_b if source is self.view else self.view
@@ -708,13 +718,19 @@ class WsiTab(W.QWidget):
             target.fit_timer.stop()
             target.auto_fit = source.auto_fit
             target.zoom_point = source.zoom_point
-            target.setTransform(source.transform())
+            # During a drag only the centre changes. Reapplying the transform
+            # needlessly recalculates the target's scrollbars and anchor.
+            if target.transform() != source.transform():
+                target.setTransform(source.transform())
             target.centerOn(source.mapToScene(source.viewport().rect().center()))
             self.sync_zoom_percentage(source.transform().m11()*100)
         finally:
             self.syncing_views = False
 
     def set_link_views(self,linked):
+        if linked and not self.navigation_link_available():
+            self.link_views.setChecked(False)
+            return
         if linked:
             self.sync_views(self.active_view)
 
@@ -1120,8 +1136,13 @@ class WsiTab(W.QWidget):
         x,y = navigation['center']
         view.centerOn(C.QPointF(x*rect.width(),y*rect.height()))
 
+    def can_import_in_place(self):
+        """Reuse only an idle tab with no inputs on either side, even a hidden side."""
+        return (not self.busy and not self.importing
+                and all(slide is None or (not slide.paths and slide.base is None) for slide in self.slides))
+
     def start_import(self,data,paths,source,warnings=()):
-        """Open a shared view in this new tab. paths: for each pane, its local input paths.
+        """Open a shared view in this empty tab. paths: for each pane, its local input paths.
         The images load in the background, then the distance maps build and the heatmaps
         render; finish_import restores the navigation and checks the results."""
         when = data.get('exported_at') or ''
@@ -1159,8 +1180,8 @@ class WsiTab(W.QWidget):
         left.paths = dict(unique[0])
         left.base,left.mask = images[0]
         compare = data['mode'] == 'compare'
+        self.compare.setChecked(compare)
         if compare:
-            self.compare.setChecked(True)
             if importing['same']:
                 self.set_right(left)
             else:
@@ -1177,7 +1198,7 @@ class WsiTab(W.QWidget):
             if not self.uses_same_thresholds():
                 self.lower_b.setValue(panes[1]['thresholds']['lower'])
                 self.upper_b.setValue(panes[1]['thresholds']['upper'])
-            self.link_views.setChecked(comparison['link_zoom_and_pan'])
+            self.link_views.setChecked(comparison['link_zoom_and_pan'] and self.navigation_link_available())
         self.opacity.setValue(display['opacity'])
         self.applied_opacity = self.opacity.value()
         self.show_overlay.setChecked(display['show_overlay'])
