@@ -229,6 +229,7 @@ class WsiTab(W.QWidget):
         self.opacity.allow_wheel_changes = False
         self.opacity.setKeyboardTracking(False)
         self.opacity.focus_after_enter = self.view
+        self.applied_opacity = self.opacity.value()
         self.opacity.editingFinished.connect(self.apply_opacity)
         self.show_overlay = ToggleSwitch('Show Overlay (H)')
         self.show_overlay.setChecked(True)
@@ -852,6 +853,11 @@ class WsiTab(W.QWidget):
         self.apply_opacity()
 
     def apply_opacity(self):
+        # Qt reports every focus loss as finished editing, e.g. when Ctrl+B moves focus
+        # to the image. An unchanged value with nothing pending needs no new render.
+        if self.opacity.value() == self.applied_opacity and not self.timer.isActive():
+            return
+        self.applied_opacity = self.opacity.value()
         self.timer.stop()
         self.immediate_preview_pending = True
         if not self.busy:
