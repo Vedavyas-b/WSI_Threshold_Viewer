@@ -243,9 +243,19 @@ one tab is created. If the app is already open, a double-clicked file opens ther
 - If a file changed since the view was shared, or a rebuilt result differs from
   the shared one (for example `shared 33.41%, now 31.02%`), a message says so.
 - The tab shows a teal arrow into a tray before its name. Its tooltip says which
-  file it came from, who shared it and when, and **Changed since import** once you
-  change a setting. Replacing or clearing a file makes it an ordinary tab again.
-- You can edit the view and export it again; the new file carries your name.
+  file it came from, who shared it and when. An **M** to the right of the name
+  means **Modified**: settings or inputs differ from the imported or last exported
+  view. Returning all settings to that state removes the M. Zoom and pan alone
+  are browsing and do not mark it modified.
+- Exporting **This View…** successfully removes the M and records your current
+  name in a new copy. CSV and PNG exports do not clear it. Changes made while
+  a view export is running remain marked if they were not included in that export.
+- Closing a modified imported view offers **Export Updated View…**, **Discard
+  Changes** or **Cancel**. Cancelling or failing an export keeps the tab open.
+  This also applies to Close Other Tabs, closing the app and Refresh Preview.
+  Ordinary tabs and unchanged imported views close without this prompt.
+- Replacing or clearing a file removes the imported icon, but unexported edits
+  keep their M and close protection.
 
 A `.wsiview` file is indented JSON: open it in Notepad (right-click → **Open
 with**) to read it. **Open View…** also accepts the same content saved as `.json`.

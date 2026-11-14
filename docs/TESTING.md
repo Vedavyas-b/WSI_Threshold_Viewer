@@ -54,6 +54,8 @@ Load a matching base image, tissue mask and mapping CSV, then check:
 | Enter both thresholds and press Enter | The heatmap builds and focus returns to the image |
 | Zoom into a heatmap and drag diagonally, in Single and linked Compare | No stale strips; the overlay stays aligned, zoom stays fixed, and both linked views follow |
 | Compare different WSIs, including a shared view saved with navigation linked | Link Zoom and Pan is off and disabled; Same Thresholds for Both remains available |
+| Edit an imported threshold, then restore its original value | M appears after the name, then disappears; copied WSI name stays unchanged |
+| Close a modified imported view | Export Updated View, Discard Changes and Cancel; cancelled or failed export keeps the tab open |
 | Enter an upper threshold below the lower one | No heatmap is drawn for it; the Results panel explains why |
 | Change a threshold, then export at once | The CSV holds the thresholds of the heatmap on screen, and the confirmation says a heatmap does not show its latest thresholds yet |
 | Save a PNG twice | The second file gets `_1`; both carry the WSI name and thresholds in their caption |

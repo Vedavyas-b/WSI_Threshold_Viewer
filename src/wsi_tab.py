@@ -154,6 +154,7 @@ class WsiTab(W.QWidget):
         # edited since. importing holds the view while it is still being opened.
         self.imported = None
         self.import_changed = False
+        self.import_baseline = None
         self.importing = None
         layout = W.QHBoxLayout(self)
         layout.setContentsMargins(0,4,0,0)
@@ -1008,6 +1009,8 @@ class WsiTab(W.QWidget):
         index = self.window.tabs.indexOf(self)
         if index < 0:
             return
+        self.import_changed = (self.import_baseline is not None and not self.importing
+                               and self.editable_state() != self.import_baseline)
         text = self.wsi_name() or 'New WSI'
         comparing = self.comparing()
         names = text.split(COMPARE_JOIN)
@@ -1018,10 +1021,10 @@ class WsiTab(W.QWidget):
         if self.imported:
             lines.append(f'Imported from {self.imported["file"]}, shared by {self.imported["by"]}'
                          + (f' on {self.imported["day"]}' if self.imported['day'] else ''))
-            if self.import_changed:
-                lines.append('Changed since import')
+        if self.import_changed:
+            lines.append('Modified — changes have not been exported')
         tooltip = '\n'.join(lines)
-        marks = (comparing,bool(self.imported))
+        marks = (comparing,bool(self.imported),self.import_baseline is not None,self.import_changed)
         if (self.window.tabs.tabText(index) != text or getattr(self,'tab_marks',None) != marks
                 or self.window.tabs.tabToolTip(index) != tooltip):
             # Setting the text also resizes the tab for its Compare and imported icons.
@@ -1029,6 +1032,7 @@ class WsiTab(W.QWidget):
             self.window.tabs.setTabText(index,text)
             self.window.tabs.setTabToolTip(index,tooltip)
             self.window.tabs.tabBar().update_buttons()
+            self.window.tabs.tabBar().update()
 
     def set_tab_name(self,base_path=None):
         self.update_tab_name()
@@ -1138,7 +1142,7 @@ class WsiTab(W.QWidget):
 
     def can_import_in_place(self):
         """Reuse only an idle tab with no inputs on either side, even a hidden side."""
-        return (not self.busy and not self.importing
+        return (not self.busy and not self.importing and not self.import_changed
                 and all(slide is None or (not slide.paths and slide.base is None) for slide in self.slides))
 
     def start_import(self,data,paths,source,warnings=()):
@@ -1218,6 +1222,8 @@ class WsiTab(W.QWidget):
         importing,self.importing = self.importing,None
         data,warnings = importing['data'],importing['warnings']
         self.sidebar.setEnabled(True)
+        self.import_baseline = self.editable_state()
+        self.import_changed = False
         for pane,shared in enumerate(data['panes']):
             recorded = (shared.get('results') or {}).get('anomaly_percent')
             lower,upper = (field.value() for field in self.threshold_fields(pane))
@@ -1242,16 +1248,32 @@ class WsiTab(W.QWidget):
         self.update_controls()
         self.window.view_opened(self,warnings)
 
+    def editable_state(self):
+        """Settings that require an updated export; browsing alone is not an edit."""
+        panes = []
+        for pane in ((0,1) if self.comparing() else (0,)):
+            slide = self.slides[pane]
+            panes.append({'paths':dict(slide.paths) if slide is not None else {},
+                          'thresholds':tuple(field.value() for field in self.threshold_fields(pane))})
+        return {'compare':self.comparing(),'panes':panes,'opacity':self.opacity.value(),
+                'overlay':self.show_overlay.isChecked(),
+                'linked':self.comparing() and self.link_views.isChecked(),
+                'same_thresholds':self.uses_same_thresholds()}
+
     def note_change(self,*args):
-        if self.imported and not self.importing and not self.import_changed:
-            self.import_changed = True
+        if self.import_baseline is not None and not self.importing:
             self.update_tab_name()
+
+    def mark_view_exported(self,state):
+        """Only the exported snapshot becomes clean; subsequent edits stay modified."""
+        if self.import_baseline is not None:
+            self.import_baseline = state
+            self.note_change()
 
     def drop_import_mark(self):
         """Replacing or clearing an input makes an imported view an ordinary tab."""
         if self.imported:
             self.imported = None
-            self.import_changed = False
             self.update_tab_name()
 
     # ----- loading

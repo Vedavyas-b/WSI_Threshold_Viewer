@@ -287,28 +287,56 @@ class Window(W.QMainWindow):
         self.copy_notice.notify('File paths copied' if clipboard.text() == text else 'Could not copy file paths')
 
     def close_other_tabs(self,keep):
-        # Busy tabs stay open, as with closing them one by one.
-        for tab in [self.tabs.widget(i) for i in range(self.tabs.count())]:
-            if tab is not keep:
-                self.close_tab(self.tabs.indexOf(tab))
+        tabs = [self.tabs.widget(i) for i in range(self.tabs.count())]
+        tabs = [tab for tab in tabs if tab is not keep and not tab.busy
+                and tab is not getattr(self,'exporting_tab',None)]
+        self.confirm_tabs_close(tabs,lambda:self.remove_tabs(tabs))
 
     def close_tab(self,index):
         tab = self.tabs.widget(index)
-        if tab is None:
+        if tab is None or tab.busy or tab is getattr(self,'exporting_tab',None):
             return
-        if tab.busy:
-            return
-        tab.timer.stop()
-        self.tabs.removeTab(index)
-        tab.deleteLater()
+        self.confirm_tabs_close([tab],lambda:self.remove_tabs([tab]))
+
+    def remove_tabs(self,tabs):
+        for tab in tabs:
+            index = self.tabs.indexOf(tab)
+            if index >= 0 and not tab.busy:
+                tab.timer.stop()
+                self.tabs.removeTab(index)
+                tab.deleteLater()
         self.update_actions()
+
+    def confirm_tabs_close(self,tabs,confirmed,approved=None):
+        """Only imported views with unexported edits ask before being closed."""
+        approved = {} if approved is None else approved
+        for tab in tabs:
+            if self.tabs.indexOf(tab) < 0:
+                continue
+            tab.note_change()
+            if tab.import_changed and approved.get(tab) != tab.editable_state():
+                break
+        else:
+            confirmed()
+            return
+        self.tabs.setCurrentWidget(tab)
+        choice = ask(self,'warning','Modified View','Export Changes Before Closing?',
+                     'Changes to this imported view have not been exported. '
+                     'Export an updated copy under your name, or discard the changes.',
+                     ('Export Updated View…','Discard Changes','Cancel'),tab.wsi_name(),'VIEW')
+        if choice == 'Discard Changes':
+            approved[tab] = tab.editable_state()
+            self.confirm_tabs_close(tabs,confirmed,approved)
+        elif choice == 'Export Updated View…':
+            # Failure or cancellation never calls the continuation: tabs stay open.
+            self.export_tab_view(tab,lambda:self.confirm_tabs_close(tabs,confirmed,approved))
 
     def discard_tab(self,tab):
         """Remove a tab whose shared view could not be opened."""
         index = self.tabs.indexOf(tab)
         if index >= 0:
             tab.busy = False
-            self.close_tab(index)
+            self.remove_tabs([tab])
 
     def update_actions(self,*args):
         """Enable Save and the exports only when they can be used, saying why otherwise."""
@@ -430,6 +458,7 @@ class Window(W.QMainWindow):
         """Run a view file job in the background; failure starts its error message."""
         def failed(message,details):
             self.view_job = None
+            self.exporting_tab = None
             log.error(failure + '\n' + message + ('\n' + details.rstrip() if details else ''))
             dialog = ErrorDialog(self,failure + ' ' + message)
             dialog.exec()
@@ -448,12 +477,18 @@ class Window(W.QMainWindow):
         tab = self.tabs.currentWidget()
         if tab is None or self.view_job is not None or not self.export_view_action.isEnabled():
             return
+        self.export_tab_view(tab)
+
+    def export_tab_view(self,tab,on_success=None):
+        if self.view_job is not None:
+            return
         try:
             state = tab.view_state()
         except ValueError as exc:
             show_message(self,'info','Export This View','This View Is Not Ready to Export',str(exc))
             tab.focus_image()
             return
+        exported_state = tab.editable_state()
         user = self.require_name()
         if not user:
             return
@@ -486,7 +521,15 @@ class Window(W.QMainWindow):
             check(data)
             write_view(target,data)
             return [described(entry) for pane in panes for entry in pane['files'].values() if not entry['share']]
-        self.run_view_job(write,lambda local:self.view_exported(target,chosen,names,local),
+        def done(local):
+            self.exporting_tab = None
+            if self.tabs.indexOf(tab) >= 0:
+                tab.mark_view_exported(exported_state)
+            self.view_exported(target,chosen,names,local)
+            if on_success is not None:
+                on_success()
+        self.exporting_tab = tab
+        self.run_view_job(write,done,
                           'Could not export the view.',EXPORT_LOG)
 
     def view_exported(self,target,chosen,names,local):
@@ -645,15 +688,20 @@ class Window(W.QMainWindow):
     def refresh_preview(self):
         if not is_dev_preview():
             return
-        if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
+        if self.view_job is not None or any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
             show_message(self,'info','Please Wait','Image Processing Is Still Running',
                          'Refresh the preview once it finishes, so its work is not lost.')
             return
+        tabs = [self.tabs.widget(i) for i in range(self.tabs.count())]
+        self.confirm_tabs_close(tabs,self.restart_preview)
+
+    def restart_preview(self):
         source = Path(__file__).resolve()
         geometry = bytes(self.saveGeometry().toBase64()).decode('ascii')
         started,_ = C.QProcess.startDetached(sys.executable,[str(source),'--preview-geometry',geometry],str(source.parent))
         if started:
             LOG.info('Restarting for Refresh Preview')
+            self.close_confirmed = True
             self.close()
         else:
             LOG.error('Could not restart for Refresh Preview\n%s',sys.executable)
@@ -692,10 +740,28 @@ class Window(W.QMainWindow):
                                    edit_name=self.edit_name))
 
     def closeEvent(self,event):
-        if any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
-            show_message(self,'info','Please Wait','Image Processing Is Still Running',
+        if self.view_job is not None or any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
+            self.close_confirmed = False
+            show_message(self,'info','Please Wait','Processing Is Still Running',
                          'Close the app once it finishes, so its work is not lost.')
             event.ignore()
+            return
+        if getattr(self,'close_confirmed',False):
+            self.close_confirmed = False
+            LOG.info('Closed')
+            event.accept()
+            return
+        tabs = [self.tabs.widget(i) for i in range(self.tabs.count())]
+        for tab in tabs:
+            tab.note_change()
+        if any(tab.import_changed for tab in tabs):
+            event.ignore()
+            def confirmed():
+                self.close_confirmed = True
+                # QWidget ignores recursive close() calls from its own close
+                # event; retry after this ignored event has returned.
+                C.QTimer.singleShot(0,self,self.close)
+            self.confirm_tabs_close(tabs,confirmed)
         else:
             LOG.info('Closed')
             event.accept()
