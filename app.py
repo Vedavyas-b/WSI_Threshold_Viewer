@@ -299,8 +299,9 @@ class Window(W.QMainWindow):
             write_settings_csv(path,rows)
         except OSError as exc:
             EXPORT_LOG.error('Could not export settings\n%s\n%s',path,exc)
+            # The reason goes to the log; the user gets what to do and which file.
             dialog = ErrorDialog(self,'Could not export settings. Close the file if it is open in another program, '
-                                      'or choose another folder.\n\n' + str(exc))
+                                      'or choose another folder.\n\n' + str(Path(path)),'FILE')
             dialog.exec()
             dialog.deleteLater()
             return

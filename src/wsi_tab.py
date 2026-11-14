@@ -18,7 +18,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from app_logging import NOTE
 from engine import reconstruct, render
-from file_tasks import Job
+from file_tasks import Job, plain_message
 from heatmap_export import anomaly_percentage, save_visualization, threshold_label, unique_path
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
@@ -1014,7 +1014,8 @@ class WsiTab(W.QWidget):
                 self.run(lambda:read_image(path,mode),self.image_loaded,
                          'Loading '+lower_first(INPUT_NAMES[key])+side,LOAD_LOG)
         except Exception as exc:
-            self.error(str(exc),log=LOAD_LOG)
+            # An input check (ValueError) explains itself; anything else also logs its traceback.
+            self.error(plain_message(exc),None if isinstance(exc,ValueError) else traceback.format_exc(),LOAD_LOG)
         finally:
             self.focus_image()
 
@@ -1387,7 +1388,7 @@ class WsiTab(W.QWidget):
                 notice += f' as {target.name}'
             self.window.copy_notice.notify(notice,5000)
         except Exception as exc:
-            self.error('Could not save visualization: ' + str(exc),traceback.format_exc(),SAVE_LOG)
+            self.error('Could not save the visualization. ' + plain_message(exc),traceback.format_exc(),SAVE_LOG)
 
 
 def line_icon(draw):

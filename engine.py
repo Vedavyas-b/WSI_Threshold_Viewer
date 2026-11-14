@@ -63,7 +63,10 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5, progr
                 if not math.isfinite(d) or not math.isfinite(label) or min(x,y) < 0:
                     raise ValueError('non-finite value or negative coordinate')
             except Exception as exc:
-                parse_error = ValueError(f'Invalid CSV row {line}: {exc}')
+                # The exact cause stays in the log (as __cause__ in the traceback).
+                parse_error = ValueError(f'Row {line} of the mapping CSV could not be read. Each row needs a patch '
+                                         f'name in Imgs and numbers in distance and {label_column}; check that row '
+                                         'or export the CSV again.')
                 parse_error.__cause__ = exc
                 break
             grid_y.append(y)
