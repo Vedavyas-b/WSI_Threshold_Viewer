@@ -99,6 +99,11 @@ Keyboard shortcuts follow the same rules.
 
 ## View and zoom
 
+Use the arrow beside the sidebar, or **Ctrl+B**, to slide the sidebar closed or
+open. Its controls keep their sizes and values. The slide gains the released
+space: Fit follows the viewport, while manual zoom and the image centre are
+preserved where the image bounds allow. Each tab keeps its own drawer state.
+
 The sidebar starts with **View**: **Compare (C)**, **Show Overlay (H)**, **Link
 Zoom and Pan** (in Compare), then the zoom percentage and **Fit (F)**. Below it
 come **Heatmap** (thresholds, opacity and **Build Heatmap**) and **Results**.
@@ -312,6 +317,7 @@ numbers. **Keyboard Help** (F1) lists the same shortcuts.
 | Ctrl+S | Save the visualization as PNG |
 | Ctrl+E | Export this view as a `.wsiview` file |
 | Ctrl+O | Open a shared view |
+| Ctrl+B | Show / hide the sidebar |
 | F1 | Open Keyboard Help |
 
 Opacity shortcuts apply at once, without the 180 ms wait used for typed

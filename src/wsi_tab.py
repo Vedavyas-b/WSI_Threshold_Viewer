@@ -23,7 +23,7 @@ from file_tasks import Job, plain_message
 from heatmap_export import anomaly_percentage, save_visualization, threshold_label, unique_path
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
-from native_controls import NumberField, ThresholdField, ToggleSwitch
+from native_controls import NumberField, SidebarDrawer, ThresholdField, ToggleSwitch
 from native_dialogs import ErrorDialog
 from slide_view import SlideView
 from wsi_data import (INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id, read_image, slide_name,
@@ -150,6 +150,7 @@ class WsiTab(W.QWidget):
         self.cache_key_a = self.cache_key_b = None
         self.view_b_source = None
         self.syncing_views = False
+        self.sidebar_transition = False
         # A view opened from a .wsiview file: where it came from, and whether it was
         # edited since. importing holds the view while it is still being opened.
         self.imported = None
@@ -158,7 +159,7 @@ class WsiTab(W.QWidget):
         self.importing = None
         layout = W.QHBoxLayout(self)
         layout.setContentsMargins(0,4,0,0)
-        layout.setSpacing(16)
+        layout.setSpacing(4)
         self.view = SlideView()
         self.view_b = SlideView()
         self.active_view = self.view
@@ -223,7 +224,11 @@ class WsiTab(W.QWidget):
         scroll.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
         scroll.setWidget(panel)
         self.sidebar = scroll
-        layout.addWidget(scroll)
+        self.sidebar_drawer = SidebarDrawer(scroll)
+        self.sidebar_drawer.transition_started.connect(self.begin_sidebar_transition)
+        self.sidebar_drawer.transition_finished.connect(self.finish_sidebar_transition)
+        self.sidebar_drawer.handle.clicked.connect(self.focus_image)
+        layout.addWidget(self.sidebar_drawer)
         self.add_view_section()
         # With Compare on, each image loads from its own header instead.
         self.inputs_section = self.section('Inputs')
@@ -691,6 +696,24 @@ class WsiTab(W.QWidget):
         self.zoom_field.focus_after_enter = view
         self.opacity.focus_after_enter = view
 
+    def begin_sidebar_transition(self):
+        if self.sidebar_transition:
+            return
+        self.sidebar_transition = True
+        for view in (self.view,self.view_b):
+            view.begin_sidebar_transition()
+
+    def finish_sidebar_transition(self):
+        def settled():
+            if self.sidebar_drawer.animation.state() == C.QAbstractAnimation.Running:
+                return
+            self.layout().activate()
+            for view in (self.view,self.view_b):
+                view.finish_sidebar_transition()
+            self.sidebar_transition = False
+            self.sync_views(self.active_view)
+        C.QTimer.singleShot(0,self,settled)
+
     def apply_zoom_field(self):
         # Qt reports every focus loss as finished editing. Apply only a value that
         # differs from the shown zoom, so clicking in and out keeps Fit active.
@@ -705,7 +728,7 @@ class WsiTab(W.QWidget):
             self.view_b.fit()
 
     def sync_views(self,source):
-        if (self.syncing_views or self.view.frozen or self.view_b.frozen
+        if (self.syncing_views or self.sidebar_transition or self.view.frozen or self.view_b.frozen
                 or not self.comparing() or not self.link_views.isChecked()
                 or not self.navigation_link_available()
                 or self.base is None or not self.right_has_image()):

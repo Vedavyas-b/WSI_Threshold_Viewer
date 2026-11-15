@@ -37,6 +37,67 @@ class ToolbarMenu(W.QMenu):
         self.setWindowOpacity(1.)
 
 
+class SidebarDrawer(W.QWidget):
+    """Slide a fixed-width sidebar by clipping it, leaving a handle to reopen it."""
+    transition_started = C.Signal()
+    transition_finished = C.Signal()
+    HANDLE_WIDTH = 20
+    HANDLE_HEIGHT = 36
+    HANDLE_GAP = 6
+    CONTENT_LEFT = HANDLE_WIDTH+HANDLE_GAP
+
+    def __init__(self,content,parent=None):
+        super().__init__(parent)
+        self.content = content
+        content.setParent(self)
+        self.expanded = True
+        self.expanded_width = self.CONTENT_LEFT+content.width()
+        self.setFixedWidth(self.expanded_width)
+        self.setSizePolicy(W.QSizePolicy.Fixed,W.QSizePolicy.Expanding)
+        self.handle = W.QToolButton(self)
+        self.handle.setObjectName('sidebarHandle')
+        self.handle.setFixedSize(self.HANDLE_WIDTH,self.HANDLE_HEIGHT)
+        self.handle.clicked.connect(self.toggle)
+        self.animation = C.QVariantAnimation(self)
+        self.animation.setDuration(200)
+        self.animation.setEasingCurve(C.QEasingCurve.InOutCubic)
+        self.animation.valueChanged.connect(lambda value:self.setFixedWidth(round(value)))
+        self.animation.finished.connect(self.finish_transition)
+        self.update_handle()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.handle.move(0,max(0,(self.height()-self.HANDLE_HEIGHT)//2))
+        self.content.setGeometry(self.CONTENT_LEFT,0,self.expanded_width-self.CONTENT_LEFT,self.height())
+
+    def update_handle(self):
+        self.handle.setText('›' if self.expanded else '‹')
+        label = 'Hide sidebar' if self.expanded else 'Show sidebar'
+        self.handle.setToolTip(label+' (Ctrl+B)')
+        self.handle.setAccessibleName(label)
+
+    def toggle(self):
+        # Reverse from the current width if the user toggles again mid-slide.
+        self.animation.stop()
+        self.expanded = not self.expanded
+        if self.expanded:
+            self.content.show()
+        self.update_handle()
+        self.transition_started.emit()
+        self.animation.setStartValue(self.width())
+        self.animation.setEndValue(self.expanded_width if self.expanded else self.HANDLE_WIDTH)
+        if self.isVisible():
+            self.animation.start()
+        else:
+            self.setFixedWidth(round(self.animation.endValue()))
+            self.finish_transition()
+
+    def finish_transition(self):
+        if not self.expanded:
+            self.content.hide()   # collapsed controls must not receive keyboard focus
+        self.transition_finished.emit()
+
+
 class ToggleSwitch(W.QCheckBox):
     """A styled switch retaining QCheckBox signals and keyboard accessibility."""
     def __init__(self,text):

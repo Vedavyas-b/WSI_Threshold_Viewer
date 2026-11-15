@@ -38,6 +38,16 @@ and cached heatmaps. Showing or dismissing a centred notice keeps the same
 update mode. Check these behaviors
 with `python -m unittest tests.test_zoom_fit.HeatmapNavigation -v`.
 
+For the sidebar drawer and Keyboard Help layout, run
+`.venv\Scripts\python.exe -m unittest tests.test_sidebar_drawer -v`.
+Check Ctrl+B and the arrow handle, fixed control sizes during the slide, rapid
+reversal, Fit, manual zoom/pan, linked and independent Compare navigation, cached
+heatmap identity, per-tab state, and no modified mark from opening/closing the
+drawer. Keyboard Help should fit without scrolling on a sufficiently large
+screen, retaining scroll access on smaller screens. Also try repeated transitions
+locally and over Remote Desktop; automated timings do not measure remote display
+delivery or prove its contribution to perceived lag.
+
 To look at every warning and notice dialog one after another, run:
 
 ```powershell

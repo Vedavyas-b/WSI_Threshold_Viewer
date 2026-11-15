@@ -171,6 +171,7 @@ class Window(W.QMainWindow):
         Text and number fields keep letter keys, so typing never triggers them."""
         bindings = [
             ('Ctrl+T',self.add,True),
+            ('Ctrl+B',self.toggle_sidebar,False),
             ('Ctrl+W',lambda:self.close_tab(self.tabs.currentIndex()),True),
             ('Ctrl+Tab',lambda:self.cycle_tabs(1),True),
             ('Ctrl+Shift+Tab',lambda:self.cycle_tabs(-1),True),
@@ -387,6 +388,12 @@ class Window(W.QMainWindow):
         tab = self.tabs.currentWidget()
         if tab is not None:
             tab.fit_views()
+
+    def toggle_sidebar(self):
+        tab = self.tabs.currentWidget()
+        if tab is not None:
+            tab.focus_image()
+            tab.sidebar_drawer.toggle()
 
     def save_visualization(self):
         tab = self.tabs.currentWidget()

@@ -35,6 +35,9 @@ QLabel#brand { font-size: 18px; font-weight: 600; color: #1d2939; padding-right:
 QLabel#version { color: #64748b; font-size: 11px; padding: 2px 8px; background: #f1f5f9; border-radius: 8px; }
 QToolButton { background: transparent; border: none; border-radius: 6px; padding: 6px 8px; }
 QToolButton:hover { background: #eef6f7; }
+QToolButton#sidebarHandle { background: #ffffff; color: #64748b; border: 1px solid #cbd5e1; border-radius: 6px; padding: 0; font-size: 18px; }
+QToolButton#sidebarHandle:hover, QToolButton#sidebarHandle:focus { background: #eef6f7; color: #0f7e87; border-color: #0f7e87; }
+QToolButton#sidebarHandle:pressed { background: #dceff0; }
 QToolBar QToolButton { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 12px; margin-left: 8px; }
 QToolBar QToolButton:hover { background: #eef6f7; border-color: #b4d8dc; }
 QToolBar QToolButton:pressed { background: #dceff0; }

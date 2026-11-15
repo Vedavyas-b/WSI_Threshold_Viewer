@@ -278,7 +278,7 @@ class KeyboardHelpDialog(W.QDialog):
         self.setWindowTitle('Keyboard Help')
         self.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
         self.setMinimumWidth(720)
-        self.resize(880,490)
+        self.resize(1120,680)
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(24,20,24,20)
         layout.setSpacing(10)
@@ -319,6 +319,7 @@ class KeyboardHelpDialog(W.QDialog):
                 ('Ctrl+S','Save visualization as PNG'),
                 ('Ctrl+E','Export this view as a .wsiview file'),
                 ('Ctrl+O','Open a shared view'),
+                ('Ctrl+B','Show / hide sidebar'),
             ]),
             ('Image Navigation',[
                 ('Ctrl+Scroll','Zoom in / out'),
@@ -367,7 +368,7 @@ class KeyboardHelpDialog(W.QDialog):
         screen = self.screen()
         if screen:
             available = screen.availableGeometry()
-            self.setMinimumWidth(min(720,available.width()-80))
+            self.setMinimumWidth(min(900,max(320,available.width()-80)))
             self.resize(min(self.width(),available.width()-80),min(self.height(),available.height()-80))
         open_without_button_focus(self)
 
