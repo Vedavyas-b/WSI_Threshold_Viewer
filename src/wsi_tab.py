@@ -747,6 +747,7 @@ class WsiTab(W.QWidget):
             if target.transform() != source.transform():
                 target.setTransform(source.transform())
             target.centerOn(source.mapToScene(source.viewport().rect().center()))
+            target.schedule_tiles()
             self.sync_zoom_percentage(source.transform().m11()*100)
         finally:
             self.syncing_views = False

@@ -1,6 +1,7 @@
 """The slide image view: base image and heatmap layers, zoom, fit, pan and the notice card."""
 import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from uuid import uuid4
 
 
 class SlideView(W.QGraphicsView):
@@ -29,6 +30,16 @@ class SlideView(W.QGraphicsView):
             item.setTransformationMode(C.Qt.SmoothTransformation)
         self.overlay_item.setZValue(1)
         self.overlay_source = None
+        self.wsi_source = None
+        self.tile_items = {}
+        self.tile_requests = {}
+        self.tile_client = uuid4().hex
+        self.tile_store = None
+        self.detail_error = None
+        self.detail_notice = None   # some tiles could not be read for now; retried
+        self.tile_timer = C.QTimer(self)
+        self.tile_timer.setSingleShot(True)
+        self.tile_timer.timeout.connect(self.update_tiles)
         self.setDragMode(W.QGraphicsView.ScrollHandDrag)
         self.setTransformationAnchor(W.QGraphicsView.AnchorUnderMouse)
         # Compare changes viewport sizes, including deferred header/scrollbar
@@ -47,10 +58,17 @@ class SlideView(W.QGraphicsView):
         self.fit_timer.timeout.connect(self.fit_to_viewport)
         self.horizontalScrollBar().valueChanged.connect(lambda value:self.navigation_changed.emit())
         self.verticalScrollBar().valueChanged.connect(lambda value:self.navigation_changed.emit())
+        self.navigation_changed.connect(self.schedule_tiles)
 
     def focusInEvent(self,event):
         super().focusInEvent(event)
         self.activated.emit()
+
+    def event(self,event):
+        result = super().event(event)
+        if event.type() == C.QEvent.DevicePixelRatioChange:
+            self.schedule_tiles()
+        return result
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -59,11 +77,129 @@ class SlideView(W.QGraphicsView):
         # A frozen view (while Compare changes the layout) refits once when it thaws.
         if getattr(self,'auto_fit',False) and not getattr(self,'frozen',False):
             self.fit_timer.start(0)
+        self.schedule_tiles()
 
     def showEvent(self,event):
         super().showEvent(event)
         if self.auto_fit and not self.frozen:
             self.fit_timer.start(0)
+        self.schedule_tiles()
+
+    def hideEvent(self,event):
+        self.tile_timer.stop()
+        if self.tile_store is not None:
+            self.tile_store.release(self.tile_client)
+        self.tile_requests.clear()
+        for item in self.tile_items.values():
+            self.scene().removeItem(item)
+        self.tile_items.clear()
+        super().hideEvent(event)
+
+    def schedule_tiles(self):
+        if getattr(self,'wsi_source',None) is not None and not self.detail_error and self.isVisible():
+            # A fixed deadline coalesces a burst without starving continuous pan.
+            if not self.tile_timer.isActive():
+                self.tile_timer.start(30)
+
+    def reset_tiles(self,source=None):
+        self.tile_timer.stop()
+        if self.tile_store is not None:
+            self.tile_store.release(self.tile_client)
+        for item in self.tile_items.values():
+            self.scene().removeItem(item)
+        self.tile_items.clear()
+        self.tile_requests.clear()
+        self.detail_error = None
+        self.detail_notice = None
+        self.wsi_source = source
+        if source is not None and self.tile_store is None:
+            from wsi_tiles import tile_store
+            self.tile_store = tile_store()
+            self.tile_store.available.connect(self.tile_available)
+            self.tile_store.failed.connect(self.tile_failed)
+            self.tile_store.unavailable.connect(self.tile_unavailable)
+            self.tile_store.exhausted.connect(self.tile_exhausted)
+            store,client = self.tile_store,self.tile_client
+            self.destroyed.connect(lambda:None if C.QCoreApplication.closingDown() else store.release(client))
+        self.schedule_tiles()
+
+    def update_tiles(self):
+        if self.wsi_source is None or self.detail_error or not self.isVisible() or self.frozen:
+            return
+        if self.wsi_source.token in self.tile_store.errors:
+            self.tile_failed(self.wsi_source.token,'Previously failed detail source')
+            return
+        visible = self.mapToScene(self.viewport().rect()).boundingRect()
+        bounds = visible.left(),visible.top(),visible.right(),visible.bottom()
+        requests = self.wsi_source.tiles(bounds,self.transform().m11(),self.viewport().devicePixelRatioF())
+        self.tile_requests = {request[0]:request for request in requests}
+        # Keep visible tiles from the previous resolution underneath incoming
+        # tiles. Offscreen items go immediately; the total remains bounded.
+        for key in list(self.tile_items):
+            item = self.tile_items[key]
+            if key not in self.tile_requests and (not requests or not item.sceneBoundingRect().intersects(visible)):
+                self.scene().removeItem(self.tile_items.pop(key))
+            else:
+                item.setZValue(.5 if key in self.tile_requests else .4)
+        for key in self.tile_requests:
+            self.tile_available(key)
+        self.tile_store.request(self.tile_client,self.wsi_source,requests)
+        self.trim_previous_tiles()
+        self.refresh_detail_notice()
+
+    def trim_previous_tiles(self):
+        complete = all(key in self.tile_items for key in self.tile_requests)
+        for key in list(self.tile_items):
+            if key not in self.tile_requests and (complete or len(self.tile_items) > 64):
+                self.scene().removeItem(self.tile_items.pop(key))
+
+    @C.Slot(object)
+    def tile_available(self,key):
+        if key not in self.tile_requests or key in self.tile_items or self.wsi_source is None:
+            return
+        image = self.tile_store.get(key)
+        if image is None:
+            return
+        _,_,_,(x,y,w,h) = self.tile_requests[key]
+        item = self.scene().addPixmap(G.QPixmap.fromImage(image))
+        item.setShapeMode(W.QGraphicsPixmapItem.BoundingRectShape)
+        item.setTransformationMode(C.Qt.SmoothTransformation)
+        item.setZValue(.5)
+        item.setPos(x,y)
+        item.setTransform(G.QTransform.fromScale(w/image.width(),h/image.height()))
+        self.tile_items[key] = item
+        self.trim_previous_tiles()
+        self.refresh_detail_notice()
+
+    def refresh_detail_notice(self):
+        notice = self.tile_store.detail_status(self.tile_requests) if self.tile_store is not None else None
+        if notice != self.detail_notice:
+            self.detail_notice = notice
+            self.viewport().update()
+
+    @C.Slot(str)
+    def tile_unavailable(self,token):
+        if self.wsi_source is None or self.wsi_source.token != token or self.detail_error:
+            return
+        self.refresh_detail_notice()
+        # Ask again once the failed tiles may be read, even if the view stays still.
+        C.QTimer.singleShot(round(self.tile_store.retry_after*1000)+100,self,self.schedule_tiles)
+
+    @C.Slot(str)
+    def tile_exhausted(self,token):
+        if self.wsi_source is not None and self.wsi_source.token == token:
+            self.refresh_detail_notice()
+
+    @C.Slot(str,str)
+    def tile_failed(self,token,message):
+        if self.wsi_source is not None and self.wsi_source.token == token:
+            self.detail_error = 'High-resolution detail unavailable; showing the analysis image.'
+            for item in self.tile_items.values():
+                self.scene().removeItem(item)
+            self.tile_items.clear()
+            self.tile_requests.clear()
+            self.tile_store.release(self.tile_client)
+            self.viewport().update()
 
     def begin_sidebar_transition(self):
         self.sidebar_center = (self.mapToScene(self.viewport().rect().center())
@@ -104,6 +240,7 @@ class SlideView(W.QGraphicsView):
                 self.restore_center(self.frozen_center)
             self.frozen_center = None
             self.viewport().update()
+            self.schedule_tiles()
 
     def fit_to_viewport(self):
         if self.frozen or not self.auto_fit or self.item.pixmap().isNull():
@@ -144,6 +281,13 @@ class SlideView(W.QGraphicsView):
             painter.end()
         elif self.notice:
             self.paint_notice(*self.notice)
+        elif self.detail_error or self.detail_notice:
+            painter = G.QPainter(self.viewport())
+            painter.fillRect(C.QRect(8,8,min(self.viewport().width()-16,480),36),G.QColor('#fff4d6'))
+            painter.setPen(G.QColor('#624600'))
+            painter.drawText(C.QRect(16,8,self.viewport().width()-32,36),C.Qt.AlignVCenter,
+                             self.detail_error or self.detail_notice)
+            painter.end()
 
     def set_notice(self,title=None,text=None):
         """Show a centred card over a lightly shaded slide, or clear it."""
@@ -175,12 +319,14 @@ class SlideView(W.QGraphicsView):
 
     @staticmethod
     def pixmap_from(array):
-        h,w,_ = array.shape
-        image = G.QImage(array.data,w,h,array.strides[0],G.QImage.Format_RGB888).copy()
+        h,w,channels = array.shape
+        fmt = G.QImage.Format_RGBA8888 if channels == 4 else G.QImage.Format_RGB888
+        image = G.QImage(array.data,w,h,array.strides[0],fmt).copy()
         return G.QPixmap.fromImage(image)
 
     def display(self, array, fit=False, pixmap=None):
         # Pass an existing pixmap of the same image to share it without copying.
+        self.reset_tiles(getattr(array,'wsi_source',None))
         self.zoom_point = None
         self.sidebar_center = None
         self.frozen_center = None
@@ -195,6 +341,7 @@ class SlideView(W.QGraphicsView):
 
     def clear(self):
         """Show no image, as in an empty tab."""
+        self.reset_tiles()
         self.zoom_point = None
         self.sidebar_center = None
         self.frozen_center = None
@@ -207,21 +354,24 @@ class SlideView(W.QGraphicsView):
     def clear_overlay(self):
         self.overlay_item.setPixmap(G.QPixmap())
         self.overlay_source = None
+        self.overlay_item.setOpacity(1.)
         self.set_overlay_visible(False)
 
     def cache_overlay(self,array,visible,pixmap=None):
         # Convert only when the heatmap array changed; pixmap shares an existing one.
         if array is not self.overlay_source or self.overlay_item.pixmap().isNull():
-            self.overlay_item.setPixmap(pixmap if pixmap is not None else self.pixmap_from(array))
+            layer = getattr(array,'heatmap_layer',None) if self.wsi_source is not None else None
+            self.overlay_item.setPixmap(pixmap if pixmap is not None else self.pixmap_from(layer if layer is not None else array))
+            self.overlay_item.setOpacity(getattr(array,'heatmap_opacity',1.) if layer is not None else 1.)
             self.overlay_source = array
         self.set_overlay_visible(visible)
 
     def set_overlay_visible(self,visible):
-        # The heatmap image already contains the base image, so the base layer
-        # underneath is hidden while it shows instead of being painted twice.
+        # Raster overlays are complete RGB composites. WSI overlays contain
+        # colour/alpha only, leaving overview and sharper tiles underneath.
         shown = visible and not self.overlay_item.pixmap().isNull()
         self.overlay_item.setVisible(shown)
-        self.item.setVisible(not shown)
+        self.item.setVisible(self.wsi_source is not None or not shown)
 
     def fit(self):
         self.zoom_point = None

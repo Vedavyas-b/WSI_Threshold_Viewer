@@ -140,18 +140,24 @@ def render(base, mask, distance, blur, lower, upper, opacity, progress=None):
     if upper < lower:
         raise ValueError('Upper threshold must be at least the lower threshold.')
     result = base.copy()
+    # WSI display needs colour/alpha independent from the sharp tissue tiles.
+    # Keep the original RGB composite for analysis-resolution PNG exports.
+    layer = None
+    if getattr(base,'wsi_source',None) is not None:
+        layer = result.heatmap_layer = np.empty((*mask.shape,4),np.uint8)
+        result.heatmap_opacity = opacity
     height = distance.shape[0]
     step = max(64, math.ceil(height/40))
     for top in range(0, height, step):
         rows = slice(top, min(top+step, height))
         result[rows] = _render_rows(result[rows], base[rows], mask[rows], distance[rows], blur[rows],
-                                    lower, upper, opacity)
+                                    lower, upper, opacity, None if layer is None else layer[rows])
         if progress is not None:
             progress(rows.stop/height)
     return result
 
 
-def _render_rows(result, base, mask, distance, blur, lower, upper, opacity):
+def _render_rows(result, base, mask, distance, blur, lower, upper, opacity, layer=None):
     # Render without NumPy's costly boolean-indexed RGB blending. Keeping one
     # reusable floating-point work array and using OpenCV for blending/copying
     # substantially reduces both time and peak RAM.
@@ -166,5 +172,8 @@ def _render_rows(result, base, mask, distance, blur, lower, upper, opacity):
     heat = cv2.applyColorMap(colour_values, cv2.COLORMAP_JET)
     heat[blur] = (127,127,127)
     heat = cv2.cvtColor(heat, cv2.COLOR_BGR2RGB)
+    if layer is not None:
+        layer[:,:,:3] = heat
+        layer[:,:,3] = (mask != 0).astype(np.uint8)*255
     blended = cv2.addWeighted(base, 1-opacity, heat, opacity, 0)
     return cv2.copyTo(blended, mask, result)
