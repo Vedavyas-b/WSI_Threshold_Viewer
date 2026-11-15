@@ -39,12 +39,12 @@ Open** with how to open one.
 
 ## Load a WSI
 
-Use **Load Base Image**, **Load Tissue Mask** and **Load Mapping CSV** in the
+Use **Load Base Image / WSI**, **Load Tissue Mask** and **Load Mapping CSV** in the
 sidebar's **Inputs** section.
 
 | Input | Format |
 | --- | --- |
-| Base image | PNG, JPEG or TIFF. Raw SVS reading is not included in this version. |
+| Base image | PNG, JPEG or TIFF; the optional WSI source preview also reads SVS and NDPI. |
 | Tissue mask | Grayscale image with the same dimensions as the base image |
 | Mapping CSV | The inference CSV for the same WSI |
 
@@ -65,6 +65,62 @@ All studies use fixed settings: patch size 224, stride 112, analysis
 magnification 40 and mask magnification 2.5. They have no editable controls or
 experiment JSON loader. A CSV alone cannot establish its coordinate scale, and
 matching dimensions do not prove slide identity: check the displayed filenames.
+
+For the optional direct-WSI preview, use **Load Base Image / WSI** to select the
+original SVS or NDPI, then provide its existing tissue mask and mapping CSV.
+Either image or mask can be selected first. The WSI must report a 40x objective
+and contain a stored level near the current 2.5x analysis scale (within 1% in
+both dimensions and reported downsample). Its dimensions must exactly match
+the mask. Use masks for the uncropped, unrotated slide; matching filenames and
+dimensions alone do not establish alignment. No mask generation or resampling
+is performed. Unsupported geometry is rejected; the PNG workflow remains.
+
+The analysis image provides a fast overview. In Stage 2, zooming beyond its
+available screen-pixel resolution requests higher-resolution WSI regions in
+the background. The overview stays visible while detail loads. Panning reuses
+cached regions and requests newly visible ones without rebuilding the heatmap.
+Display scaling is included when choosing a resolution level. Between stored
+levels, the finer level is reduced in the background to about one pixel per
+screen pixel, reducing the amount of downscaling during painting. The percentage
+still describes zoom relative to the analysis image, not microscope magnification.
+
+Anomaly colours are a separate transparent layer above the WSI detail. They
+retain the original analysis resolution: zooming does not create finer anomaly
+predictions. Reduce opacity or switch off **Show Overlay** to inspect tissue
+clearly; opacity 1 covers masked tissue with opaque anomaly colours. CSV
+scoring/patch counts remain the same. Reader colour differences can change the
+appearance relative to an IFR PNG. Shared views retain the original
+WSI path and read it again against the saved mask on import. The recipient needs
+the WSI-capable preview and OpenSlide dependencies.
+
+The two panes share a bounded decoded-image cache (128 MiB). Visible detail
+items are limited to 64 per pane and released when a pane is hidden. Extremely
+large viewports may use a coarser level to stay within that limit. Each shown
+WSI is opened once for detail reads and closed when no pane shows it. On a
+read error the loader retries once using a fresh slide connection. If that also
+fails, only the unreadable regions are paused; other regions continue loading.
+Failed regions are tried again after five seconds, for at most three failed
+jobs per tile (two read attempts per job). If that budget is exhausted, automatic
+retries stop for those tiles and a notice asks you to reload the input. This
+also bounds retries for permanent native decoding errors, which OpenSlide may
+report in the same way as network errors. A WSI with changed pyramid geometry,
+an allocation failure or another unexpected exception stops detail reads with
+a notice. Reloading the input creates a fresh source and retry budget.
+When changing resolution, visible previous tiles remain beneath incoming detail
+within the same 64-item limit, then are released once replacements have arrived.
+Shared-drive responsiveness is not yet measured. Analysis arrays and overlays
+need additional memory beyond the tile cache.
+
+**Save Visualization PNG** still exports the analysis-resolution composite,
+not a high-resolution screenshot of the current tile viewport. Exported scores,
+thresholds and navigation retain their existing meaning. Raster PNG viewing
+uses the previous display path.
+
+From source, install the optional dependencies with
+`.venv\Scripts\python.exe -m pip install -r requirements-wsi.txt`, then run
+`Start_Viewer.bat`. Large analysis images may require several GB of RAM; WSI
+analysis levels above 120 million pixels are rejected. The installer and its
+bundled native-library licences have not yet been validated for this preview.
 
 ## Thresholds and the heatmap
 

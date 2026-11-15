@@ -54,6 +54,45 @@ Check repeated off/on toggles preserve both centres and zoom levels, linked
 views follow pans made in Single mode, and different WSIs retain independent
 positions when Compare reopens.
 
+Direct WSI Stage 1 has focused checks in `tests.test_wsi_sources`, using fake
+OpenSlide objects and synthetic PNGs rather than real slide files. Run
+`.venv\Scripts\python.exe -m unittest tests.test_wsi_sources -v`.
+On Windows, also manually load each sample SVS with its existing mask/CSV in
+both input orders, use Compare, and export/reopen a `.wsiview`. Check the same
+analysis dimensions and CSV results as the PNG workflow; blended pixels need
+not be identical. Check that a mismatched mask or unsupported level is rejected
+and the existing loaded inputs remain available after a failed replacement.
+Real WSI reads and GUI checks are run by the user, not the agent.
+
+Stage 2 focused tests are `tests.test_wsi_tiles`: bounded geometry, resolution
+selection including DPR and reduction between levels, overlap, independent
+alpha overlay, unchanged RGB exports, stale results, hidden panes, linked
+Compare/cache sharing and errors. Read recovery checks cover a transient
+failure, a persistent failure with one retry only, fresh-handle reopening, no
+duplicate reads of completed tiles, cancellation during retry backoff, geometry
+changes without retry, one shared handle across jobs until the WSI is no longer
+shown, replacing a broken shared handle, and pausing only failed tiles before
+asking for them again. Zoom
+checks cover retained detail until replacement and the shared 64-item limit.
+Additional regressions cover retiring a source during a delayed open, deferring
+close until all readers return, replacing a broken handle while another reader
+still holds it, loading healthy regions after an unreadable first tile, stopping
+after three failed jobs per tile and resetting only the recovered tile's budget.
+These checks use fake readers and deterministic thread synchronization.
+Run `.venv\Scripts\python.exe -m unittest tests.test_wsi_tiles tests.test_wsi_sources tests.test_zoom_fit.HeatmapNavigation tests.test_zoom_fit.CompareNavigation tests.test_sidebar_drawer -v`.
+Workers use fake OpenSlide readers in these tests; no company slides are read.
+Manually zoom a WSI to 200–400% with overlay hidden, wait for detail, pan, then
+show the overlay and vary opacity. Compare with the PNG at the same analysis
+zoom. Check boundaries stay attached, percentages/patch counts do not change,
+and sidebar/Compare toggles preserve focus. Check shared-drive behavior on real
+data before drawing performance conclusions. PNG exports remain analysis-level.
+For a manual WSI pan trace, run `.venv\Scripts\python.exe tests\trace_pan.py`,
+load a WSI with its mask/CSV, wait for detail at 200–400%, then drag with overlay
+both off and on. The tracer watches the actual SlideView paint path, but does
+not separately time native opens or tile decodes; its background-job count is
+not a tile-job count. Compare cold and cached pans and note zoom, display
+scaling, viewport and memory. Synthetic pan timings are not a WSI benchmark.
+
 To look at every warning and notice dialog one after another, run:
 
 ```powershell
@@ -105,10 +144,31 @@ On a Windows computer, with the built installer:
 
 ## Known limits
 
-- Raw SVS slides are not read; use a PNG, JPEG or TIFF base image.
+- Direct SVS/NDPI reading requires the optional OpenSlide dependencies and the
+  supported analysis geometry; other inputs use a PNG, JPEG or TIFF base image.
 - The WSI name check compares filenames, not image contents, and matching
   dimensions do not prove two files belong to one slide.
 - A CSV alone cannot establish its coordinate scale; the fixed mapping settings
   (patch 224, stride 112, magnifications 40 and 2.5) are assumed.
 - Large slides can use a lot of memory, especially with several tabs open.
 - Settings are kept only while tabs are open; nothing is restored after restart.
+
+## Windows memory recording
+
+The memory recorder is a local developer tool under the ignored `tests/`
+directory; it is not included in a fresh checkout. When that tool is available,
+run `.\.venv\Scripts\python.exe -B tests\trace_memory.py` from the project
+folder. A separate recorder samples a dedicated viewer process every 200ms,
+including during loading/rendering. Type checkpoint labels in the terminal.
+Close the viewer normally to save the final summary. No inputs open automatically.
+Reports stay under the ignored tests/memory_reports directory. For repeatable
+sessions, mark the empty baseline, loaded inputs, completed heatmap, first and
+repeated pans, same-slide and different-slide Compare, and closed tabs after a
+15-second wait. Repeat comparable load/build/close cycles five times, then
+compare against the PNG workflow in a fresh process. Check for a stable plateau
+rather than requiring memory to return exactly to baseline: caches and native
+allocators may retain memory. Process peaks cover brief spikes between samples;
+sampled private-memory maxima and system minima can miss very short changes.
+The report includes working set, private/committed bytes, process lifetime peaks,
+system memory headroom and named checkpoints. It measures the remote app process
+when run over Remote Desktop; other users can affect system-wide headroom.

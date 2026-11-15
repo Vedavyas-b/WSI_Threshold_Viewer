@@ -42,6 +42,13 @@ saving, the log file and keyboard shortcuts.
 After the one-time [preview setup](docs/DEVELOPER_GUIDE.md#source-preview),
 double-click **Start_Viewer.bat** in the project folder on Windows.
 
+The optional direct-WSI preview needs
+`.venv\Scripts\python.exe -m pip install -r requirements-wsi.txt` as well.
+It accepts SVS/NDPI with an existing mask and mapping CSV. Stage 2 adds
+background detail tiles beneath a separate anomaly overlay as you zoom.
+Automatic masks are not included. PNG exports retain analysis resolution.
+See the input requirements in the [User Guide](docs/USER_GUIDE.md).
+
 The same launcher works on both branches: dev enables preview tools, main uses
 stable behavior. To produce an installer, follow the
 [Build and Release Guide](docs/BUILD_AND_RELEASE.md).
