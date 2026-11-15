@@ -37,12 +37,45 @@ class ToolbarMenu(W.QMenu):
         self.setWindowOpacity(1.)
 
 
+class SidebarHandle(W.QToolButton):
+    """The drawer's handle: a chevron drawn exactly in the middle of the button.
+    A text arrow sits off centre and its weight changes with the font."""
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.pointing_right = True
+        self.setAttribute(C.Qt.WA_Hover)
+
+    def set_pointing_right(self,right):
+        self.pointing_right = right
+        self.update()
+
+    def paintEvent(self,event):
+        option = W.QStyleOptionToolButton()
+        self.initStyleOption(option)
+        option.text = ''
+        option.icon = G.QIcon()
+        painter = W.QStylePainter(self)
+        painter.drawComplexControl(W.QStyle.CC_ToolButton,option)   # background and border from the style sheet
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        active = self.underMouse() or self.hasFocus()
+        pen = G.QPen(G.QColor('#0f7e87' if active else '#64748b'),1.75)
+        pen.setCapStyle(C.Qt.RoundCap)
+        pen.setJoinStyle(C.Qt.RoundJoin)
+        painter.setPen(pen)
+        center = C.QRectF(self.rect()).center()
+        half_width,half_height = 2.5,5.
+        tip = half_width if self.pointing_right else -half_width
+        painter.drawPolyline([C.QPointF(center.x()-tip,center.y()-half_height),
+                              C.QPointF(center.x()+tip,center.y()),
+                              C.QPointF(center.x()-tip,center.y()+half_height)])
+
+
 class SidebarDrawer(W.QWidget):
     """Slide a fixed-width sidebar by clipping it, leaving a handle to reopen it."""
     transition_started = C.Signal()
     transition_finished = C.Signal()
     HANDLE_WIDTH = 20
-    HANDLE_HEIGHT = 36
+    HANDLE_HEIGHT = 44
     HANDLE_GAP = 6
     CONTENT_LEFT = HANDLE_WIDTH+HANDLE_GAP
 
@@ -54,7 +87,7 @@ class SidebarDrawer(W.QWidget):
         self.expanded_width = self.CONTENT_LEFT+content.width()
         self.setFixedWidth(self.expanded_width)
         self.setSizePolicy(W.QSizePolicy.Fixed,W.QSizePolicy.Expanding)
-        self.handle = W.QToolButton(self)
+        self.handle = SidebarHandle(self)
         self.handle.setObjectName('sidebarHandle')
         self.handle.setFixedSize(self.HANDLE_WIDTH,self.HANDLE_HEIGHT)
         self.handle.clicked.connect(self.toggle)
@@ -71,7 +104,7 @@ class SidebarDrawer(W.QWidget):
         self.content.setGeometry(self.CONTENT_LEFT,0,self.expanded_width-self.CONTENT_LEFT,self.height())
 
     def update_handle(self):
-        self.handle.setText('›' if self.expanded else '‹')
+        self.handle.set_pointing_right(self.expanded)
         label = 'Hide sidebar' if self.expanded else 'Show sidebar'
         self.handle.setToolTip(label+' (Ctrl+B)')
         self.handle.setAccessibleName(label)
