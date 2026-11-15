@@ -783,8 +783,6 @@ class WsiTab(W.QWidget):
                                   self.view.overlay_item.pixmap() if same else None)
 
     def set_comparison(self,enabled):
-        center = self.view.mapToScene(self.view.viewport().rect().center())
-        auto_fit = self.view.auto_fit
         # Change the pane layout as one operation. Intermediate resize/show
         # events must not refit and synchronize the large pixmaps repeatedly.
         views = (self.view,self.view_b)
@@ -803,8 +801,6 @@ class WsiTab(W.QWidget):
         finally:
             for view in views:
                 view.freeze(False)
-            if not auto_fit:
-                self.view.centerOn(center)
             del blockers
         self.sync_views(self.view)
         if not self.active_view.item.pixmap().isNull():

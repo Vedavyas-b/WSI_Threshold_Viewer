@@ -31,12 +31,16 @@ class SlideView(W.QGraphicsView):
         self.overlay_source = None
         self.setDragMode(W.QGraphicsView.ScrollHandDrag)
         self.setTransformationAnchor(W.QGraphicsView.AnchorUnderMouse)
+        # Compare changes viewport sizes, including deferred header/scrollbar
+        # layout. Keep the viewed location centred through every resize.
+        self.setResizeAnchor(W.QGraphicsView.AnchorViewCenter)
         self.setRenderHint(G.QPainter.SmoothPixmapTransform)
         self.zoom_point = None
         self.zoom_press_position = None
         self.notice = None
         self.auto_fit = True
         self.frozen = False
+        self.frozen_center = None
         self.sidebar_center = None
         self.fit_timer = C.QTimer(self)
         self.fit_timer.setSingleShot(True)
@@ -73,11 +77,14 @@ class SlideView(W.QGraphicsView):
         self.sidebar_center = None
 
     def restore_sidebar_center(self):
-        self.centerOn(self.sidebar_center)
+        self.restore_center(self.sidebar_center)
+
+    def restore_center(self,center):
+        self.centerOn(center)
         # centerOn() approximates using integer scrollbars and a geometric
         # viewport centre. Match the actual centre pixel used when capturing
         # the view, so odd/even viewport sizes cannot accumulate pan drift.
-        delta = self.mapFromScene(self.sidebar_center)-self.viewport().rect().center()
+        delta = self.mapFromScene(center)-self.viewport().rect().center()
         horizontal,vertical = self.horizontalScrollBar(),self.verticalScrollBar()
         horizontal.setValue(horizontal.value()+delta.x())
         vertical.setValue(vertical.value()+delta.y())
@@ -85,11 +92,17 @@ class SlideView(W.QGraphicsView):
     def freeze(self,frozen):
         """Pause fitting and painting while the layout changes in one step (Compare on or
         off); on thawing, fit once to the final size and repaint."""
+        if frozen and not self.frozen:
+            self.frozen_center = (self.mapToScene(self.viewport().rect().center())
+                                  if not self.auto_fit and not self.item.pixmap().isNull() else None)
         self.frozen = frozen
         self.fit_timer.stop()
         if not frozen:
             if self.auto_fit:
                 self.fit_to_viewport()
+            elif self.frozen_center is not None and not self.item.pixmap().isNull():
+                self.restore_center(self.frozen_center)
+            self.frozen_center = None
             self.viewport().update()
 
     def fit_to_viewport(self):
@@ -170,6 +183,7 @@ class SlideView(W.QGraphicsView):
         # Pass an existing pixmap of the same image to share it without copying.
         self.zoom_point = None
         self.sidebar_center = None
+        self.frozen_center = None
         self.zoom_press_position = None
         self.item.setPixmap(pixmap if pixmap is not None else self.pixmap_from(array))
         self.clear_overlay()
@@ -183,6 +197,7 @@ class SlideView(W.QGraphicsView):
         """Show no image, as in an empty tab."""
         self.zoom_point = None
         self.sidebar_center = None
+        self.frozen_center = None
         self.zoom_press_position = None
         self.item.setPixmap(G.QPixmap())
         self.clear_overlay()

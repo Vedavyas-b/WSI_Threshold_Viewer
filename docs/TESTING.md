@@ -48,6 +48,12 @@ screen, retaining scroll access on smaller screens. Also try repeated transition
 locally and over Remote Desktop; automated timings do not measure remote display
 delivery or prove its contribution to perceived lag.
 
+For Compare toggling at manual zoom, run
+`.venv\Scripts\python.exe -m unittest tests.test_zoom_fit.CompareNavigation -v`.
+Check repeated off/on toggles preserve both centres and zoom levels, linked
+views follow pans made in Single mode, and different WSIs retain independent
+positions when Compare reopens.
+
 To look at every warning and notice dialog one after another, run:
 
 ```powershell
