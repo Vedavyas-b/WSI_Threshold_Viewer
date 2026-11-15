@@ -1,5 +1,6 @@
 """WSI inputs: reading images, matching WSI names and checking mapping CSVs. No Qt."""
 import csv
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,79 @@ MAPPING_PARAMETERS = {
 }
 INPUT_NAMES = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
+WSI_EXTENSIONS = {'.svs','.ndpi'}
+BASE_FILTER = 'Images or WSI (*.png *.jpg *.jpeg *.tif *.tiff *.svs *.ndpi)'
+MASK_FILTER = 'Images (*.png *.jpg *.jpeg *.tif *.tiff)'
+
+
+class WsiImage(np.ndarray):
+    """Analysis pixels with immutable source geometry for detail viewing."""
+
+
+def is_wsi(path):
+    return Path(path).suffix.lower() in WSI_EXTENSIONS
+
+
+def read_base_image(path,mask_shape=None):
+    """Read a raster or a complete stored analysis-level WSI image, not sharp tiles.
+
+    Stage 1 supports the existing 40x-to-2.5x analysis geometry only. Never
+    resample a mask, guess a crop, or fall back to reading all of level zero.
+    """
+    if not is_wsi(path):
+        return read_image(path,'RGB')
+    try:
+        import openslide
+    except (ImportError,OSError) as exc:
+        raise ValueError('Direct WSI reading requires OpenSlide. When running from source, install '
+                         'requirements-wsi.txt into the Windows environment, then restart the app.') from exc
+    with openslide.OpenSlide(str(path)) as slide:
+        try:
+            objective = float(slide.properties.get(openslide.PROPERTY_NAME_OBJECTIVE_POWER,''))
+        except (TypeError,ValueError):
+            objective = float('nan')
+        if not np.isfinite(objective) or abs(objective-MAPPING_PARAMETERS['Analysis magnification']) > .01:
+            raise ValueError('Direct WSI reading requires a WSI reporting a 40x objective for the current analysis settings. '
+                             'Use the existing analysis PNG when magnification is missing or different.')
+        target = objective/MAPPING_PARAMETERS['Mask magnification']
+        candidates = []
+        for level,(size,downsample) in enumerate(zip(slide.level_dimensions,slide.level_downsamples)):
+            if level == 0 or not np.isfinite(downsample) or downsample <= 0:
+                continue
+            # Small discrepancies come from integer pyramid dimensions. Do not
+            # accept a completely different level just because a mask fits it.
+            ratios = (downsample,slide.dimensions[0]/size[0],slide.dimensions[1]/size[1])
+            if any(abs(ratio/target-1) > .01 for ratio in ratios):
+                continue
+            if mask_shape is not None and tuple(size) != (mask_shape[1],mask_shape[0]):
+                continue
+            candidates.append((abs(downsample-target),level,size))
+        if not candidates:
+            raise ValueError('No stored approximately 2.5x WSI level matches the existing mask/analysis geometry. '
+                             'Use the original analysis PNG and matching mask. Cropped or rotated masks are not supported.')
+        _,level,size = min(candidates)
+        if size[0]*size[1] > 120_000_000:
+            raise ValueError('The WSI analysis level exceeds the 120-million-pixel memory limit. '
+                             'Use the existing PNG workflow.')
+        logging.getLogger('app.load').info('Reading WSI analysis level %d: %d x %d px (downsample %.6g)\n%s',
+                                           level,size[0],size[1],slide.level_downsamples[level],path)
+        with slide.read_region((0,0),level,size) as rgba:
+            with Image.new('RGB',size,'white') as rgb:
+                with rgba.getchannel('A') as alpha:
+                    rgb.paste(rgba,mask=alpha)
+                from wsi_source import WsiSource
+                array = np.array(rgb).view(WsiImage)
+                array.wsi_source = WsiSource(str(path),tuple(slide.dimensions),tuple(slide.level_dimensions),
+                                             tuple(slide.level_downsamples),tuple(size))
+                return array
+
+
+def read_study_images(paths):
+    mask = read_image(paths['mask'],'L')
+    base = read_base_image(paths['base'],mask.shape)
+    if base.shape[:2] != mask.shape:
+        raise ValueError('Base image and tissue mask dimensions must match. Use the base image at mask magnification.')
+    return base,mask
 
 
 def read_image(path,mode):

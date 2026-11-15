@@ -26,7 +26,8 @@ from image_captions import captioned
 from native_controls import NumberField, SidebarDrawer, ThresholdField, ToggleSwitch
 from native_dialogs import ErrorDialog
 from slide_view import SlideView
-from wsi_data import (INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id, read_image, slide_name,
+from wsi_data import (BASE_FILTER, MASK_FILTER, INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id,
+                      is_wsi, read_base_image, read_image, read_study_images, slide_name,
                       validate_mapping_csv, validate_slide_names)
 
 LOG = logging.getLogger('app')
@@ -39,7 +40,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 
 PANE_NAMES = ('left','right')
 COMPARE_JOIN = ' vs '   # between the two WSI names of a Compare tab
-INPUT_TITLES = {'base':'Load Base Image','mask':'Load Tissue Mask','csv':'Load Mapping CSV'}
+INPUT_TITLES = {'base':'Load Base Image / WSI','mask':'Load Tissue Mask','csv':'Load Mapping CSV'}
 CHIP_TITLES = {'base':'Base Image','mask':'Tissue Mask','csv':'Mapping CSV'}
 SLIDE_SERIALS = itertools.count(1)
 # Narrow enough to leave the images most of the window, wide enough for the threshold rows.
@@ -1185,9 +1186,7 @@ class WsiTab(W.QWidget):
             for files in unique:
                 validate_slide_names(files)
                 validate_mapping_csv(files['csv'])
-                base,mask = read_image(files['base'],'RGB'),read_image(files['mask'],'L')
-                if base.shape[:2] != mask.shape:
-                    raise ValueError('Base image and tissue mask dimensions must match. Use the base image at mask magnification.')
+                base,mask = read_study_images(files)
                 images.append((base,mask))
             return images
         self.update_tab_name()
@@ -1301,10 +1300,7 @@ class WsiTab(W.QWidget):
         validate_slide_names(paths)
         validate_mapping_csv(paths['csv'])
         def read_study():
-            base,mask = read_image(paths['base'],'RGB'),read_image(paths['mask'],'L')
-            if base.shape[:2] != mask.shape:
-                raise ValueError('Base image and tissue mask dimensions must match. Use the base image at mask magnification.')
-            return base,mask
+            return read_study_images(paths)
         self.pending_study = dict(paths)
         LOAD_LOG.info('Loading preview sample\n%s',
                       '\n'.join(f'{INPUT_NAMES[key]}: {paths[key]}' for key in ('base','mask','csv')))
@@ -1331,8 +1327,8 @@ class WsiTab(W.QWidget):
             self.focus_image()
             return
         try:
-            pattern = 'CSV (*.csv)' if key=='csv' else 'Images (*.png *.jpg *.jpeg *.tif *.tiff)'
-            titles = {'base':'Select Base Image','mask':'Select Tissue Mask','csv':'Select Mapping CSV'}
+            pattern = 'CSV (*.csv)' if key=='csv' else BASE_FILTER if key=='base' else MASK_FILTER
+            titles = {'base':'Select Base Image or WSI','mask':'Select Tissue Mask','csv':'Select Mapping CSV'}
             side = f' for the {PANE_NAMES[pane]} image' if pane else ''
             title = titles[key] + (f' ({PANE_NAMES[pane].capitalize()} Image)' if pane else '')
             path,_ = W.QFileDialog.getOpenFileName(self,title,'',pattern)
@@ -1353,9 +1349,20 @@ class WsiTab(W.QWidget):
                 self.apply_input(pane,key,path,stale)
             else:
                 # Decode images in the worker so the window stays responsive.
-                mode = 'RGB' if key == 'base' else 'L'
+                slide = self.slides[pane]
+                mask_shape = (slide.mask.shape if slide is not None and slide.mask is not None
+                              and 'mask' not in stale else None)
+                def read_input():
+                    if key == 'base':
+                        return read_base_image(path,mask_shape)
+                    array = read_image(path,'L')
+                    if (slide is not None and slide.base is not None and is_wsi(slide.paths.get('base',''))
+                            and slide.base.shape[:2] != array.shape):
+                        raise ValueError('The mask must match the stored WSI analysis-level dimensions. '
+                                         'Cropped or resized masks are not supported; use the matching analysis PNG.')
+                    return array
                 self.pending_input = pane,key,path,stale
-                self.run(lambda:read_image(path,mode),self.image_loaded,
+                self.run(read_input,self.image_loaded,
                          'Loading '+lower_first(INPUT_NAMES[key])+side,LOAD_LOG)
         except Exception as exc:
             # An input check (ValueError) explains itself; anything else also logs its traceback.

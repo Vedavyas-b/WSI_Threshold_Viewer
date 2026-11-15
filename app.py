@@ -27,7 +27,7 @@ from ui_theme import STYLE, use_button_pointer
 from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, analysis_settings, check,
                        clean_name, described, file_entry, filename_part, locate_inputs, read_view, suggested_name,
                        utc_now, write_view)
-from wsi_data import INPUT_NAMES, input_slide_id, slide_name
+from wsi_data import BASE_FILTER, MASK_FILTER, INPUT_NAMES, input_slide_id, slide_name
 from wsi_tab import WsiTab, WsiTabBar, app_settings
 
 LOG = logging.getLogger('app')
@@ -640,7 +640,7 @@ class Window(W.QMainWindow):
         """Let the user pick each missing file; it must have the same WSI name."""
         for side,key,entry in missing:
             name = described(entry).replace('\\','/').rsplit('/',1)[-1]
-            pattern = 'CSV (*.csv)' if key == 'csv' else 'Images (*.png *.jpg *.jpeg *.tif *.tiff)'
+            pattern = 'CSV (*.csv)' if key == 'csv' else BASE_FILTER if key == 'base' else MASK_FILTER
             chosen,_ = W.QFileDialog.getOpenFileName(self,f'Locate the {INPUT_NAMES[key].lower()} ({side}): {name}',
                                                      '',pattern)
             if not chosen:
