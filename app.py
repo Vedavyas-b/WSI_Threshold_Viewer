@@ -244,6 +244,19 @@ class Window(W.QMainWindow):
         tab.view.setFocus(C.Qt.OtherFocusReason)
         return tab
 
+    def duplicate_tab(self,index):
+        """Copy the chosen tab beside itself without reopening or rebuilding its inputs."""
+        source = self.tabs.widget(index)
+        if source is None or source.busy or source.importing or source.sidebar_transition:
+            return None
+        tab = WsiTab(self)
+        position = self.tabs.insertTab(index+1,tab,'New WSI')
+        self.tabs.tabBar().add_buttons(position,tab)
+        tab.copy_from(source)
+        self.tabs.setCurrentWidget(tab)
+        tab.active_view.setFocus(C.Qt.OtherFocusReason)
+        return tab
+
     def empty_workspace(self):
         """Shown in the middle of the workspace when every tab is closed."""
         page = W.QWidget()

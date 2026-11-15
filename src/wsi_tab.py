@@ -111,6 +111,18 @@ class Slide:
         copy.base,copy.mask = self.base,self.mask
         return copy
 
+    def copy_loaded(self):
+        """Independent input state, sharing arrays that the viewer only reads.
+
+        Replacements and rebuilds assign new arrays to this Slide, so a copied
+        tab can change any input without copying large images up front.
+        """
+        copy = self.copy_inputs()
+        for name in ('distance','blur','distances','labels','skipped',
+                     'nonoverlapping_patches','input_revision'):
+            setattr(copy,name,getattr(self,name))
+        return copy
+
 
 def left_slide_attribute(name):
     """A tab attribute that reads and writes the left image's Slide."""
@@ -321,6 +333,100 @@ class WsiTab(W.QWidget):
         self.update_controls()
 
     # ----- layout pieces
+
+    def copy_from(self,source):
+        """Initialize a fresh ordinary tab from an idle tab, including its hidden right pane."""
+        views = (self.view,self.view_b)
+        original_views = (source.view,source.view_b)
+        navigation = [(view.auto_fit,G.QTransform(view.transform()),
+                       C.QPointF(view.mapToScene(view.viewport().rect().center())),
+                       C.QPointF(view.zoom_point) if view.zoom_point is not None else None)
+                      for view in original_views]
+        active_right = source.active_view is source.view_b
+        pending = source.timer.isActive() or source.immediate_preview_pending
+        immediate_pending = source.immediate_preview_pending
+        scroll = source.sidebar.verticalScrollBar().value()
+        # Preserve sharing within a same-WSI comparison, never between tabs'
+        # mutable Slide objects or path dictionaries.
+        copies = {}
+        self.slides = []
+        for slide in source.slides:
+            if slide is not None and id(slide) not in copies:
+                copies[id(slide)] = slide.copy_loaded()
+            self.slides.append(copies[id(slide)] if slide is not None else None)
+        controls = (self.compare,self.same_thresholds,self.link_views,self.show_overlay,
+                    self.lower,self.upper,self.lower_b,self.upper_b,self.opacity,*views)
+        blockers = [C.QSignalBlocker(control) for control in controls]
+        try:
+            for name in ('compare','same_thresholds','link_views','show_overlay'):
+                getattr(self,name).setChecked(getattr(source,name).isChecked())
+            for name in ('lower','upper','lower_b','upper_b'):
+                field,original = getattr(self,name),getattr(source,name)
+                field.setValue(original.value())
+                field.setText(original.text())
+            self.opacity.setValue(source.opacity.value())
+            self.applied_opacity = source.applied_opacity
+            self.revision,self.overlay_revision = source.revision,source.overlay_revision
+            self.composite,self.overlay_composite = source.composite,source.overlay_composite
+            self.overlay_b = source.overlay_b
+            for pane,name in enumerate(('cache_key_a','cache_key_b')):
+                key = getattr(source,name)
+                slide = self.slides[pane]
+                setattr(self,name,(slide.serial,*key[1:]) if key is not None and slide is not None else None)
+            drawer = self.sidebar_drawer
+            drawer.expanded = source.sidebar_drawer.expanded
+            drawer.setFixedWidth(drawer.expanded_width if drawer.expanded else drawer.HANDLE_WIDTH)
+            drawer.content.setVisible(drawer.expanded)
+            drawer.update_handle()
+            self.update_compare_layout()
+            for pane,(view,original) in enumerate(zip(views,original_views)):
+                slide = self.slides[pane]
+                if slide is not None and slide.base is not None:
+                    pixmap = original.item.pixmap()
+                    view.display(slide.base,False,pixmap if not pixmap.isNull() else None)
+                    overlay = self.overlay_composite if pane == 0 else self.overlay_b
+                    if overlay is not None:
+                        pixmap = original.overlay_item.pixmap()
+                        view.cache_overlay(overlay,original.overlay_item.isVisible(),
+                                           pixmap if not pixmap.isNull() else None)
+                    if pane == 1:
+                        self.view_b_source = slide.base
+            self.status.setTextFormat(source.status.textFormat())
+            self.status.setText(source.status.text())
+            self.status.setToolTip(source.status.toolTip())
+            self.set_active_view(self.view_b if active_right else self.view)
+            self.update_controls()
+        finally:
+            del blockers
+        self.timer.stop()
+        self.update_tab_name()   # fresh tab: no imported/modified/duplicate marker
+
+        def restore():
+            # The new tab must be visible with its final Compare/sidebar layout
+            # before restoring manual centres; linked panes restore independently.
+            self.syncing_views = True
+            try:
+                self.layout().activate()
+                for view,(fit,transform,center,point) in zip(views,navigation):
+                    view.fit_timer.stop()
+                    view.auto_fit = fit
+                    if not view.item.pixmap().isNull():
+                        if fit:
+                            view.fit_to_viewport()
+                        else:
+                            view.setTransform(transform)
+                            view.restore_center(center)
+                    view.zoom_point = point
+                    view.schedule_tiles()
+                self.sidebar.verticalScrollBar().setValue(scroll)
+            finally:
+                self.syncing_views = False
+            if not self.active_view.item.pixmap().isNull():
+                self.sync_zoom_percentage(self.active_view.transform().m11()*100)
+            if pending:
+                self.immediate_preview_pending = immediate_pending
+                self.timer.start()
+        C.QTimer.singleShot(0,self,restore)
 
     def load_buttons(self,pane,form):
         """Load Base Image, Tissue Mask and Mapping CSV buttons for one side, with their ticks."""
@@ -1902,7 +2008,7 @@ class WsiTabBar(W.QTabBar):
     A click only switches tabs. The copy button stays on the current loaded tab
     and appears on hovered loaded tabs. The close button stays on the current tab and
     fades in on hovered inactive tabs.
-    Right-click offers copying and closing.
+    Right-click offers copying, duplication and closing.
     """
     IMPORT_SPACE = 22    # room for the imported icon before the name
     COMPARE_SPACE = 23   # room for the Compare icon before the name
@@ -1994,6 +2100,9 @@ class WsiTabBar(W.QTabBar):
         items = [
             ('Copy WSI Name',lambda:self.window.copy_tab_name(index()),tab.wsi_name() is not None),
             ('Copy File Paths',lambda:self.window.copy_tab_paths(index()),bool(tab.input_lines())),
+            None,
+            ('Duplicate Tab',lambda:self.window.duplicate_tab(index()),
+             not tab.busy and not tab.importing and not tab.sidebar_transition),
             None,
             ('Close Tab',lambda:self.window.close_tab(index()),not tab.busy),
             ('Close Other Tabs',lambda:self.window.close_other_tabs(tab),self.count() > 1),

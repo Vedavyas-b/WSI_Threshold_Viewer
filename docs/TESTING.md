@@ -172,3 +172,19 @@ sampled private-memory maxima and system minima can miss very short changes.
 The report includes working set, private/committed bytes, process lifetime peaks,
 system memory headroom and named checkpoints. It measures the remote app process
 when run over Remote Desktop; other users can affect system-wide headroom.
+
+## Duplicate tab
+
+Local focused checks: `.\.venv\Scripts\python.exe -m unittest tests.test_duplicate_tab -v`.
+They use synthetic arrays, with no real input files or WSI reads. The checks
+cover duplication from an inactive tab, adjacent placement, cache reuse without
+reconstruction, replacing every input independently, settings/navigation/sidebar
+preservation, same-WSI and different-WSI Compare, a hidden right pane, empty tabs,
+busy/import guards and ordinary duplicate tabs from imported views. The existing
+tab-menu layout check in tests.test_controls.TabNames is updated for the action.
+
+Manually right-click a loaded tab, duplicate it and replace the mask, CSV and
+base image in separate copies. Verify the originals retain their inputs and
+heatmaps. Also duplicate a Compare tab with different thresholds and a manually
+panned image; verify the copy starts at the same view with no duplicate suffix
+or import/modified marker. Close either tab and continue working in the other.

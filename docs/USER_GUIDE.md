@@ -32,8 +32,13 @@ Open** with how to open one.
   on hover. It copies the full WSI name even when the label is shortened. The
   tooltip shows the full name.
 - Right-click a tab for **Copy WSI Name**, **Copy File Paths** (base image,
-  tissue mask and mapping CSV), **Close Tab** and **Close Other Tabs**. Tabs
-  that are still processing stay open.
+  tissue mask and mapping CSV), **Duplicate Tab**, **Close Tab** and **Close
+  Other Tabs**. Tabs that are still processing stay open and cannot be duplicated.
+- **Duplicate Tab** opens an independent copy beside the chosen tab, keeping
+  its loaded inputs, heatmap, thresholds, opacity, Compare settings, zoom/pan
+  and sidebar state. You can replace any input or change settings in the copy
+  without affecting the original. The copy uses the same WSI name with no
+  duplicate suffix or imported/modified badge; no input files are copied on disk.
 - A teal arrow into a tray marks a view opened from a shared file; see
   [Share a view](#share-a-view).
 
