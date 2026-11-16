@@ -294,7 +294,7 @@ class WsiTab(W.QWidget):
         self.form.addWidget(self.advanced_inputs)
         self.upload_buttons,self.input_ticks = self.load_buttons(None,self.advanced_inputs.form)
         self.mapping_button = self.upload_buttons['csv']  # All three controls stay in Manual Inputs.
-        self.section('Heatmap')
+        self.heatmap_section = self.section('Heatmap')
         self.setting_a_label = W.QLabel('LEFT')
         self.setting_a_label.setObjectName('helpSection')
         self.setting_a_label.hide()
@@ -711,6 +711,7 @@ class WsiTab(W.QWidget):
             if not view.zoom_enabled:
                 view.zoom_press_position = None
         self.zoom_field.setEnabled(self.active_view.zoom_enabled)
+        self.fit_button.setEnabled(self.active_view.zoom_enabled)
 
     def threshold_problem(self):
         missing,invalid = [],[]
@@ -780,6 +781,7 @@ class WsiTab(W.QWidget):
                 self.update_results_if_ready()
 
     def update_controls(self):
+        self.update_sidebar_panes()
         self.compare.setEnabled(self.library_pending_key is None
                                 and not (self.busy and self.pane_library_request is not None))
         can_link = self.navigation_link_available()
@@ -799,7 +801,6 @@ class WsiTab(W.QWidget):
         # Each side offers the other side's WSI only while there is one to use.
         self.same_wsi_button.setVisible(self.base is not None)
         self.same_wsi_as_right_button.setVisible(self.right_is_other_wsi() and self.right_has_image())
-        self.fit_button.setEnabled(self.base is not None or (self.comparing() and self.right_has_image()))
         self.update_threshold_prompts()
         self.refresh_open_slide_choices()
         self.window.update_actions()
@@ -808,10 +809,7 @@ class WsiTab(W.QWidget):
     def update_compare_layout(self):
         """Show the right image, its sidebar settings and the image headers only in Compare."""
         on = self.comparing()
-        self.inputs_section.setVisible(True)
-        self.setting_a_label.setVisible(on)
-        self.same_thresholds.setVisible(on and self.right_is_other_wsi())
-        self.show_setting_b(on and self.slides[1] is not None and not self.uses_same_thresholds())
+        self.update_sidebar_panes()
         self.link_views.setVisible(on)
         self.image_frames[1].setVisible(on)
         self.comparison_divider.setVisible(on)
@@ -820,9 +818,27 @@ class WsiTab(W.QWidget):
         self.update_inputs()
         self.update_zoom_availability()
 
+    def update_sidebar_panes(self):
+        """Pane cards own Compare inputs; only loaded panes need thresholds."""
+        on = self.comparing()
+        left,right = self.pane_has_image(0),self.pane_has_image(1)
+        heatmap_visible = not on or left or right
+        for widget in (self.heatmap_section,self.opacity,self.opacity.title_label,self.build_button):
+            widget.setVisible(heatmap_visible)
+        self.inputs_section.setVisible(not on)
+        self.advanced_inputs.setVisible(not on)
+        self.input_target.hide()
+        shared = on and left and right and self.uses_same_thresholds()
+        self.setting_a_label.setText('LEFT & RIGHT' if shared else 'LEFT')
+        self.setting_a_label.setVisible(on and left)
+        for widget in (self.lower,self.lower.title_label,self.upper,self.upper.title_label):
+            widget.setVisible(not on or left)
+        self.same_thresholds.setVisible(on and left and right and self.right_is_other_wsi())
+        self.show_setting_b(on and right and not shared)
+
     def update_inputs(self):
         """Ticks, chips and image headers for the files on each side."""
-        self.input_target.setVisible(self.comparing())
+        self.input_target.hide()
         self.input_target.setText(PANE_NAMES[self.active_pane()].upper())
         active_slide = self.slides[self.active_pane()]
         for key,path in ((key,active_slide.input_path(key) if active_slide is not None else None) for key in INPUT_NAMES):
@@ -1007,8 +1023,12 @@ class WsiTab(W.QWidget):
         self.active_view.set_zoom_percentage(self.zoom_field.value())
 
     def fit_views(self):
-        self.view.fit()
-        if self.comparing() and self.right_has_image():
+        self.update_zoom_availability()
+        if not self.active_view.zoom_enabled:
+            return
+        if self.view.zoom_enabled:
+            self.view.fit()
+        if self.comparing() and self.view_b.zoom_enabled:
             self.view_b.fit()
 
     def sync_views(self,source):
