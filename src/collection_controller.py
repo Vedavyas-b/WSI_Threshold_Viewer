@@ -70,9 +70,36 @@ class CollectionController(C.QObject):
         errors = [s.list_error,s.mask_error,s.mapping_error]
         if any(errors):
             return ' · '.join(error for error in errors if error)
-        if not s.search_ready:
-            return 'Select slide sources, a Mask Folder and a Mapping Folder to enable search.'
+        pending = []
+        if not s.ready:
+            pending.append('Slide Sources')
+        if not s.masks_ready:
+            pending.append('Mask Folder')
+        if not s.mappings_ready:
+            pending.append('Mapping Folder')
+        if pending:
+            loaded = []
+            if s.ready:
+                loaded.append(f'{len(s.slides):,} slides indexed')
+            if s.masks_ready:
+                matched = sum(slide.mask_path is not None for slide in s.slides)
+                loaded.append(f'Mask folder loaded: {matched:,}/{len(s.slides):,} matched'
+                              if s.ready else 'Mask folder loaded')
+            if s.mappings_ready:
+                loaded.append('Mapping folder loaded')
+            prompt = 'Select '+', '.join(pending)+' to enable search.'
+            return (' · '.join(loaded)+'.\n' if loaded else '')+prompt
         ready = sum(slide.open_ready for slide in s.slides)
-        return (f'{ready:,}/{len(s.slides):,} slides ready · '
-                f'{len(s.missing_masks):,} masks missing · {len(s.missing_csvs):,} CSVs missing · '
-                f'{len(s.ambiguous):,} ambiguous')
+        text = f'{ready:,}/{len(s.slides):,} slides ready to open.'
+        issues = []
+        if s.missing_masks:
+            issues.append(f'{len(s.missing_masks):,} masks missing')
+        if s.missing_csvs:
+            issues.append(f'{len(s.missing_csvs):,} CSVs missing')
+        if s.ambiguous:
+            issues.append(f'{len(s.ambiguous):,} ambiguous')
+        if issues:
+            text += '\n'+', '.join(issues)+'. Only affected slides are unavailable.'
+            if ready:
+                text += ' Ready slides can still be opened.'
+        return text

@@ -81,12 +81,12 @@ class SuggestionRow(W.QFrame):
         # Explicit geometry keeps the status out of the rich-text name column,
         # including during popup height animation and stylesheet repolishing.
         metrics = self.status.fontMetrics()
-        width = max(metrics.horizontalAdvance(text) for text in self.status_names)+4
+        width = metrics.horizontalAdvance(self.status.text())+4
         height = metrics.height()+4
         self.status.setFixedSize(width,height)
         right = max(10,self.width()-10-width)
         self.status.move(right,max(0,(self.height()-height)//2))
-        available = max(0,right-16-10)
+        available = max(0,right-12-10)
         title_height = self.text.fontMetrics().height()+4
         if self.slide is not None and self.slide.folder_hint:
             self.text.setGeometry(10,3,available,title_height)
@@ -101,7 +101,8 @@ class SuggestionRow(W.QFrame):
         state = ('found' if slide.csv_path is not None else
                  'ambiguous' if len(slide.csv_paths) > 1 else
                  'missing' if slide.mappings_available else 'unchecked')
-        self.status.setText(slide.mapping_status if slide.mappings_available else 'CSV unchecked')
+        state = getattr(slide,'collection_state',state)
+        self.status.setText(getattr(slide,'collection_status',slide.mapping_status if slide.mappings_available else 'CSV unchecked'))
         self.status.show()
         self.status.setProperty('mappingState',state)
         self.status.style().unpolish(self.status)
@@ -270,12 +271,12 @@ class SuggestionPopup(W.QWidget):
 class SearchBox(W.QLineEdit):
     chosen = C.Signal(object)
     focus_released = C.Signal()
-    PREFERRED_WIDTH = 520
+    PREFERRED_WIDTH = 480
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('searchBox')
-        self.setAccessibleName('Search slide library')
+        self.setAccessibleName('Search slide collection')
         self.setAttribute(C.Qt.WA_AlwaysShowToolTips)
         self.setMinimumWidth(220)
         self.setMaximumWidth(self.PREFERRED_WIDTH)
@@ -295,12 +296,12 @@ class SearchBox(W.QLineEdit):
     def set_snapshot(self, snapshot, loading=False):
         self.snapshot = snapshot
         self.setEnabled(snapshot.search_ready and not loading)
-        self.setPlaceholderText('Indexing slide library…' if loading else
+        self.setPlaceholderText('Indexing slide collection…' if loading else
                                'Search WSI by name or ID… (Ctrl+F)' if snapshot.search_ready
-                               else 'Select WSI TXT and Mapping Folder')
-        self.setToolTip('Indexing slide library. Please wait…' if loading else
+                               else 'Select Sources, Mask and Mapping Folders')
+        self.setToolTip('Indexing slide collection. Please wait…' if loading else
                         'Search by WSI name or ID (Ctrl+F).' if snapshot.search_ready else
-                        'Select a WSI Path List (.txt) and Mapping Folder to enable search.')
+                        'Select slide sources, a Mask Folder and a Mapping Folder to enable search.')
         if self.popup is not None:
             self.popup.dismiss()
 

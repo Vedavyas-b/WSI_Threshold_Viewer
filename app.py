@@ -17,11 +17,9 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from app_logging import NOTE, setup_logging
 from file_tasks import Job
-from mask_session import MaskSession
-from library_controller import LibraryController
+from collection_controller import CollectionController as LibraryController
 from library_search import SearchBox
 from slide_library import path_identity
-from tissue_masks import PROFILE, PARAMETERS
 from heatmap_export import settings_row, unique_path, write_settings_csv
 from native_controls import CopyNotice, ToolbarMenu, TabAddButton
 from native_dialogs import (AboutDialog, ErrorDialog, KeyboardHelpDialog, NameDialog, ask,
@@ -42,7 +40,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.4.1-dev.6'
+APP_VERSION = '1.4.1-dev.7'
 APP_AUTHOR = 'Vedavyas'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -97,7 +95,6 @@ def show_preview_window(window,geometry=None):
 class Window(W.QMainWindow):
     def __init__(self):
         super().__init__()
-        self.mask_session = MaskSession()
         self.analysis_pool = C.QThreadPool(self)
         self.analysis_pool.setMaxThreadCount(1)
         self.library = LibraryController(self)
@@ -280,7 +277,7 @@ class Window(W.QMainWindow):
             self.slide_search.setFocus(C.Qt.ShortcutFocusReason)
             self.slide_search.selectAll()
         else:
-            self.copy_notice.notify('Select a WSI Path List (.txt) and Mapping Folder to enable search.')
+            self.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder to enable search.')
 
     def library_changed(self):
         self.slide_search.set_snapshot(self.library.snapshot,self.library.loading)
@@ -301,18 +298,18 @@ class Window(W.QMainWindow):
         if self.library.loading:
             return
         if not self.library.snapshot.search_ready:
-            self.copy_notice.notify('Select a WSI Path List (.txt) and Mapping Folder to enable search.')
+            self.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder to enable search.')
             return
         # Resolve identity in the current index, not a stale popup's mapping.
         record = self.library.snapshot.resolve('',record.identity)
         if record is None:
             return
         defaults = self.search_display_defaults() if defaults is None else dict(defaults)
-        if record.csv_path is None:
-            self.copy_notice.notify(f'{record.name}: {record.mapping_status}. Check the mapping folder and reload.',6000)
+        if not record.open_ready:
+            self.copy_notice.notify(f'{record.name}: {record.collection_status}. Check the collection folders and reload.',6000)
             return
         query_revision = self.slide_search.query_revision
-        key = (path_identity(record.path),path_identity(record.csv_path),PROFILE)
+        key = (path_identity(record.path),path_identity(record.csv_path),path_identity(record.mask_path))
         tabs = [self.tabs.widget(i) for i in range(self.tabs.count())]
         current = self.tabs.currentWidget()
         if current in tabs:
@@ -326,13 +323,10 @@ class Window(W.QMainWindow):
                 self.tabs.setCurrentWidget(tab)
                 return
             for pane,slide in tab.shown_slides():
-                info = slide.mask_provenance if slide is not None else None
-                if (slide is not None and slide.complete() and info is not None
-                        and info.get('origin') == 'generated'
-                        and info.get('profile') == PROFILE and info.get('parameters') == dict(PARAMETERS)
+                if (slide is not None and slide.complete()
                         and path_identity(slide.paths.get('base','')) == key[0]
                         and path_identity(slide.paths.get('csv','')) == key[1]
-                        and path_identity(info.get('source',{}).get('path','')) == key[0]):
+                        and path_identity(slide.paths.get('mask','')) == key[2]):
                     self.tabs.setCurrentWidget(tab)
                     tab.set_active_view(tab.view if pane == 0 else tab.view_b)
                     tab.focus_image()
@@ -880,7 +874,6 @@ class Window(W.QMainWindow):
             self.close_confirmed = False
             for i in range(self.tabs.count()):
                 self.tabs.widget(i).release_inputs()
-            self.mask_session.clear()
             LOG.info('Closed')
             event.accept()
             return
@@ -898,7 +891,6 @@ class Window(W.QMainWindow):
         else:
             for i in range(self.tabs.count()):
                 self.tabs.widget(i).release_inputs()
-            self.mask_session.clear()
             LOG.info('Closed')
             event.accept()
 

@@ -54,6 +54,8 @@ def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,f
     mask = read_image(paths['mask'],'L')
     if mask.ndim != 2 or mask.size == 0:
         raise ValueError('The supplied tissue mask must be a nonempty grayscale image.')
+    if np.any((mask != 0) & (mask != 255)):
+        raise ValueError('The supplied tissue mask must contain only black (0) and white (255) pixels.')
     report(.15)
     stage('Loading slide image')
     base = read_base_image(paths['base'],mask.shape)
@@ -80,3 +82,36 @@ def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,f
     result = SuppliedStudy(base,mask,(distance,blur,distances,labels,skipped,patches),paths)
     report(1.)
     return result
+
+
+@dataclass
+class SuppliedBase:
+    base: object
+    lease: object = None
+    mask_generated: bool = False
+
+    def close(self):
+        self.base = None
+
+
+def load_manual_base(path,unused_session=None,mask=None,cancel=None,progress=None,fraction=None):
+    """Manual source-first selection is allowed, but never invents a mask."""
+    def check():
+        if cancel is not None and cancel.is_set():
+            raise CancelledError('Slide loading cancelled.')
+    check()
+    if progress:
+        progress('Loading slide image')
+    if fraction:
+        fraction(0.)
+    before = os.stat(path)
+    base = read_base_image(path,None if mask is None else mask.shape)
+    check()
+    if mask is not None and base.shape[:2] != mask.shape:
+        raise ValueError('Base image and tissue mask dimensions must match.')
+    after = os.stat(path)
+    if (before.st_size,before.st_mtime_ns) != (after.st_size,after.st_mtime_ns):
+        raise ValueError('Slide source changed during loading; reload the slide.')
+    if fraction:
+        fraction(1.)
+    return SuppliedBase(base)

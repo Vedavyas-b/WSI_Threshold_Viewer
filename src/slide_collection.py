@@ -1,7 +1,8 @@
-"""Supplied-mask collection indexing. Filename/stat access only; no pixel reads."""
+"""Supplied-mask collection indexing. Read image headers, never full pixels."""
 from dataclasses import dataclass
 import ntpath
 import os
+from PIL import Image
 from slide_library import LibrarySlide, LibrarySnapshot, path_identity, read_slide_list
 
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
@@ -69,6 +70,19 @@ class CollectionSlide(LibrarySlide):
         return len(self.source_paths) > 1
 
     @property
+    def collection_status(self):
+        prefix = 'Source ambiguous · ' if self.source_ambiguous else ''
+        return prefix+self.mask_status+' · '+self.mapping_status
+
+    @property
+    def collection_state(self):
+        if self.source_ambiguous or len(self.mask_paths)>1 or len(self.csv_paths)>1:
+            return 'ambiguous'
+        if not self.masks_available or not self.mappings_available:
+            return 'unchecked'
+        return 'found' if self.open_ready else 'missing'
+
+    @property
     def open_ready(self):
         return not self.source_ambiguous and self.mask_path is not None and self.csv_path is not None
 
@@ -112,11 +126,18 @@ def build_collection(*,source_mode='images',image_folder='',list_file='',mask_fo
         raise ValueError('Source mode must be images or wsi.')
     paths,masks,mappings = (),{},{}
     source_error = mask_error = mapping_error = ''
+    kinds = {}
+    def kind(path):
+        identity = path_identity(path)
+        if identity not in kinds:
+            with Image.open(path) as image:
+                kinds[identity] = ('base' if image.mode in ('RGB','RGBA') else
+                                   'mask' if image.mode in ('1','L') else 'unsupported')
+        return kinds[identity]
     try:
         if source_mode == 'images' and image_folder:
             paths = folder_files(image_folder,IMAGE_EXTENSIONS)
-            # Mixed image/mask directories must not offer masks as source slides.
-            paths = tuple(p for p in paths if mask_id(p) is None)
+            paths = tuple(p for p in paths if kind(p) == 'base')
             if not paths:
                 raise ValueError('No supported base images found.')
         elif source_mode == 'wsi' and list_file:
@@ -125,7 +146,8 @@ def build_collection(*,source_mode='images',image_folder='',list_file='',mask_fo
         source_error = f'Slide sources unavailable: {exc}'
     if mask_folder:
         try:
-            masks = group_paths(folder_files(mask_folder,IMAGE_EXTENSIONS),mask_id)
+            candidates = (p for p in folder_files(mask_folder,IMAGE_EXTENSIONS) if kind(p) == 'mask')
+            masks = group_paths(candidates,lambda p:mask_id(p) or slide_id(p))
         except (OSError,ValueError) as exc:
             mask_error = f'Mask folder unavailable: {exc}'
     if mapping_folder:

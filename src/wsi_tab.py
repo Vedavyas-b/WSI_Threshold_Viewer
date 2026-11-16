@@ -22,18 +22,18 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from app_logging import NOTE
 from engine import reconstruct, render
 from file_tasks import Job, plain_message
-from library_controls import LibraryControls
+from collection_controls import CollectionControls as LibraryControls
 from slide_picker import PanePlaceholder
 from heatmap_export import anomaly_percentage, save_visualization, threshold_label, unique_path
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
 from native_controls import AdvancedInputs, ZoomField, NumberField, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
 from native_dialogs import ErrorDialog, ask
-from wsi_loading import load_base, load_library_study
+from supplied_loading import load_manual_base as load_base, load_supplied_study
 from view_file import verify_generated_mask
 from slide_view import SlideView
 from workspace_loading import WorkspaceLoading
-from wsi_data import (BASE_IMAGE_FILTER, IMAGE_EXTENSIONS, MASK_FILTER, INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id,
+from wsi_data import (BASE_FILTER, IMAGE_EXTENSIONS, WSI_EXTENSIONS, MASK_FILTER, INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id,
                       is_wsi, read_base_image, read_image, read_study_images, slide_name,
                       validate_mapping_csv, validate_slide_names)
 
@@ -47,7 +47,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 
 PANE_NAMES = ('left','right')
 COMPARE_JOIN = ' vs '   # between the two WSI names of a Compare tab
-INPUT_TITLES = {'base':'Load Base Image','mask':'Load Tissue Mask','csv':'Load Mapping CSV'}
+INPUT_TITLES = {'base':'Load Base Image / WSI','mask':'Load Tissue Mask','csv':'Load Mapping CSV'}
 CHIP_TITLES = {'base':'Base Image','mask':'Tissue Mask','csv':'Mapping CSV'}
 SLIDE_SERIALS = itertools.count(1)
 # Narrow enough to leave the images most of the window, wide enough for the threshold rows.
@@ -281,7 +281,7 @@ class WsiTab(W.QWidget):
         self.sidebar_drawer.transition_finished.connect(self.finish_sidebar_transition)
         self.sidebar_drawer.handle.clicked.connect(self.focus_image)
         layout.addWidget(self.sidebar_drawer)
-        self.section('Slide Library',scope='Shared Across Tabs')
+        self.section('Slide Collection',scope='Shared Across Tabs')
         self.library_controls = LibraryControls(window.library)
         self.library_controls.selection_finished.connect(self.restore_library_focus,C.Qt.QueuedConnection)
         self.form.addWidget(self.library_controls)
@@ -350,7 +350,7 @@ class WsiTab(W.QWidget):
         self.status.setObjectName('status')
         self.status.setWordWrap(True)
         self.status.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
-        self.set_status('Search the slide library, or load an image, mask and CSV using Manual Inputs.')
+        self.set_status('Search the slide collection, or load an image, mask and CSV using Manual Inputs.')
         self.form.addWidget(self.status)
         self.loading_overlay = WorkspaceLoading(workspace_frame)
         self.pane_loading_overlays = [WorkspaceLoading(stack) for stack in self.pane_stacks]
@@ -557,12 +557,7 @@ class WsiTab(W.QWidget):
         return buttons,ticks
 
     def load_header_input(self,key,pane):
-        slide = self.slides[pane]
-        if key == 'base' and slide is not None and is_wsi(slide.paths.get('base','')):
-            self.set_active_view(self.view if pane == 0 else self.view_b)
-            self.focus_image()  # Loaded WSI is an indicator; direct file picking was removed.
-        else:
-            self.load(key,pane)
+        self.load(key,pane)
 
     def pane_caption(self,pane):
         """The WSI name over an image, with a chip per input to load or replace it."""
@@ -845,7 +840,7 @@ class WsiTab(W.QWidget):
         active_slide = self.slides[self.active_pane()]
         for key,path in ((key,active_slide.input_path(key) if active_slide is not None else None) for key in INPUT_NAMES):
             self.mark_loaded(self.upload_buttons[key],self.input_ticks[key],path)
-        self.upload_buttons['mask'].setText('Generated Mask — Replace…' if active_slide is not None and active_slide.mask_provenance
+        self.upload_buttons['mask'].setText('Tissue Mask — Replace…' if active_slide is not None and active_slide.mask_provenance
                                             else INPUT_TITLES['mask'])
         right = self.slides[1]
         for pane,slide in enumerate(self.slides):
@@ -861,18 +856,18 @@ class WsiTab(W.QWidget):
                 # All input chips keep the same shape; loaded ones add a tick.
                 generated = key == 'mask' and slide is not None and slide.mask_provenance is not None
                 direct_wsi = key == 'base' and path is not None and is_wsi(path)
-                chip.setProperty('inputIndicator',direct_wsi)
-                chip.setFocusPolicy(C.Qt.NoFocus if direct_wsi else C.Qt.TabFocus)
-                title = 'Generated Mask' if generated else 'WSI Loaded' if direct_wsi else CHIP_TITLES[key]
+                chip.setProperty('inputIndicator',False)
+                chip.setFocusPolicy(C.Qt.TabFocus)
+                title = 'Tissue Mask' if generated else 'WSI Loaded' if direct_wsi else CHIP_TITLES[key]
                 chip.setText(title)
                 chip.setAccessibleName(title + (': loaded' if path else ': not loaded'))
                 chip.setIcon(ring_icon('success') if path else G.QIcon())
                 chip.setProperty('loaded',path is not None)
                 name = f'{"WSI" if direct_wsi else lower_first(INPUT_NAMES[key])} for the {PANE_NAMES[pane]} image'
                 if direct_wsi:
-                    chip.setToolTip(f'Loaded WSI: {path}\nUse the slide library to open another slide.')
+                    chip.setToolTip(f'Loaded WSI: {path}\nClick to replace the slide source.')
                 elif generated:
-                    chip.setToolTip(f'Automatically generated tissue mask for the {PANE_NAMES[pane]} image.\n'
+                    chip.setToolTip(f'Saved tissue mask asset for the {PANE_NAMES[pane]} image.\n'
                                     'Click to replace it with a supplied tissue mask.')
                 else:
                     chip.setToolTip(f'Click to replace the {name}\nLoaded: {path}' if path
@@ -1216,7 +1211,7 @@ class WsiTab(W.QWidget):
         self.overlay_revision = -1
         self.revision += 1
         self.view.clear()
-        self.set_status('Search the slide library, or load an image, mask and CSV using Manual Inputs.')
+        self.set_status('Search the slide collection, or load an image, mask and CSV using Manual Inputs.')
         self.update_compare_layout()
         self.update_results_if_ready()
         self.update_controls()
@@ -1689,16 +1684,16 @@ class WsiTab(W.QWidget):
             return
         try:
             image_picker = key == 'base' and path is None
-            pattern = 'CSV (*.csv)' if key=='csv' else BASE_IMAGE_FILTER if key=='base' else MASK_FILTER
-            titles = {'base':'Select Base Image','mask':'Select Tissue Mask','csv':'Select Mapping CSV'}
+            pattern = 'CSV (*.csv)' if key=='csv' else BASE_FILTER if key=='base' else MASK_FILTER
+            titles = {'base':'Select Base Image / WSI','mask':'Select Tissue Mask','csv':'Select Mapping CSV'}
             side = f' for the {PANE_NAMES[pane]} image' if pane else ''
             title = titles[key] + (f' ({PANE_NAMES[pane].capitalize()} Image)' if pane else '')
             if path is None:
                 path,_ = W.QFileDialog.getOpenFileName(self,title,'',pattern)
             if not path:
                 return
-            if image_picker and Path(path).suffix.lower() not in IMAGE_EXTENSIONS:
-                raise ValueError('Choose a PNG, JPEG or TIFF base image. Load SVS or NDPI slides through the slide library.')
+            if image_picker and Path(path).suffix.lower() not in IMAGE_EXTENSIONS | WSI_EXTENSIONS:
+                raise ValueError('Choose a PNG, JPEG, TIFF, SVS or NDPI source.')
             label = 'WSI' if key == 'base' and is_wsi(path) else lower_first(INPUT_NAMES[key])
             LOAD_LOG.info('Loading %s%s\n%s',label,side,path)
             # A base image from another WSI starts over on that side: its old
@@ -1829,13 +1824,13 @@ class WsiTab(W.QWidget):
             return False
         library = self.window.library
         if library.loading or not library.snapshot.search_ready:
-            self.window.copy_notice.notify('Select a WSI Path List (.txt) and Mapping Folder to enable search.')
+            self.window.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder to enable search.')
             return False
         record = library.snapshot.resolve('',record.identity)
         if record is None:
             return False
-        if record.csv_path is None:
-            self.window.copy_notice.notify(record.name+': '+record.mapping_status+'. Check the mapping folder and reload.')
+        if not record.open_ready:
+            self.window.copy_notice.notify(record.name+': '+record.collection_status+'. Check the collection folders and reload.')
             return False
         defaults = self.window.search_display_defaults()
         self.start_pane_library_load(pane,record,defaults)
@@ -1857,7 +1852,7 @@ class WsiTab(W.QWidget):
         generation = self.load_generation
         cancel = self.load_cancel = threading.Event()
         def read(stage,progress):
-            return load_library_study(record.path,record.csv_path,self.window.mask_session,cancel,stage,progress)
+            return load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
         def current():
             return (not cancel.is_set() and generation == self.load_generation and self.comparing()
                     and self.slides[pane] is original
@@ -1872,26 +1867,9 @@ class WsiTab(W.QWidget):
                 self.set_status('Pane load cancelled or inputs changed; result discarded.')
                 self.update_controls()
                 return
-            mask = result.image.lease.result
-            accepted = False
-            if mask.needs_review:
-                accepted = ask(self,'warning','Generated Mask','Review Generated Mask',
-                               'The generated mask is empty or covers the entire image. Use it explicitly or cancel.',
-                               ('Use Mask','Cancel'),f'Coverage: {mask.coverage:.2%}','MASK') == 'Use Mask'
-                if not accepted or not current():
-                    result.close()
-                    self.set_status('Generated mask was not accepted; existing panes retained.')
-                    self.retry_load_button.show()
-                    self.update_controls()
-                    return
             candidate = Slide()
-            candidate.paths = {'base':record.path,'csv':record.csv_path}
-            candidate.base,candidate.mask = result.image.base,mask.pixels
-            candidate.mask_provenance = mask.provenance()
-            if accepted:
-                candidate.mask_provenance['review_accepted'] = True
-            candidate.mask_lease = result.image.lease
-            result.image.lease = None
+            candidate.paths = dict(result.paths)
+            candidate.base,candidate.mask = result.base,result.mask
             self.slides[pane] = candidate
             if original is not None and original not in self.slides:
                 original.release_mask()
@@ -1922,9 +1900,7 @@ class WsiTab(W.QWidget):
             self.schedule()
             if self.window.tabs.currentWidget() is self:
                 self.focus_image()
-            if result.image.mask_generated:
-                self.window.copy_notice.notify('Mask generated')
-        self.run(read,loaded,'Queued: loading '+PANE_NAMES[pane]+' library slide',LOAD_LOG,
+        self.run(read,loaded,'Queued: loading '+PANE_NAMES[pane]+' collection slide',LOAD_LOG,
                  progress=True,stages=True,pool=self.window.analysis_pool,pane=pane)
         self.update_controls()
 
@@ -1955,7 +1931,7 @@ class WsiTab(W.QWidget):
         self.show_overlay.setChecked(self.pane_overlays[0])
         del blocker
         def read(stage,progress):
-            return load_library_study(record.path,record.csv_path,self.window.mask_session,cancel,stage,progress)
+            return load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
         def loaded(result):
             self.finish_processing()
             self.busy = False
@@ -1967,25 +1943,9 @@ class WsiTab(W.QWidget):
                 result.close()
                 self.set_status('Library load cancelled or inputs changed; result discarded.')
                 return
-            mask = result.image.lease.result
-            accepted = False
-            if mask.needs_review:
-                accepted = ask(self,'warning','Generated Mask','Review Generated Mask',
-                               'The generated mask is empty or covers the entire image. Use it explicitly or cancel.',
-                               ('Use Mask','Cancel'),f'Coverage: {mask.coverage:.2%}','MASK') == 'Use Mask'
-                if not accepted:
-                    result.close()
-                    self.set_status('Generated mask was not accepted.')
-                    self.retry_load_button.show()
-                    return
             candidate = Slide()
-            candidate.paths = {'base':record.path,'csv':record.csv_path}
-            candidate.base,candidate.mask = result.image.base,mask.pixels
-            candidate.mask_lease = result.image.lease
-            result.image.lease = None
-            candidate.mask_provenance = mask.provenance()
-            if accepted:
-                candidate.mask_provenance['review_accepted'] = True
+            candidate.paths = dict(result.paths)
+            candidate.base,candidate.mask = result.base,result.mask
             original.release_mask()
             self.slides[0] = candidate
             self.invalidate(candidate)
@@ -1999,9 +1959,7 @@ class WsiTab(W.QWidget):
                             else 'Slide loaded. Rendering heatmap…')
             self.schedule()
             self.window.finish_library_search(self.library_search_revision)
-            if result.image.mask_generated:
-                self.window.copy_notice.notify('Mask generated')
-        self.run(read,loaded,'Queued: opening library slide',LOAD_LOG,
+        self.run(read,loaded,'Queued: opening collection slide',LOAD_LOG,
                  progress=True,stages=True,pool=self.window.analysis_pool)
         self.update_controls()
         self.update_tab_name()
@@ -2021,7 +1979,7 @@ class WsiTab(W.QWidget):
         def read(stage,progress):
             if csv_path:
                 validate_mapping_csv(csv_path)
-            return load_base(path,self.window.mask_session,explicit_mask,cancel,stage,progress)
+            return load_base(path,None,explicit_mask,cancel,stage,progress)
         def loaded(result):
             self.finish_processing()
             self.busy = False
@@ -2032,22 +1990,10 @@ class WsiTab(W.QWidget):
                 result.close()
                 self.set_status('Loading cancelled or inputs changed; previous inputs retained.')
                 return
-            review = result.lease is not None and result.lease.result.needs_review
-            if review:
-                choice = ask(self,'warning','Generated Mask','Review Generated Mask',
-                             'The generated mask is empty or covers the entire image. '
-                             'Use it explicitly, or cancel and keep the previous inputs.',
-                             ('Use Mask','Cancel'),f'Coverage: {result.lease.result.coverage:.2%}','MASK')
-                if choice != 'Use Mask':
-                    result.close()
-                    self.set_status('Generated mask was not accepted; previous inputs retained.')
-                    return
             self.retry_wsi_request = None
-            self.apply_input(pane,'base',path,stale,result.base,result.lease,review)
+            self.apply_input(pane,'base',path,stale,result.base)
             result.lease = None  # ownership transferred to Slide
-            if result.mask_generated:
-                self.window.copy_notice.notify('Mask generated')
-        self.run(read,loaded,'Queued: loading WSI and tissue mask',LOAD_LOG,
+        self.run(read,loaded,'Queued: loading slide image',LOAD_LOG,
                  progress=True,stages=True,pool=self.window.analysis_pool,pane=pane)
 
     def cancel_loading(self):
@@ -2205,7 +2151,7 @@ class WsiTab(W.QWidget):
                 if candidate.complete() and candidate not in shown:
                     shown.append(candidate)
             if not shown:
-                self.set_status('Search the slide library, or load an image, mask and CSV using Manual Inputs.')
+                self.set_status('Search the slide collection, or load an image, mask and CSV using Manual Inputs.')
                 return
             targets = [candidate for candidate in shown if candidate.distance is None] or shown
         else:

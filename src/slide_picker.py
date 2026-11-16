@@ -21,13 +21,15 @@ STATUS_COLORS = {'found':'#15803d','missing':'#b45309','ambiguous':'#b45309','un
 
 
 def mapping_state(slide):
+    if hasattr(slide,'collection_state'):
+        return slide.collection_state
     return ('found' if slide.csv_path is not None else
             'ambiguous' if len(slide.csv_paths) > 1 else
             'missing' if slide.mappings_available else 'unchecked')
 
 
 def status_text(slide):
-    return slide.mapping_status if slide.mappings_available else 'CSV unchecked'
+    return getattr(slide,'collection_status',slide.mapping_status if slide.mappings_available else 'CSV unchecked')
 
 
 def row_height(slide):
@@ -83,7 +85,7 @@ class SlideMatchDelegate(W.QStyledItemDelegate):
         small.setPixelSize(11)
         name_metrics,small_metrics = G.QFontMetricsF(name_font),G.QFontMetricsF(small)
         # A fixed status column keeps every name the same width, whatever its status.
-        status_width = max(small_metrics.horizontalAdvance(text) for text in STATUS_TEXTS)
+        status_width = small_metrics.horizontalAdvance(status_text(slide))
         right = rect.right()-TEXT_INSET
         painter.setFont(small)
         painter.setPen(G.QColor(STATUS_COLORS[mapping_state(slide)]))
@@ -211,7 +213,7 @@ class PaneLibrarySearch(W.QWidget):
         layout.setSpacing(6)
         self.search = W.QLineEdit()
         self.search.setObjectName('paneLibrarySearch')
-        self.search.setAccessibleName('Search slide library for this pane')
+        self.search.setAccessibleName('Search slide collection for this pane')
         self.search.setClearButtonEnabled(True)
         self.search.addAction(search_icon(),W.QLineEdit.LeadingPosition)
         self.search.setFixedHeight(40)
@@ -247,9 +249,9 @@ class PaneLibrarySearch(W.QWidget):
         self.snapshot = self.library.snapshot
         ready = self.snapshot.search_ready and not self.library.loading
         self.search.setEnabled(ready)
-        self.search.setPlaceholderText('Search WSI by name or ID' if ready else 'Library setup required')
+        self.search.setPlaceholderText('Search WSI by name or ID' if ready else 'Collection setup required')
         self.search.setToolTip('Search the uploaded WSI list.' if ready else
-                               'Select a WSI Path List (.txt) and Mapping Folder in the sidebar.')
+                               'Select slide sources, a Mask Folder and a Mapping Folder in the sidebar.')
         self.update_results()
 
     def update_results(self,*args):
@@ -265,9 +267,9 @@ class PaneLibrarySearch(W.QWidget):
         self.animate_list(self.wanted_list_height())
         count = len(self.matches)
         if self.library.loading:
-            text = 'Indexing slide library…'
+            text = 'Indexing slide collection…'
         elif not ready:
-            text = 'Select a WSI Path List (.txt) and Mapping Folder in the sidebar to search here.'
+            text = 'Select slide sources, a Mask Folder and a Mapping Folder in the sidebar to search here.'
         elif not query:
             text = 'Search the uploaded WSI list to load a slide into this pane.'
         else:
@@ -365,8 +367,8 @@ class PaneLibrarySearch(W.QWidget):
         if slide is None:
             self.set_hint('Select a matching slide from the list.' if self.matches else 'No matching WSI')
             return
-        if slide.csv_path is None:
-            self.set_hint(slide.name+': '+slide.mapping_status+'. Check the mapping folder and reload.')
+        if not getattr(slide,'open_ready',slide.csv_path is not None):
+            self.set_hint(slide.name+': '+status_text(slide)+'. Check the collection folders and reload.')
             return
         self.dismiss_results()
         self.chosen.emit(slide)
@@ -561,7 +563,7 @@ class PaneSlideCard(W.QFrame):
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
         layout.addSpacing(16)
-        layout.addWidget(self.section('Slide Library'))
+        layout.addWidget(self.section('Slide Collection'))
         layout.addSpacing(6)
         self.library_widget = PaneLibrarySearch(tab.window.library)
         self.library_widget.chosen.connect(self.use_library_slide)
