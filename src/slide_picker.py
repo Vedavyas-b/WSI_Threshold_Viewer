@@ -658,46 +658,34 @@ class PanePlaceholder(W.QWidget):
     """An empty Compare side. The card stays vertically centred in the pane, also
     while Manual Inputs slides open or closed; search results float over it, so
     typing never moves it. Both panes share a height, so their cards line up."""
-    MARGIN = 24
-
-    def __init__(self,tab,pane,side):
+    def __init__(self,tab,pane,side,header=0):
+        """header: height of the pane's Left/Right caption above this page. The same
+        extra space below balances it, so the card centres in the whole pane."""
         super().__init__()
         self.setFocusPolicy(C.Qt.ClickFocus)
         layout = W.QVBoxLayout(self)
-        layout.setContentsMargins(24,0,24,24)
+        layout.setContentsMargins(24,24,24,24+header)
         layout.setSpacing(0)
-        self.top = W.QSpacerItem(0,24,W.QSizePolicy.Minimum,W.QSizePolicy.Fixed)
-        layout.addItem(self.top)
+        # Equal stretches centre the card. The layout measures the card at its
+        # actual width (its labels wrap), so cards with different titles still
+        # line up; a width-free size hint would count "Add a WSI to Compare" as
+        # two lines and lift the right card.
+        layout.addStretch(1)
         self.card = PaneSlideCard(tab,pane,side)
         # A preferred width keeps the card broad without propagating its current
         # width as a minimum through the pane stack into the application window.
         layout.addWidget(self.card,0,C.Qt.AlignHCenter)
-        layout.addStretch()
+        layout.addStretch(1)
         self.card.manual.animation.valueChanged.connect(self.follow_manual_inputs)
 
     def follow_manual_inputs(self,*args):
-        # The disclosure changes its height on each animation frame. Refresh the
-        # card's measurement now, so it recentres in step rather than a pass later.
+        # The disclosure changes its height on each animation frame. Re-measure and
+        # lay out now, so the card recentres in step rather than a pass later.
         self.card.manual.updateGeometry()
-        self.center_card()
-
-    def center_card(self):
-        height = min(self.card.sizeHint().height(),self.card.maximumHeight())
-        top = max(self.MARGIN,(self.height()-height)//2)
-        if self.top.sizeHint().height() != top:
-            self.top.changeSize(0,top,W.QSizePolicy.Minimum,W.QSizePolicy.Fixed)
-            self.layout().invalidate()
-            self.layout().activate()
-
-    def event(self,event):
-        # Any other change in the card's height (a wrapped hint, the Use the Same
-        # WSI button) arrives as a layout request; recentre before laying out.
-        if event.type() == C.QEvent.LayoutRequest:
-            self.center_card()
-        return super().event(event)
+        self.layout().invalidate()
+        self.layout().activate()
 
     def resizeEvent(self,event):
-        self.center_card()
         super().resizeEvent(event)
         self.card.queue_room()
 

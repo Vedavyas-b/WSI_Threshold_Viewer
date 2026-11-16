@@ -244,7 +244,8 @@ class WsiTab(W.QWidget):
             self.image_headers.append(caption)
             # In Compare, a side shows its load buttons until it has an image.
             stack = W.QStackedWidget()
-            stack.addWidget(self.pane_placeholder(pane))
+            # The caption is always shown with an empty side (Compare only).
+            stack.addWidget(self.pane_placeholder(pane,caption.maximumHeight()+column.spacing()))
             stack.addWidget(view)
             stack.setCurrentIndex(1)
             column.addWidget(stack,1)
@@ -598,9 +599,10 @@ class WsiTab(W.QWidget):
         self.chips.append(chips)
         return caption
 
-    def pane_placeholder(self,pane):
-        """An empty side in Compare: one card with library search, open tabs and manual inputs."""
-        page = PanePlaceholder(self,pane,PANE_NAMES[pane])
+    def pane_placeholder(self,pane,header=0):
+        """An empty side in Compare: one card with library search, open tabs and manual inputs.
+        header: the caption height above it, balanced so the card centres in the whole pane."""
+        page = PanePlaceholder(self,pane,PANE_NAMES[pane],header)
         card = page.card
         self.open_slide_choices.append(card)
         load_buttons,ticks = self.load_buttons(pane,card.manual.form)
