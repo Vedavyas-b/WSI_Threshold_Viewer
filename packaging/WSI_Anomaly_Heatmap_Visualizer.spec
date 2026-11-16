@@ -4,12 +4,10 @@ from PyInstaller.utils.hooks import collect_dynamic_libs, copy_metadata
 
 project_root = Path(SPECPATH).parent
 
-# Direct WSI reading and automatic masks are imported lazily inside functions,
-# so name them here. openslide_bin loads libopenslide-1.dll from its own package
-# folder. Package metadata (including licence files) is kept because mask
-# provenance records importlib.metadata versions, and for the licence notices.
+# Keep WSI native binaries and dependency metadata/licence files. Supplied-mask
+# loading and old shared-mask verification require no generation libraries.
 metadata = []
-for package in ('numpy','Pillow','opencv-python','scipy','scikit-image',
+for package in ('numpy','Pillow','opencv-python',
                 'openslide-python','openslide-bin'):
     metadata += copy_metadata(package)
 
@@ -19,12 +17,11 @@ a = Analysis(
     pathex=[str(project_root),str(project_root/'src')],
     binaries=collect_dynamic_libs('openslide_bin'),
     datas=[(str(project_root/'assets'/'app_icon.png'),'assets')] + metadata,
-    hiddenimports=['openslide','openslide_bin','scipy.ndimage',
-                   'skimage.color','skimage.filters','skimage.morphology'],
+    hiddenimports=['openslide','openslide_bin'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=['scipy','skimage','tissue_masks','mask_session','wsi_loading'],
     noarchive=False,
     optimize=0,
 )

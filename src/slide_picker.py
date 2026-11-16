@@ -8,7 +8,7 @@ widget per match and the results are not a second card nested inside it.
 import re
 import weakref
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
-from library_search import SuggestionPopup, search_icon, paint_soft_shadow, SHADOW_MARGINS
+from library_search import SuggestionPopup, search_icon, paint_soft_shadow, SHADOW_MARGINS, SOURCE_BADGES
 from native_controls import AdvancedInputs, ToolbarMenu
 from slide_library import LibrarySnapshot
 
@@ -21,13 +21,15 @@ STATUS_COLORS = {'found':'#15803d','missing':'#b45309','ambiguous':'#b45309','un
 
 
 def mapping_state(slide):
+    if hasattr(slide,'collection_state'):
+        return slide.collection_state
     return ('found' if slide.csv_path is not None else
             'ambiguous' if len(slide.csv_paths) > 1 else
             'missing' if slide.mappings_available else 'unchecked')
 
 
 def status_text(slide):
-    return slide.mapping_status if slide.mappings_available else 'CSV unchecked'
+    return getattr(slide,'collection_status',slide.mapping_status if slide.mappings_available else 'CSV unchecked')
 
 
 def row_height(slide):
@@ -56,7 +58,7 @@ class SlideMatches(C.QAbstractListModel):
         if role == C.Qt.UserRole:
             return slide.identity
         if role == C.Qt.ToolTipRole:
-            return slide.name+'\n'+slide.path+'\n'+status_text(slide)
+            return slide.name+'\n'+slide.path+'\n'+((slide.source_type+' · ') if hasattr(slide,'source_type') else '')+status_text(slide)
         return None
 
 
@@ -83,14 +85,28 @@ class SlideMatchDelegate(W.QStyledItemDelegate):
         small.setPixelSize(11)
         name_metrics,small_metrics = G.QFontMetricsF(name_font),G.QFontMetricsF(small)
         # A fixed status column keeps every name the same width, whatever its status.
-        status_width = max(small_metrics.horizontalAdvance(text) for text in STATUS_TEXTS)
+        status_width = small_metrics.horizontalAdvance(status_text(slide))
         right = rect.right()-TEXT_INSET
         painter.setFont(small)
         painter.setPen(G.QColor(STATUS_COLORS[mapping_state(slide)]))
         painter.drawText(C.QRectF(right-status_width,rect.top(),status_width,rect.height()),
                          C.Qt.AlignRight|C.Qt.AlignVCenter,status_text(slide))
         left = rect.left()+TEXT_INSET
-        width = max(0,int(right-status_width-STATUS_GAP-left))
+        name_right = right-status_width-STATUS_GAP
+        kind = getattr(slide,'source_type',None)
+        if kind is not None:
+            badge_width = max(small_metrics.horizontalAdvance(value) for value in SOURCE_BADGES)+14
+            badge_height = max(20,small_metrics.height()+4)
+            badge = C.QRectF(right-status_width-8-badge_width,rect.center().y()-badge_height/2,badge_width,badge_height)
+            background,foreground = SOURCE_BADGES[kind]
+            painter.setPen(C.Qt.NoPen)
+            painter.setBrush(G.QColor(background))
+            painter.drawRoundedRect(badge,4,4)
+            painter.setPen(G.QColor(foreground))
+            painter.setFont(small)
+            painter.drawText(badge,C.Qt.AlignCenter,kind)
+            name_right = badge.left()-12
+        width = max(0,int(name_right-left))
         # Elide with bold metrics so highlighted matches still fit.
         name = G.QFontMetrics(bold).elidedText(slide.name,C.Qt.ElideMiddle,width)
         if slide.folder_hint:
@@ -211,7 +227,7 @@ class PaneLibrarySearch(W.QWidget):
         layout.setSpacing(6)
         self.search = W.QLineEdit()
         self.search.setObjectName('paneLibrarySearch')
-        self.search.setAccessibleName('Search slide library for this pane')
+        self.search.setAccessibleName('Search slide collection for this pane')
         self.search.setClearButtonEnabled(True)
         self.search.addAction(search_icon(),W.QLineEdit.LeadingPosition)
         self.search.setFixedHeight(40)
@@ -247,9 +263,9 @@ class PaneLibrarySearch(W.QWidget):
         self.snapshot = self.library.snapshot
         ready = self.snapshot.search_ready and not self.library.loading
         self.search.setEnabled(ready)
-        self.search.setPlaceholderText('Search WSI by name or ID' if ready else 'Library setup required')
+        self.search.setPlaceholderText('Search WSI by name or ID' if ready else 'Collection setup required')
         self.search.setToolTip('Search the uploaded WSI list.' if ready else
-                               'Select a WSI Path List (.txt) and Mapping Folder in the sidebar.')
+                               'Select slide sources, a Mask Folder and a Mapping Folder in the sidebar.')
         self.update_results()
 
     def update_results(self,*args):
@@ -265,9 +281,9 @@ class PaneLibrarySearch(W.QWidget):
         self.animate_list(self.wanted_list_height())
         count = len(self.matches)
         if self.library.loading:
-            text = 'Indexing slide library…'
+            text = 'Indexing slide collection…'
         elif not ready:
-            text = 'Select a WSI Path List (.txt) and Mapping Folder in the sidebar to search here.'
+            text = 'Select slide sources, a Mask Folder and a Mapping Folder in the sidebar to search here.'
         elif not query:
             text = 'Search the uploaded WSI list to load a slide into this pane.'
         else:
@@ -365,8 +381,8 @@ class PaneLibrarySearch(W.QWidget):
         if slide is None:
             self.set_hint('Select a matching slide from the list.' if self.matches else 'No matching WSI')
             return
-        if slide.csv_path is None:
-            self.set_hint(slide.name+': '+slide.mapping_status+'. Check the mapping folder and reload.')
+        if not getattr(slide,'open_ready',slide.csv_path is not None):
+            self.set_hint(slide.name+': '+status_text(slide)+'. Check the collection folders and reload.')
             return
         self.dismiss_results()
         self.chosen.emit(slide)
@@ -561,7 +577,7 @@ class PaneSlideCard(W.QFrame):
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
         layout.addSpacing(16)
-        layout.addWidget(self.section('Slide Library'))
+        layout.addWidget(self.section('Slide Collection'))
         layout.addSpacing(6)
         self.library_widget = PaneLibrarySearch(tab.window.library)
         self.library_widget.chosen.connect(self.use_library_slide)
@@ -655,29 +671,37 @@ class PaneSlideCard(W.QFrame):
 
 
 class PanePlaceholder(W.QWidget):
-    """An empty Compare side. The card sits a fixed share down the pane and grows
-    downward only, so typing never makes it jump up."""
-    TOP_SHARE = .16
-
-    def __init__(self,tab,pane,side):
+    """An empty Compare side. The card stays vertically centred in the pane, also
+    while Manual Inputs slides open or closed; search results float over it, so
+    typing never moves it. Both panes share a height, so their cards line up."""
+    def __init__(self,tab,pane,side,header=0):
+        """header: height of the pane's Left/Right caption above this page. The same
+        extra space below balances it, so the card centres in the whole pane."""
         super().__init__()
         self.setFocusPolicy(C.Qt.ClickFocus)
         layout = W.QVBoxLayout(self)
-        layout.setContentsMargins(24,0,24,24)
+        layout.setContentsMargins(24,24,24,24+header)
         layout.setSpacing(0)
-        self.top = W.QSpacerItem(0,24,W.QSizePolicy.Minimum,W.QSizePolicy.Fixed)
-        layout.addItem(self.top)
+        # Equal stretches centre the card. The layout measures the card at its
+        # actual width (its labels wrap), so cards with different titles still
+        # line up; a width-free size hint would count "Add a WSI to Compare" as
+        # two lines and lift the right card.
+        layout.addStretch(1)
         self.card = PaneSlideCard(tab,pane,side)
         # A preferred width keeps the card broad without propagating its current
         # width as a minimum through the pane stack into the application window.
         layout.addWidget(self.card,0,C.Qt.AlignHCenter)
-        layout.addStretch()
+        layout.addStretch(1)
+        self.card.manual.animation.valueChanged.connect(self.follow_manual_inputs)
+
+    def follow_manual_inputs(self,*args):
+        # The disclosure changes its height on each animation frame. Re-measure and
+        # lay out now, so the card recentres in step rather than a pass later.
+        self.card.manual.updateGeometry()
+        self.layout().invalidate()
+        self.layout().activate()
 
     def resizeEvent(self,event):
-        top = max(24,int(self.height()*self.TOP_SHARE))
-        if self.top.sizeHint().height() != top:
-            self.top.changeSize(0,top,W.QSizePolicy.Minimum,W.QSizePolicy.Fixed)
-            self.layout().invalidate()
         super().resizeEvent(event)
         self.card.queue_room()
 

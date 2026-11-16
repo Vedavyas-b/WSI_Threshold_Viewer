@@ -12,10 +12,11 @@ py -3 -m venv .venv
 ```
 
 `requirements.txt` also covers direct SVS/NDPI viewing (OpenSlide:
-`openslide-python`, `openslide-bin`) and automatic masks (SciPy and
-scikit-image). The installer build checks that they are installed in `.venv` and
-bundles them, including OpenSlide's native library and the packages' licence
-files.
+`openslide-python`, `openslide-bin`). This release requires supplied masks;
+SciPy and scikit-image are not runtime requirements. The build preflight imports
+the app and dependencies while blocking generation modules. The spec retains
+OpenSlide native binaries and dependency metadata/licence files; frozen bundle
+and installer smoke tests are still required before release.
 
 Then double-click **Start_Viewer.bat**. Keep `.venv` alongside the source files.
 The launcher window logs each step and prints these commands if `.venv` is
@@ -24,17 +25,18 @@ missing. Keep it open while the viewer runs; after a dependency change, install
 
 ## Branches and preview behavior
 
-Experiment on **dev** and merge approved changes into **main**. The version
-decides how a source run behaves:
+Automatic-mask experiments remain on **dev**. The supplied-mask release is
+promoted from **release/1.4.1** to **main**. Source preview tools depend on the
+development version or an explicit `--preview` launch:
 
 | Source version | Behavior |
 | --- | --- |
-| `1.4.0-dev.4` | Development preview when running unfrozen source |
-| `1.4.0` | Stable behavior, including when launched with the same BAT |
+| `1.4.1-dev.N` | Development preview when running unfrozen source |
+| `1.4.1` | Stable release; the BAT enables source-only preview tools via `--preview` |
 
-A development version (containing `-dev`) adds, in source runs only:
-
-- **Version tag** beside the title.
+Source runs with a development version (containing `-dev`) or `--preview` enable
+the preview features below. The version tag beside the title is shown only for
+development versions; packaged builds never enable preview tools.
 - **Refresh Preview** at the end of **Menu ▾** (R). It restarts the preview to load saved
   code changes, keeping the window size, position and maximized state. Open
   inputs and settings reset. Wait for processing to finish before refreshing.
@@ -226,49 +228,26 @@ their full details by [app_logging.py](../src/app_logging.py). See the
 entry is preferred over the plain key, so one file can serve both systems.
 
 
-## Automatic tissue masks
+## Supplied-mask release pipeline
 
-[tissue_masks.py](../src/tissue_masks.py) holds the mask algorithm, a
-compatibility profile of the validated legacy `image2Label` steps (grayscale
-Otsu threshold, saturation and morphology), and returns immutable binary masks
-with their provenance. Only the WSI's stored analysis level is used; no CSV
-value or reference mask influences generation, and levels above 120 million
-pixels are rejected.
+`slide_collection.py` indexes source images or a WSI TXT with mask/CSV folders.
+Image headers classify RGB/RGBA versus L/1; source/mask/CSV identities and
+ambiguities are independent. `collection_controller.py` serializes indexing and
+rejects stale revisions. Configuration is session-only.
 
-[mask_session.py](../src/mask_session.py) shares masks within a session. Each
-Slide holds a lease; Duplicate Tab and same-WSI Compare clone leases without
-reading files, and replacing, clearing or closing releases them. Concurrent
-requests for the same key are coalesced. Masks no longer leased stay in a
-separate 128 MiB idle LRU until the app closes.
+`collection_controls.py` supplies the source menu, mask/mapping selectors, compact
+readiness status and View Issues. Top search and Compare pane search use the same
+collection; requests capture paths and defaults. Pending/loaded matching includes
+source, mask and CSV. New search loads start with empty thresholds.
 
-[wsi_loading.py](../src/wsi_loading.py) runs each load as one transaction in the
-window's analysis pool: `load_base` reads the analysis level and generates a mask
-only when none was supplied; `load_library_study` checks the CSV first, then
-reads the WSI, obtains the mask and reconstructs the distance map. Progress is
-reported as named stages and completed steps. Cancellation is cooperative between
-operations. The tab applies a result only if its request token, Slide and input
-revision still match, so stale results are discarded and their leases released.
-
-## Slide library
-
-[slide_library.py](../src/slide_library.py) parses the TXT and indexes the
-mapping folder's immediate CSV filenames into immutable snapshots; search ranking
-and lookup do no file IO. [library_controller.py](../src/library_controller.py)
-owns the window's library and indexes on its own one-worker pool, discarding
-stale results by revision. Library settings are session-only: nothing is written
-to `QSettings` or `local_paths.json`. Each tab's
-[library_controls.py](../src/library_controls.py) mirrors the shared controller;
-library changes never touch open Slides or imported-view modification tracking.
-
-[library_search.py](../src/library_search.py) is the top-bar search (Ctrl+F):
-six suggestion rows with a painted shadow, a 170 ms height animation, escaped
-highlights, explicit keyboard and mouse selection, and path-based identities.
-`Window.open_library_slide` resolves the current index identity, coalesces
-pending requests and focuses an existing view only when its WSI, CSV and mask
-profile match. Requests snapshot their files and display preferences; new loads
-start with empty thresholds. `WsiTab.start_library_load` runs
-`load_library_study` and publishes the result transactionally; failure or
-cancellation releases the mask lease and leaves a retryable tab.
+`supplied_loading.py` validates all three files, preserves binary supplied mask
+pixels, reconstructs with existing QC rules and checks file freshness before
+transactional publication. `load_manual_base` supports source-first selection
+without mask creation. Cancellation is cooperative between native operations.
+`mask_pixels.py` verifies legacy saved mask assets without importing generation
+modules. No release loading route uses mask_session, tissue_masks or wsi_loading;
+the frozen spec excludes those modules and SciPy/scikit-image. Historical source
+files remain for development history, not as release runtime dependencies.
 
 ## Compare pane cards and loading card
 

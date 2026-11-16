@@ -2,6 +2,29 @@
 
 [Overview](../README.md) · [User Guide](USER_GUIDE.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Testing](TESTING.md)
 
+## Current supplied-mask release
+
+Stable **1.4.1** is prepared on `main`, promoted from the accepted
+`v1.4.1-rc.2` candidate on `release/1.4.1`. The user confirmed installed RC.2
+functionality and visual checks. Automatic-mask development remains on `dev`.
+Build the stable release from tag `v1.4.1` on Windows:
+
+```cmd
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_installer.ps1
+```
+
+The stable installer is named
+`WSI_Anomaly_Heatmap_Visualizer_Setup_1.4.1.exe`. The script checks dependency
+imports, frozen modules, OpenSlide files, version metadata and artifact hashes,
+then writes a unique report under `build`. Source selection is session-only;
+final supplied masks are required for both PNG and WSI sources.
+
+Local analysis PNG/TXT files are excluded by the explicit packaging inputs.
+Installer AppId and user settings location remain unchanged. Install the stable
+build, confirm About shows **1.4.1**, and perform final installation/upgrade smoke
+checks. Stable installer build/verification is still pending; candidate acceptance
+does not verify a newly built stable binary. Nothing is published by these scripts.
+
 ## Packaging model
 
 Windows releases use two stages:
@@ -91,12 +114,12 @@ Semantic Versioning:
 | Backward-compatible new functionality | `1.2.0` → `1.3.0` |
 | Major or incompatible change | `1.x.x` → `2.0.0` |
 
-When a batch of dev commits warrants a version bump, finish the batch with a
-`chore: version X.Y.Z-dev.N` commit updating `APP_VERSION`, then create the
-annotated `vX.Y.Z-dev.N` tag on that latest commit. Behaviour changes warrant a
-new dev version; documentation-only changes normally do not. Keep the installer
-release values unchanged until preparing a Windows release, and push only when
-requested.
+Include version changes in the feature/fix/build commit itself, then annotate
+that commit directly. Do not create a separate version-only chore commit.
+Documentation-only changes normally need no version bump. Release candidates use
+`X.Y.Z-rc.N`; the app, Inno AppVersion and EXE string versions must agree, while
+numeric Windows fields use `X.Y.Z.0`. Final stable versions are synchronized only
+after candidate acceptance. Push, merge and publication require authorization.
 
 Publisher is **Vedavyas**. Keep the permanent installer AppId unchanged:
 
@@ -109,25 +132,34 @@ digitally sign the installer; no signing certificate is configured.
 
 ## Release workflow
 
-1. Implement and verify changes on dev.
-2. Merge dev into main (`git merge --no-ff dev`).
-3. On main, set the stable version in all three files above and commit it as
-   `release: version X.Y.Z`. Development-only features switch off by themselves
-   once the version has no `-dev`.
-4. Create the annotated tag on that commit:
-   `git tag -a vX.Y.Z -m "WSI Anomaly Heatmap Visualizer X.Y.Z"`.
-5. Build the installer and complete the
-   [Windows checks](TESTING.md#windows-installation-and-upgrade).
-6. Merge main back into dev and advance dev to the next development version
-   (for example `1.2.1-dev.1`).
-7. Push the branches and tags, then publish a GitHub Release for the tag with
-   the setup EXE, its SHA-256 checksum and release notes.
+For the supplied-mask **1.4.1** release:
 
-For example, after releasing 1.2.0:
+1. Commit tested changes on `release/1.4.1` and tag the synchronized candidate
+   version. Build the candidate directly with `packaging/build_installer.ps1`.
+2. Verify the new build report and install that candidate on Windows. Confirm
+   both PNG and WSI choices, supplied masks, Compare, cancellation/Retry,
+   imports/exports and file associations in the installed application.
+3. After explicit approval, merge `release/1.4.1` into `main`, resolving any
+   overlap while retaining the supplied-mask workflow. Do not merge `dev` into
+   this release: automatic-mask work remains separate.
+4. Set the stable version `1.4.1` in app.py, the Inno script and EXE version
+   metadata as part of the release promotion commit. Annotate that exact commit
+   with `v1.4.1` and build the final installer from it.
+5. Verify final installer artifacts and repeat installation/upgrade smoke checks.
+   The candidate EXE is not the final stable installer.
+6. Push/publish only when explicitly authorized. Publish the stable setup EXE,
+   its SHA-256 checksum and release notes. Keep released tags fixed.
+7. Backport generally useful fixes to `dev` selectively. Do not automatically
+   merge the supplied-mask release workflow back into the automatic-mask branch.
+
+For future releases, choose the intended integration branch explicitly rather
+than applying a blanket dev-to-main or main-to-dev merge.
+
+For example, after stable 1.4.1 acceptance and authorization:
 
 ```powershell
-git push origin main dev
-git push origin v1.2.0
+git push origin main
+git push origin v1.4.1
 ```
 
 Pushes and publication are done by the repository owner. The build scripts do
@@ -156,3 +188,30 @@ shared views, the log folder or the saved name.
 - [WSI_Anomaly_Heatmap_Visualizer.spec](../packaging/WSI_Anomaly_Heatmap_Visualizer.spec): the application folder and EXE details.
 - [WSI_Anomaly_Heatmap_Visualizer.iss](../packaging/WSI_Anomaly_Heatmap_Visualizer.iss): installer identity, paths, shortcuts and the `.wsiview` file type.
 - [version_info.txt](../packaging/version_info.txt): Windows version details for the EXE.
+
+
+## Candidate artifact verification
+
+The direct build script checks Inno Setup, output-folder access and PyInstaller
+before the long build. After PyInstaller it verifies the bundle's required
+collection/supplied-mask modules, rejects generation modules, checks native
+OpenSlide DLLs and packaged licence files, and compares the EXE string version
+with the candidate app version. A failing bundle stops before Inno compilation.
+After setup compilation, it verifies the installer name/header and writes a
+unique checksum report to `build/verification_<version>_<id>.json`. The console
+prints its path. Reports never overwrite existing files.
+
+These are file/manifest/resource checks, not proof that the program executes
+correctly. After installation, check About, raster loading, WSI detail, Compare,
+duplicate tabs, PNG/CSV/shared-view export and double-click association. Test
+Cancel Loading during a real load and then Retry, including a Compare pane:
+the current operation may finish first, no partial slide should be published,
+other panes must remain intact, and the app should remain usable/closable.
+Finally test uninstall/reinstall without losing user preferences. The candidate
+uses the normal app installation identity/location, so it replaces that installed
+copy; keep the previous installer available if you need to return to it. Do not
+delete any source slides, masks or mappings during acceptance.
+
+Record the artifact report and manual outcomes before approving final main/tag
+promotion. A final stable installer requires synchronized stable version fields
+and its own build; the RC installer is not renamed into a stable installer.
