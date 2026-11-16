@@ -48,6 +48,35 @@ screen, retaining scroll access on smaller screens. Also try repeated transition
 locally and over Remote Desktop; automated timings do not measure remote display
 delivery or prove its contribution to perceived lag.
 
+For the automatic-mask core and session reuse (Phase 1), install the optional
+dependencies into the Windows environment if needed:
+`.venv\Scripts\python.exe -m pip install -r requirements-masks.txt`.
+Run `.venv\Scripts\python.exe -m unittest tests.test_tissue_masks -v`.
+These checks use synthetic RGB arrays and temporary placeholder files for stat
+identity; they never decode a WSI or read company datasets. They cover the legacy
+Case B algorithm, immutable binary masks/pixel hashes, provenance, source/grid/
+dependency identity, cancellation and bounded session reuse, including concurrent
+requests. Legacy scikit-image deprecation/integer-label warnings are expected
+while preserving the tested algorithm. Tests do not establish real-slide memory
+or timing. No reference masks or disk cache are required.
+
+
+For automatic WSI loading and portable generated-mask views, run:
+`.venv\Scripts\python.exe -m unittest tests.test_tissue_masks tests.test_automatic_masks tests.test_generated_views tests.test_wsi_sources tests.test_shared_views tests.test_duplicate_tab -v`.
+The new modules cover both input orders, manual overrides, failure/retry and
+cancellation preserving existing inputs, stale results, generated-mask review,
+Compare/duplicate lease ownership, portable single/Compare assets, corruption,
+missing assets, atomic schema-2 publication and schema-1 compatibility. Readers
+are mocked; only synthetic arrays, PNGs and placeholder files are used.
+
+User smoke check: open an SVS/NDPI through the configured library search,
+which generates its mask and loads the corresponding CSV. Confirm generated-mask labeling, stage
+progress, threshold prompting and normal heatmap results. Try Cancel/retry and
+manual replacement, Duplicate Tab and both Compare sides. Export a generated
+view, copy the view plus assets folder to another location, then reopen. Check
+that an absent/changed mask is refused or explicitly located, without generation.
+No agent real-data reads. Measure real generation memory separately.
+
 For Compare toggling at manual zoom, run
 `.venv\Scripts\python.exe -m unittest tests.test_zoom_fit.CompareNavigation -v`.
 Check repeated off/on toggles preserve both centres and zoom levels, linked
@@ -151,7 +180,8 @@ On a Windows computer, with the built installer:
 - A CSV alone cannot establish its coordinate scale; the fixed mapping settings
   (patch 224, stride 112, magnifications 40 and 2.5) are assumed.
 - Large slides can use a lot of memory, especially with several tabs open.
-- Settings are kept only while tabs are open; nothing is restored after restart.
+- Open tabs and library TXT/folder selections are session-only. User name and
+  last export folders retain their existing per-user preferences.
 
 ## Windows memory recording
 
@@ -188,3 +218,202 @@ base image in separate copies. Verify the originals retain their inputs and
 heatmaps. Also duplicate a Compare tab with different thresholds and a manually
 panned image; verify the copy starts at the same view with no duplicate suffix
 or import/modified marker. Close either tab and continue working in the other.
+
+
+For the sidebar card scrollbar and scrollbar-free WSI viewport, run
+`.venv\Scripts\python.exe -m unittest tests.test_sidebar_scroll tests.test_sidebar_drawer tests.test_zoom_fit.HeatmapNavigation tests.test_zoom_fit.CompareNavigation -v`.
+The synthetic checks cover a 5px inset hover scrollbar, overflow-only visibility,
+stable card/viewport geometry, content-only scrolling, drag/release visibility,
+and hidden WSI bars with preserved navigation ranges. Drawer and navigation
+regressions check both Single and Compare. Windows runtime verification pending.
+
+
+For Phases 4/5 library indexing, animated search and automatic opens, run
+`.venv\Scripts\python.exe -m unittest tests.test_slide_library tests.test_library_workflow tests.test_automatic_masks tests.test_duplicate_tab -v`.
+New tests use temporary TXT/CSV/placeholder files and synthetic masks only; WSI
+readers are mocked. They cover parsing, filename coverage, ambiguity/missing
+mappings, duplicate slide names, session reset, mirrored controls, coalesced stale
+reloads, search keyboard/focus/animation, no filesystem access per query, 10k-name
+timing (advisory), request/default snapshots, tab reuse/focus, manual overrides,
+cancellation/retry and CSV checks before expensive work.
+
+User smoke check: select a TXT with both SVS/NDPI paths, then a mapping folder
+missing some CSVs. Confirm counts and View Missing, search/unique/ambiguous Enter,
+Ctrl+F, arrows/mouse/Escape, screen-edge layout and 125/150% DPI. Open two slides,
+change the library during a pending request, cancel/retry, duplicate/change CSV
+or mask, export/reopen, close/restart and confirm library selectors are empty.
+Agent performs no runtime tests or real WSI reads.
+
+
+## Active-pane controls and Manual Inputs
+
+Run these focused synthetic checks from the Windows project root:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_compare_inputs tests.test_generated_views -v
+```
+
+These cover empty-pane chooser eligibility, independent reuse without source
+reads, stale selections, per-pane zoom/overlay and switch animation, duplicate
+visibility, generated-view visibility round trips, zoom editing/wheel behavior,
+and disclosure layout. No real WSI input is opened. The agent checked syntax and
+whitespace only; Windows execution and visual verification remain required.
+Existing tests that assert always-visible manual inputs or a hidden Compare
+sidebar input section need to follow the new Manual Inputs behavior.
+
+
+### Threshold-dependent zoom and WSI progress
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_compare_inputs tests.test_loading_progress tests.test_tissue_masks -v
+```
+
+Additional focused checks cover missing/partial/reversed threshold pairs, WSI/PNG
+Ctrl+wheel locking, independent Compare readiness, determinate loading-bar signal
+connections, monotonic completed-step progress, cached masks, failure before
+completion, library reconstruction progress and simultaneous worker stage/fraction
+signals. All images/readers are synthetic or mocked. Agent syntax/whitespace
+checks passed; Windows runtime tests remain pending.
+
+
+### Library selector focus and grouped checks
+
+Selectors return focus to the current image after choosing or cancelling. Normal
+keyboard focus and hover styling remain. Run each Windows command separately:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_compare_inputs tests.test_library_focus -v
+.\.venv\Scripts\python.exe -m unittest tests.test_loading_progress tests.test_tissue_masks -v
+.\.venv\Scripts\python.exe -m unittest tests.test_generated_views tests.test_duplicate_tab -v
+.\.venv\Scripts\python.exe -m unittest tests.test_slide_library tests.test_library_workflow -v
+```
+
+These are focused recent-change checks, not a full-suite acceptance claim. The
+previously reported AutomaticMasks stale-result hang is not included and still
+needs investigation before a full regression run. No runtime tests run by agent.
+
+
+Search suggestion layout and mapping-status checks:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_search_suggestions tests.test_library_workflow -v
+```
+
+Synthetic statuses cover found/missing/ambiguous CSVs, aligned right-hand labels,
+matching search/popup widths, narrow-field elision and full-name tooltips. No
+real WSI or mapping input is read by these layout tests.
+
+
+### Mapping issues dialog and shared button focus
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_button_focus tests.test_mapping_issues_dialog tests.test_library_focus tests.test_compare_inputs -v
+```
+
+Checks mouse-vs-keyboard push/tool focus, plain-area and other-button clicks,
+popup focus restoration, unaffected text entry, light mapping-dialog palette,
+wrapped/selectable issue rows, no horizontal scroll, screen bounds, and clearing
+the View Missing launcher on dismissal. These are synthetic UI checks; Windows
+execution and visual confirmation are still pending.
+
+
+Mapping-folder-first selection and subsequent TXT coverage:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_library_indicators tests.test_slide_library tests.test_library_workflow -v
+```
+
+New cases cover accepted-folder tick before any list, disabled search until TXT,
+filename matching after TXT, and the transition from loaded-folder success to
+partial-coverage warning. No real WSI inputs are read.
+
+
+Mapping-control consistency and Compare threshold messages:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_compare_inputs tests.test_controls.BuildHeatmapButton -v
+```
+
+New checks cover one CSV selector inside each Manual Inputs disclosure,
+selected-pane CSV replacement and loaded tick, missing-chip labels, both/one-side
+threshold instructions and rendering the valid right side while the left has no
+thresholds. Synthetic pixels only; Windows execution is pending.
+
+
+Raster-only Manual Inputs and library-based WSI opening checks:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_input_pickers tests.test_compare_inputs tests.test_wsi_sources -v
+```
+
+Checks visible wording and filters, manually typed wrong-type rejection, unchanged
+inputs on rejection, absent direct WSI controls, indicator/replacement behavior,
+and retained internal WSI/shared-view support. Source tests mock OpenSlide; no real WSI inputs are opened.
+
+
+Direct WSI-control removal and CSV-in-disclosure layout:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_input_pickers tests.test_compare_inputs tests.test_library_workflow tests.test_wsi_sources -v
+```
+
+An empty Compare pane shows an inline card: Slide Library search (every match,
+scrolling), Open Tabs (Single-mode sources) and Manual Inputs. Top search opens
+tabs; the card's search fills that pane.
+
+
+### Compare library search and transactional pane loading
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_compare_library tests.test_compare_inputs tests.test_library_workflow -v
+```
+
+Synthetic checks cover both sections/setup guidance, missing CSV refusal, keyboard
+selection/Escape/ambiguity, left/right loading without new tabs, preserved other
+pane inputs/zoom/thresholds/opacity/overlay, stale results, mask review rejection,
+failure and cancellation/retry with snapshotted CSV path, shared threshold edits
+and independent top search. Prior picker tests now use open_tab_actions to target
+source choices rather than section headers/embedded search. No real WSI reads.
+Windows execution and manual Qt popup/focus/DPR verification remain pending.
+
+
+Compare/main search visual parity and shortcut scope:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_compare_library tests.test_search_suggestions -v
+```
+
+Additional checks assert shared suggestion-row rendering, panel styling/spacing,
+animated expansion/collapse, right-hand status geometry, Ctrl+F suppression inside
+Compare and continued main-search Ctrl+F after closing it. Windows runtime pending.
+
+
+### On-canvas loading overlay
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_workspace_loading tests.test_loading_progress tests.test_compare_library tests.test_compare_inputs -v
+```
+
+New mocked-job checks cover workspace visibility without sidebar scrolling,
+centred and pane-scoped layout, real progress callbacks, cancel/error cleanup,
+resize, unchanged pixels/transforms, no opacity effect on large WSI views, fade
+reversal between phases and avoiding a flash after fast completion. Teardown
+clears mocked busy jobs before closing windows. Windows runtime checks pending.
+
+
+## Development verification checkpoint: 1.4.0-dev.4
+
+The user confirmed these focused Windows groups passed after the documented
+fixes: mask core/session reuse; automatic masks/loading progress/generated views
+(26 checks); library/index/search/indicator/focus/mapping dialog; Compare/manual
+inputs/workspace loading (75 checks); sidebar/drawer/navigation (25 checks); and
+duplicate-tab/shared-view/WSI-source regressions. Older pending notes above are
+historical and are superseded for these automated groups. Real-slide loaded
+memory, shared-drive performance, installer packaging and manual multi-DPR
+visual acceptance still need separate verification.
+
+The current pane pickers use floating results and a scrollable Open Tabs dropdown.
+Search loads start with empty thresholds. Escape releases pane search focus;
+clearing either shared pane preserves the other. Routine threshold/opacity
+updates do not display loading cards. Local tests stay ignored by repository
+convention and must be present locally to run these commands.

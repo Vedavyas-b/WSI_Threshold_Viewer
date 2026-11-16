@@ -94,13 +94,13 @@ do, and their exception and traceback go to the log only.
 
 ## Shared views
 
-A `.wsiview` file is indented UTF-8 JSON (schema version 1). The writer and the
+A `.wsiview` file is indented UTF-8 JSON (schema 1 for manual masks, schema 2 for generated-mask assets). The writer and the
 checks live in [view_file.py](../src/view_file.py); the window gathers the tab's
 state with `WsiTab.view_state()` and adds the file entries in the background.
 
 | Field | Contents |
 | --- | --- |
-| `format`, `schema_version` | `wsi-anomaly-heatmap-view`, `1` |
+| `format`, `schema_version` | `wsi-anomaly-heatmap-view`, `1` or `2` |
 | `app_version`, `exported_by`, `exported_at` | Exporting app version, the user's name, UTC time |
 | `mode`, `active_pane` | `single` or `compare`; `left` or `right` |
 | `analysis` | Patch size, stride, magnifications and anomaly cutoff; must match the app's |
@@ -120,7 +120,11 @@ Reading refuses files over 1 MB, other formats, newer schema versions, other
 analysis settings, non-finite numbers, an upper threshold below the lower one, and
 values outside their ranges; unknown extra fields are allowed. Writing goes to a
 `.partial` file that is then renamed, falling back to a direct write where the
-share refuses the rename.
+share refuses the rename for schema 1. Schema 2 requires atomic publication.
+Generated masks are binary PNGs in a new companion assets directory, referenced
+by validated relative paths. Provenance includes dimensions, profile/dependency
+versions and a canonical pixel hash; import verifies exact pixels before build.
+No automatic regeneration is performed for missing or changed assets.
 
 Opening a view reads and locates it in the background, shows a summary, then
 reuses the current idle tab when neither side has inputs, or creates a new tab:
@@ -194,3 +198,54 @@ their full details by [app_logging.py](../src/app_logging.py). See the
 `local_paths.json` holds paths for one computer and is not committed; copy
 `local_paths.example.json` to create it. A `<key>_windows` or `<key>_linux`
 entry is preferred over the plain key, so one file can serve both systems.
+
+
+## Automatic mask loading
+
+`tissue_masks.py` holds the compatibility algorithm and immutable binary results;
+`mask_session.py` owns live leases and a separate 128 MiB idle LRU. `wsi_loading.py`
+captures source identity before analysis reads and returns a transactional base/
+lease result. No CSV thresholds or reference masks affect tissue generation.
+Each window has a single-worker analysis pool for WSI loading/generation and
+distance reconstruction, separate from the detail-tile pool. Staged signals and
+cooperative cancellation keep the GUI responsive. Results are applied only if
+the request token, Slide and input revision still match. Duplicates clone leases
+without file reads; replacement, clear and tab/window close release ownership.
+Install optional `requirements-wsi.txt` and `requirements-masks.txt` for this
+source workflow. Installer bundling/licence and loaded-memory checks remain
+pending. Session library setup and toolbar consolidation are implemented.
+
+
+## Session slide library
+
+slide_library.py parses TXT paths and indexes immediate CSV filenames into
+immutable snapshots; lookup/ranking does no file IO. library_controller.py owns
+a separate one-worker indexing pool and coalesces reloads using revision guards.
+No library configuration is written to QSettings or local_paths.json. Each
+right-card LibraryControls mirrors the window controller; changes do not touch
+Slide objects or imported modification tracking.
+
+library_search.py adapts the supplied SearchBox/SuggestionPopup: painted soft
+shadow, 170ms height animation, six visible rows, escaped highlights, explicit
+keyboard/mouse selection and path-based identities. The toolbar groups commands
+under Menu and Help beside search. Ctrl+F focuses the main search. Missing mappings are indicated by filename coverage only.
+
+Window.open_library_slide resolves current index identity, coalesces pending
+requests and focuses only matching WSI/CSV/generated-profile views. New requests
+snapshot files and display preferences. New search loads start with blank LT/UT
+and disable shared thresholds for the destination Compare pane.
+WsiTab.start_library_load uses the existing single analysis worker and request/
+revision guards. wsi_loading.load_library_study validates CSV first, reads WSI/
+obtains mask, reconstructs/QC-cleans, and checks source/CSV freshness before
+transactional UI publication. Failure/cancellation releases mask leases and leaves
+a retryable empty tab. Rendering remains on the existing preview pipeline.
+
+
+## Workspace interaction
+
+`slide_picker.py` provides responsive empty-pane cards, floating scrollable
+library matches and an Open Tabs popup restricted to Single-mode sources.
+Clearing a pane retains the surviving pane and its mask ownership, even when
+they share a Slide. `workspace_loading.py` displays real preparation progress
+without applying graphics effects to large WSI views. Routine heatmap render
+jobs suppress the loading veil; zoom gating retains saved navigation anchors.
