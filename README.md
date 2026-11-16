@@ -9,15 +9,15 @@
 
 WSI Anomaly Heatmap Visualizer rebuilds a slide's anomaly heatmap from its
 mapping CSV over the slide and its tissue mask, and recolours it live as you
-adjust the thresholds. Open slides by searching a list of WSI paths, with the
-tissue mask generated automatically, or load a base image, mask and CSV
-yourself. Installed users do not need Python or source code.
+adjust the thresholds. Search a base-image folder or WSI path list with matching
+supplied masks and CSVs, or load individual inputs manually. This release never
+generates tissue masks. Installed users do not need Python or source code.
 
 ## What you can do
 
 | Feature | Purpose |
 | --- | --- |
-| **Slide Library** | Search a TXT list of SVS/NDPI paths by name; opening a slide reads it, generates its tissue mask and loads its CSV. |
+| **Slide Collection** | Search a base-image folder or SVS/NDPI path list with supplied-mask and mapping folders. |
 | **Heatmap** | Build the distance map once, then set the lower and upper thresholds and overlay opacity and see the result at once. |
 | **Compare** | View two WSIs, or one WSI at two settings, side by side with linked zoom and pan. |
 | **Results** | Read the anomaly percentage and the non-overlapping patch count for each image. |
@@ -33,8 +33,8 @@ background; slide preparation shows progress on the workspace.
 1. Install the Windows setup EXE shared with you, or a published installer from
    [GitHub Releases](https://github.com/Vedavyas-b/WSI_Threshold_Viewer/releases).
 2. Open **WSI Anomaly Heatmap Visualizer** from Windows Search or its shortcut.
-3. In the sidebar's **Slide Library**, select a TXT of WSI paths and the folder
-   of mapping CSVs, then search for a slide with **Ctrl+F**. Alternatively,
+3. In **Slide Collection**, select a base-image folder or WSI TXT, a mask folder
+   and a mapping folder, then search with **Ctrl+F**. Alternatively,
    expand **Manual Inputs** to load a base image, tissue mask and matching
    mapping CSV.
 4. Enter the lower and upper thresholds, then save the PNG or export the settings
@@ -48,10 +48,10 @@ saving, the log file and keyboard shortcuts.
 After the one-time [preview setup](docs/DEVELOPER_GUIDE.md#source-preview),
 double-click **Start_Viewer.bat** in the project folder on Windows.
 
-`requirements.txt` includes OpenSlide, SciPy and scikit-image for direct
-SVS/NDPI viewing and automatic tissue masks; the installer bundles them. Zooming in loads sharp WSI detail beneath a separate anomaly overlay. Views with
-generated masks export the exact masks in an assets folder beside the
-`.wsiview`; share both together. PNG exports keep the analysis resolution. See
+`requirements.txt` includes OpenSlide for SVS/NDPI viewing. Supplied-mask loading
+does not require SciPy or scikit-image. Zooming in loads sharp WSI detail beneath
+a separate anomaly overlay. Older views with saved mask assets remain supported;
+share the assets folder with their `.wsiview`. PNG exports keep the analysis resolution. See
 the input requirements in the [User Guide](docs/USER_GUIDE.md).
 
 The same launcher works on both branches: dev enables preview tools, main uses
@@ -62,7 +62,7 @@ stable behavior. To produce an installer, follow the
 
 | Guide | What it covers |
 | --- | --- |
-| [User Guide](docs/USER_GUIDE.md) | Tabs, the slide library, automatic masks, inputs, thresholds, zoom, Compare, results, saving, sharing views, messages, log file and shortcuts |
+| [User Guide](docs/USER_GUIDE.md) | Tabs, slide collections, supplied masks, inputs, thresholds, zoom, Compare, results, saving, sharing views, messages, log file and shortcuts |
 | [Developer Guide](docs/DEVELOPER_GUIDE.md) | Setup, preview behavior, architecture, the view file format, calculations and logging |
 | [Build and Release](docs/BUILD_AND_RELEASE.md) | Windows packaging, versions, Git tags, installation and upgrades |
 | [Testing and Validation](docs/TESTING.md) | Automated tests, review checks, installer checks and known limits |

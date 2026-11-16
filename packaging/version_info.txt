@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 4, 0, 0),
-    prodvers=(1, 4, 0, 0),
+    filevers=(1, 4, 1, 0),
+    prodvers=(1, 4, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -15,11 +15,11 @@ VSVersionInfo(
         '040904B0',
         [StringStruct('CompanyName', 'Vedavyas'),
          StringStruct('FileDescription', 'WSI Anomaly Heatmap Visualizer'),
-         StringStruct('FileVersion', '1.4.1-dev.1'),
+         StringStruct('FileVersion', '1.4.1-rc.1'),
          StringStruct('InternalName', 'WSI_Anomaly_Heatmap_Visualizer'),
          StringStruct('OriginalFilename', 'WSI_Anomaly_Heatmap_Visualizer.exe'),
          StringStruct('ProductName', 'WSI Anomaly Heatmap Visualizer'),
-         StringStruct('ProductVersion', '1.4.1-dev.1')])
+         StringStruct('ProductVersion', '1.4.1-rc.1')])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]

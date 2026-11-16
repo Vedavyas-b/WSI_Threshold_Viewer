@@ -227,49 +227,26 @@ their full details by [app_logging.py](../src/app_logging.py). See the
 entry is preferred over the plain key, so one file can serve both systems.
 
 
-## Automatic tissue masks
+## Supplied-mask release pipeline
 
-[tissue_masks.py](../src/tissue_masks.py) holds the mask algorithm, a
-compatibility profile of the validated legacy `image2Label` steps (grayscale
-Otsu threshold, saturation and morphology), and returns immutable binary masks
-with their provenance. Only the WSI's stored analysis level is used; no CSV
-value or reference mask influences generation, and levels above 120 million
-pixels are rejected.
+`slide_collection.py` indexes source images or a WSI TXT with mask/CSV folders.
+Image headers classify RGB/RGBA versus L/1; source/mask/CSV identities and
+ambiguities are independent. `collection_controller.py` serializes indexing and
+rejects stale revisions. Configuration is session-only.
 
-[mask_session.py](../src/mask_session.py) shares masks within a session. Each
-Slide holds a lease; Duplicate Tab and same-WSI Compare clone leases without
-reading files, and replacing, clearing or closing releases them. Concurrent
-requests for the same key are coalesced. Masks no longer leased stay in a
-separate 128 MiB idle LRU until the app closes.
+`collection_controls.py` supplies the source menu, mask/mapping selectors, compact
+readiness status and View Issues. Top search and Compare pane search use the same
+collection; requests capture paths and defaults. Pending/loaded matching includes
+source, mask and CSV. New search loads start with empty thresholds.
 
-[wsi_loading.py](../src/wsi_loading.py) runs each load as one transaction in the
-window's analysis pool: `load_base` reads the analysis level and generates a mask
-only when none was supplied; `load_library_study` checks the CSV first, then
-reads the WSI, obtains the mask and reconstructs the distance map. Progress is
-reported as named stages and completed steps. Cancellation is cooperative between
-operations. The tab applies a result only if its request token, Slide and input
-revision still match, so stale results are discarded and their leases released.
-
-## Slide library
-
-[slide_library.py](../src/slide_library.py) parses the TXT and indexes the
-mapping folder's immediate CSV filenames into immutable snapshots; search ranking
-and lookup do no file IO. [library_controller.py](../src/library_controller.py)
-owns the window's library and indexes on its own one-worker pool, discarding
-stale results by revision. Library settings are session-only: nothing is written
-to `QSettings` or `local_paths.json`. Each tab's
-[library_controls.py](../src/library_controls.py) mirrors the shared controller;
-library changes never touch open Slides or imported-view modification tracking.
-
-[library_search.py](../src/library_search.py) is the top-bar search (Ctrl+F):
-six suggestion rows with a painted shadow, a 170 ms height animation, escaped
-highlights, explicit keyboard and mouse selection, and path-based identities.
-`Window.open_library_slide` resolves the current index identity, coalesces
-pending requests and focuses an existing view only when its WSI, CSV and mask
-profile match. Requests snapshot their files and display preferences; new loads
-start with empty thresholds. `WsiTab.start_library_load` runs
-`load_library_study` and publishes the result transactionally; failure or
-cancellation releases the mask lease and leaves a retryable tab.
+`supplied_loading.py` validates all three files, preserves binary supplied mask
+pixels, reconstructs with existing QC rules and checks file freshness before
+transactional publication. `load_manual_base` supports source-first selection
+without mask creation. Cancellation is cooperative between native operations.
+`mask_pixels.py` verifies legacy saved mask assets without importing generation
+modules. No release loading route uses mask_session, tissue_masks or wsi_loading;
+the frozen spec excludes those modules and SciPy/scikit-image. Historical source
+files remain for development history, not as release runtime dependencies.
 
 ## Compare pane cards and loading card
 

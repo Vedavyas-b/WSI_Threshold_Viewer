@@ -2,6 +2,27 @@
 
 [Overview](../README.md) · [User Guide](USER_GUIDE.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Testing](TESTING.md)
 
+## Current supplied-mask release candidate
+
+The candidate is prepared on `release/1.4.1`, version `1.4.1-rc.1`. Build this
+branch directly; **build_windows.bat switches to main and would build the older
+release**. From the project folder on Windows, use:
+
+```cmd
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_installer.ps1
+```
+
+Use the clean tracked source of the candidate tag. The explicitly listed spec
+inputs exclude local analysis PNG/TXT files. The script checks dependencies and
+versions before PyInstaller and Inno Setup. Existing installer AppId and user
+settings location remain unchanged. The RC uses the normal install location;
+check About after installation to confirm the version.
+
+Source tests and dependency preflight have passed. Actual installer build,
+installed-app startup, native WSI reading and cancellation/retry remain candidate
+acceptance checks. Do not promote the candidate to final/main until they pass.
+No installer has been built by the Linux agent.
+
 ## Packaging model
 
 Windows releases use two stages:
@@ -91,12 +112,12 @@ Semantic Versioning:
 | Backward-compatible new functionality | `1.2.0` → `1.3.0` |
 | Major or incompatible change | `1.x.x` → `2.0.0` |
 
-When a batch of dev commits warrants a version bump, finish the batch with a
-`chore: version X.Y.Z-dev.N` commit updating `APP_VERSION`, then create the
-annotated `vX.Y.Z-dev.N` tag on that latest commit. Behaviour changes warrant a
-new dev version; documentation-only changes normally do not. Keep the installer
-release values unchanged until preparing a Windows release, and push only when
-requested.
+Include version changes in the feature/fix/build commit itself, then annotate
+that commit directly. Do not create a separate version-only chore commit.
+Documentation-only changes normally need no version bump. Release candidates use
+`X.Y.Z-rc.N`; the app, Inno AppVersion and EXE string versions must agree, while
+numeric Windows fields use `X.Y.Z.0`. Final stable versions are synchronized only
+after candidate acceptance. Push, merge and publication require authorization.
 
 Publisher is **Vedavyas**. Keep the permanent installer AppId unchanged:
 
