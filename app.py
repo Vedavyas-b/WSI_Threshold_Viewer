@@ -635,7 +635,8 @@ class Window(W.QMainWindow):
             name = slide_name(pane['paths']['base'])
             if name not in names:
                 names.append(name)
-        suggested = unique_path(Path(last_view_folder())/suggested_name(names,user,datetime.now().strftime('%Y-%m-%d')))
+        settings = [(pane['thresholds']['lower'],pane['thresholds']['upper']) for pane in state['panes']]
+        suggested = unique_path(Path(last_view_folder())/suggested_name(names,settings))
         path,_ = W.QFileDialog.getSaveFileName(self,'Export This View',str(suggested),f'WSI views (*{EXTENSION})',
                                                options=W.QFileDialog.DontConfirmOverwrite)
         if not path:
