@@ -1,4 +1,0 @@
-# Optional automatic-mask core dependencies; install WSI support separately.
-# Versions used during the accepted standalone mask-generation checks.
-scipy==1.18.1
-scikit-image==0.26.0

@@ -42,7 +42,7 @@ def read_base_image(path,mask_shape=None,source_ready=None):
         import openslide
     except (ImportError,OSError) as exc:
         raise ValueError('Direct WSI reading requires OpenSlide. When running from source, install '
-                         'requirements-wsi.txt into the Windows environment, then restart the app.') from exc
+                         'requirements.txt into the Windows environment, then restart the app.') from exc
     with openslide.OpenSlide(str(path)) as slide:
         try:
             objective = float(slide.properties.get(openslide.PROPERTY_NAME_OBJECTIVE_POWER,''))

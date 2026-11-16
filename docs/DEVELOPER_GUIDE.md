@@ -11,15 +11,11 @@ py -3 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-For direct SVS/NDPI viewing and automatic tissue masks, also install the optional
-dependencies:
-
-```powershell
-.venv\Scripts\python.exe -m pip install -r requirements-wsi.txt -r requirements-masks.txt
-```
-
-`requirements-wsi.txt` adds OpenSlide (`openslide-python`, `openslide-bin`);
-`requirements-masks.txt` adds SciPy and scikit-image for mask generation.
+`requirements.txt` also covers direct SVS/NDPI viewing (OpenSlide:
+`openslide-python`, `openslide-bin`) and automatic masks (SciPy and
+scikit-image). The installer build checks that they are installed in `.venv` and
+bundles them, including OpenSlide's native library and the packages' licence
+files.
 
 Then double-click **Start_Viewer.bat**. Keep `.venv` alongside the source files.
 The launcher window logs each step and prints these commands if `.venv` is

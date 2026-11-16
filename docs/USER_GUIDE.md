@@ -152,12 +152,9 @@ that level's dimensions; masks are never resized or cropped to force a match.
 Matching filenames and dimensions alone do not prove alignment, so use masks
 made for the uncropped, unrotated slide.
 
-From source, direct WSI viewing and mask generation need the optional
-dependencies:
-`.venv\Scripts\python.exe -m pip install -r requirements-wsi.txt -r requirements-masks.txt`.
-Large analysis images and mask generation need memory beyond the caches
-described here. The installer and its bundled native-library licences have not
-yet been validated for this workflow.
+The installer includes the slide reader (OpenSlide) and the mask libraries. From
+source, `requirements.txt` installs them. Large analysis images and mask
+generation need memory beyond the caches described here.
 
 ## Loading progress
 
@@ -444,8 +441,7 @@ typed values are applied first, and a message says what is still missing.
 each image's WSI, thresholds and result; **Open** reuses the current tab if it has
 no loaded inputs, otherwise it opens a new tab. Other tabs stay as they are. If
 all tabs are closed, one tab is created. If the app is already open, a
-double-clicked file opens there. Views of SVS/NDPI slides need the optional WSI
-dependencies.
+double-clicked file opens there.
 
 - The images load and the heatmaps are rebuilt from the shared files, with
   progress; the settings stay locked until the view is ready. Then the zoom and

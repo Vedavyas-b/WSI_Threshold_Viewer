@@ -9,9 +9,7 @@ They describe expected behavior rather than a log of past test runs.
 
 The test suite lives in `tests/`, which is kept locally and is not part of the
 repository; it must be present locally to run these commands. Run them on
-Windows from the project root. The WSI and mask groups need the optional
-dependencies:
-`.venv\Scripts\python.exe -m pip install -r requirements-wsi.txt -r requirements-masks.txt`.
+Windows from the project root, in a `.venv` set up from `requirements.txt`.
 
 Set `WSI_TEST_HIDE=1` to run the windows off screen. The tests never start a real
 render from their small sample heatmaps and never wait for a click. They use
@@ -204,10 +202,9 @@ On a Windows computer, with the built installer:
 
 ## Known limits
 
-- Direct SVS/NDPI reading and automatic masks require the optional OpenSlide,
-  SciPy and scikit-image dependencies and the supported analysis geometry; other
-  inputs use a PNG, JPEG or TIFF base image. Bundling these dependencies, and
-  their licence notices, in the installer has not yet been validated.
+- Direct SVS/NDPI reading and automatic masks require the supported analysis
+  geometry; other inputs use a PNG, JPEG or TIFF base image. Check the installed
+  app opens a library slide and generates its mask before distributing a build.
 - Generated masks closely match, but are not identical to, reference masks.
 - The WSI name check compares filenames, not image contents, and matching
   dimensions do not prove two files belong to one slide.
