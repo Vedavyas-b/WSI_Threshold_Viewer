@@ -1,0 +1,82 @@
+"""Transactional release loading using supplied masks; no generation dependencies."""
+from concurrent.futures import CancelledError
+from dataclasses import dataclass
+import os
+
+import cv2
+import numpy as np
+from engine import reconstruct
+from wsi_data import MAPPING_PARAMETERS, read_base_image, read_image, validate_mapping_csv, validate_slide_names
+
+
+@dataclass
+class SuppliedStudy:
+    base: object
+    mask: object
+    reconstructed: tuple
+    paths: dict
+
+    def close(self):
+        """Discard unpublished arrays only. Never remove or modify input files."""
+        self.base = self.mask = self.reconstructed = None
+
+
+def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,fraction=None):
+    """Read/validate all inputs before publication. Never generate or resize masks.
+
+    Native reads finish before cancellation is observed. Fractions count actual
+    completed work; a native read has no artificial intermediate progress.
+    """
+    paths = {'base':str(base_path),'mask':str(mask_path),'csv':str(csv_path)}
+    def check_cancel():
+        if cancel is not None and cancel.is_set():
+            raise CancelledError('Slide loading cancelled.')
+    def stage(text):
+        check_cancel()
+        if progress is not None:
+            progress(text)
+    def report(value):
+        check_cancel()
+        if fraction is not None:
+            fraction(value)
+    def fingerprint(path):
+        stat = os.stat(path)
+        return stat.st_size,stat.st_mtime_ns
+    report(0.)
+    stage('Checking slide inputs')
+    if any(not path for path in paths.values()):
+        raise ValueError('A slide source, supplied tissue mask and mapping CSV are required.')
+    validate_slide_names(paths)
+    before = {key:fingerprint(path) for key,path in paths.items()}
+    validate_mapping_csv(paths['csv'])
+    report(.05)
+    stage('Reading tissue mask')
+    mask = read_image(paths['mask'],'L')
+    if mask.ndim != 2 or mask.size == 0:
+        raise ValueError('The supplied tissue mask must be a nonempty grayscale image.')
+    report(.15)
+    stage('Loading slide image')
+    base = read_base_image(paths['base'],mask.shape)
+    if base.shape[:2] != mask.shape:
+        raise ValueError('Base image and tissue mask dimensions must match. The mask will not be resized.')
+    report(.5)
+    stage('Reconstructing distance map')
+    reconstructed = reconstruct(paths['csv'],mask.shape,*MAPPING_PARAMETERS.values(),
+                                progress=lambda done:report(min(.95,.5+.45*done)))
+    distance,raw_blur,distances,labels,skipped,patches = reconstructed
+    report(.95)
+    stage('Applying supplied tissue mask')
+    # Preserve the viewer's existing QC operations, and the supplied mask pixels.
+    raw_blur = raw_blur.copy()
+    raw_blur[mask == 0] = False
+    blur = cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,
+                            np.ones((15,15),np.uint8),iterations=2)>0
+    report(.99)
+    stage('Finalizing slide')
+    for key,path in paths.items():
+        if fingerprint(path) != before[key]:
+            raise ValueError(f'{key.capitalize()} input changed during loading; reload the slide.')
+    check_cancel()
+    result = SuppliedStudy(base,mask,(distance,blur,distances,labels,skipped,patches),paths)
+    report(1.)
+    return result
