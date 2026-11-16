@@ -16,7 +16,7 @@ from pathlib import Path
 from pathlib import PurePosixPath
 from uuid import uuid4
 
-from heatmap_export import ANOMALY_CUTOFF
+from heatmap_export import ANOMALY_CUTOFF, threshold_label
 from share_paths import local_mappings, resolve, share_of
 from wsi_data import MAPPING_PARAMETERS
 
@@ -132,9 +132,14 @@ def filename_part(text):
     return text or 'view'
 
 
-def suggested_name(names,user,day):
-    """SlideName_UserName_YYYY-MM-DD.wsiview, or SlideA_vs_SlideB_..., for a new view file."""
-    return '_'.join([filename_part('_vs_'.join(names)),filename_part(user),day]) + EXTENSION
+def suggested_name(names,settings):
+    """Name a view by its slides and thresholds; owner/time stay inside JSON."""
+    settings = tuple(tuple(pair) for pair in settings)
+    if not settings:
+        raise ValueError('View export requires threshold settings.')
+    if len(set(settings)) == 1:
+        settings = settings[:1]
+    return filename_part('_vs_'.join(names))+'_'+threshold_label(settings)+EXTENSION
 
 
 def write_view(path,data):
