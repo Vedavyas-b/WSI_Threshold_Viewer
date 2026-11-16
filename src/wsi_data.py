@@ -16,6 +16,8 @@ MAPPING_PARAMETERS = {
 INPUT_NAMES = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
 WSI_EXTENSIONS = {'.svs','.ndpi'}
+BASE_IMAGE_FILTER = 'Base images (*.png *.jpg *.jpeg *.tif *.tiff)'
+# Saved-view recovery must still locate either kind of original source.
 BASE_FILTER = 'Images or WSI (*.png *.jpg *.jpeg *.tif *.tiff *.svs *.ndpi)'
 MASK_FILTER = 'Images (*.png *.jpg *.jpeg *.tif *.tiff)'
 
@@ -28,7 +30,7 @@ def is_wsi(path):
     return Path(path).suffix.lower() in WSI_EXTENSIONS
 
 
-def read_base_image(path,mask_shape=None):
+def read_base_image(path,mask_shape=None,source_ready=None):
     """Read a raster or a complete stored analysis-level WSI image, not sharp tiles.
 
     Stage 1 supports the existing 40x-to-2.5x analysis geometry only. Never
@@ -69,16 +71,19 @@ def read_base_image(path,mask_shape=None):
         if size[0]*size[1] > 120_000_000:
             raise ValueError('The WSI analysis level exceeds the 120-million-pixel memory limit. '
                              'Use the existing PNG workflow.')
+        from wsi_source import WsiSource
+        source = WsiSource(str(path),tuple(slide.dimensions),tuple(slide.level_dimensions),
+                           tuple(slide.level_downsamples),tuple(size))
+        if source_ready is not None:
+            source_ready(source)  # identity/cancellation before pixel allocation
         logging.getLogger('app.load').info('Reading WSI analysis level %d: %d x %d px (downsample %.6g)\n%s',
                                            level,size[0],size[1],slide.level_downsamples[level],path)
         with slide.read_region((0,0),level,size) as rgba:
             with Image.new('RGB',size,'white') as rgb:
                 with rgba.getchannel('A') as alpha:
                     rgb.paste(rgba,mask=alpha)
-                from wsi_source import WsiSource
                 array = np.array(rgb).view(WsiImage)
-                array.wsi_source = WsiSource(str(path),tuple(slide.dimensions),tuple(slide.level_dimensions),
-                                             tuple(slide.level_downsamples),tuple(size))
+                array.wsi_source = source
                 return array
 
 
