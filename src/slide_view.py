@@ -15,6 +15,9 @@ class SlideView(W.QGraphicsView):
         self.setObjectName('slideView')
         self.viewport().setObjectName('slideViewport')
         self.setFrameShape(W.QFrame.NoFrame)
+        # Keep Qt's scroll ranges for drag/wheel navigation without visible bars.
+        self.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
         self.setBackgroundBrush(G.QColor('#e2e8f0'))
         # Repaint the visible viewport as one frame while panning and zooming.
         self.setViewportUpdateMode(W.QGraphicsView.FullViewportUpdate)
@@ -46,6 +49,7 @@ class SlideView(W.QGraphicsView):
         # layout. Keep the viewed location centred through every resize.
         self.setResizeAnchor(W.QGraphicsView.AnchorViewCenter)
         self.setRenderHint(G.QPainter.SmoothPixmapTransform)
+        self.zoom_enabled = True  # WsiTab gates user gestures on committed thresholds.
         self.zoom_point = None
         self.zoom_press_position = None
         self.notice = None
@@ -251,7 +255,7 @@ class SlideView(W.QGraphicsView):
 
     def mousePressEvent(self,event):
         self.activated.emit()
-        if event.button() == C.Qt.LeftButton:
+        if event.button() == C.Qt.LeftButton and self.zoom_enabled:
             self.zoom_press_position = event.position().toPoint()
         super().mousePressEvent(event)
 
@@ -412,7 +416,7 @@ class SlideView(W.QGraphicsView):
             self.verticalScrollBar().setValue(self.verticalScrollBar().value()-delta.y())
             event.accept()
             return
-        if event.angleDelta().y() == 0:
+        if not self.zoom_enabled or event.angleDelta().y() == 0:
             event.accept()
             return
         factor = 1.2 if event.angleDelta().y()>0 else 1/1.2

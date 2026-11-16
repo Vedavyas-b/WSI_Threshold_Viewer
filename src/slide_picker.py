@@ -1,0 +1,686 @@
+"""Library search for an empty Compare pane's inline card. Index lookups only.
+
+Every match is listed, not only the six rows the main search shows: the list
+scrolls once it reaches MAX_VISIBLE_ROWS or the bottom of the pane. Rows are
+painted by a delegate directly in the card, so a large library does not create a
+widget per match and the results are not a second card nested inside it.
+"""
+import re
+import weakref
+from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from library_search import SuggestionPopup, search_icon, paint_soft_shadow, SHADOW_MARGINS
+from native_controls import AdvancedInputs, ToolbarMenu
+from slide_library import LibrarySnapshot
+
+ROW_HEIGHT, HINT_ROW_HEIGHT = 36, 46   # one line; name plus parent-folder hint
+MAX_VISIBLE_ROWS = 7
+TEXT_INSET = 12                         # the menu items' horizontal padding, so text lines up
+STATUS_GAP = 16
+STATUS_TEXTS = ('CSV found','CSV missing','CSV ambiguous','CSV unchecked')
+STATUS_COLORS = {'found':'#15803d','missing':'#b45309','ambiguous':'#b45309','unchecked':'#94a3b8'}
+
+
+def mapping_state(slide):
+    return ('found' if slide.csv_path is not None else
+            'ambiguous' if len(slide.csv_paths) > 1 else
+            'missing' if slide.mappings_available else 'unchecked')
+
+
+def status_text(slide):
+    return slide.mapping_status if slide.mappings_available else 'CSV unchecked'
+
+
+def row_height(slide):
+    return HINT_ROW_HEIGHT if slide.folder_hint else ROW_HEIGHT
+
+
+class SlideMatches(C.QAbstractListModel):
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.slides,self.query = (),''
+
+    def set_matches(self,slides,query):
+        self.beginResetModel()
+        self.slides,self.query = tuple(slides),query
+        self.endResetModel()
+
+    def rowCount(self,parent=C.QModelIndex()):
+        return 0 if parent.isValid() else len(self.slides)
+
+    def data(self,index,role=C.Qt.DisplayRole):
+        if not index.isValid() or not 0 <= index.row() < len(self.slides):
+            return None
+        slide = self.slides[index.row()]
+        if role == C.Qt.DisplayRole:
+            return slide.name
+        if role == C.Qt.UserRole:
+            return slide.identity
+        if role == C.Qt.ToolTipRole:
+            return slide.name+'\n'+slide.path+'\n'+status_text(slide)
+        return None
+
+
+class SlideMatchDelegate(W.QStyledItemDelegate):
+    """Name with the query highlighted, optional folder hint below, CSV status on the right."""
+    def sizeHint(self,option,index):
+        return C.QSize(0,row_height(index.model().slides[index.row()]))
+
+    def paint(self,painter,option,index):
+        slide = index.model().slides[index.row()]
+        query = index.model().query
+        painter.save()
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setRenderHint(G.QPainter.TextAntialiasing)
+        rect = C.QRectF(option.rect)
+        if option.state & W.QStyle.State_Selected:
+            painter.setPen(C.Qt.NoPen)
+            painter.setBrush(G.QColor('#eef8f8'))
+            painter.drawRoundedRect(rect,6,6)
+        name_font = G.QFont(option.font)
+        bold = G.QFont(name_font)
+        bold.setBold(True)
+        small = G.QFont(option.font)
+        small.setPixelSize(11)
+        name_metrics,small_metrics = G.QFontMetricsF(name_font),G.QFontMetricsF(small)
+        # A fixed status column keeps every name the same width, whatever its status.
+        status_width = max(small_metrics.horizontalAdvance(text) for text in STATUS_TEXTS)
+        right = rect.right()-TEXT_INSET
+        painter.setFont(small)
+        painter.setPen(G.QColor(STATUS_COLORS[mapping_state(slide)]))
+        painter.drawText(C.QRectF(right-status_width,rect.top(),status_width,rect.height()),
+                         C.Qt.AlignRight|C.Qt.AlignVCenter,status_text(slide))
+        left = rect.left()+TEXT_INSET
+        width = max(0,int(right-status_width-STATUS_GAP-left))
+        # Elide with bold metrics so highlighted matches still fit.
+        name = G.QFontMetrics(bold).elidedText(slide.name,C.Qt.ElideMiddle,width)
+        if slide.folder_hint:
+            gap = 2
+            block = name_metrics.height()+gap+small_metrics.height()
+            top = rect.top()+(rect.height()-block)/2
+            baseline = top+name_metrics.ascent()
+            hint = G.QFontMetrics(small).elidedText(slide.folder_hint,C.Qt.ElideMiddle,width)
+            painter.setFont(small)
+            painter.setPen(G.QColor('#94a3b8'))
+            painter.drawText(C.QPointF(left,top+name_metrics.height()+gap+small_metrics.ascent()),hint)
+        else:
+            baseline = rect.center().y()+(name_metrics.ascent()-name_metrics.descent())/2
+        self.draw_highlighted(painter,name,query,left,baseline,name_font,bold)
+        painter.restore()
+
+    @staticmethod
+    def draw_highlighted(painter,text,query,x,baseline,plain,bold):
+        parts,start = [],0
+        if query:
+            for match in re.finditer(re.escape(query),text,re.IGNORECASE):
+                parts.append((text[start:match.start()],False))
+                parts.append((match.group(),True))
+                start = match.end()
+        parts.append((text[start:],False))
+        for part,highlighted in parts:
+            if not part:
+                continue
+            font = bold if highlighted else plain
+            painter.setFont(font)
+            painter.setPen(G.QColor('#0f7e87' if highlighted else '#334155'))
+            painter.drawText(C.QPointF(x,baseline),part)
+            x += G.QFontMetricsF(font).horizontalAdvance(part)
+
+
+class PaneResultList(W.QListView):
+    chosen = C.Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.setModel(SlideMatches(self))
+        self.setItemDelegate(SlideMatchDelegate(self))
+        self.setSelectionMode(W.QAbstractItemView.SingleSelection)
+        self.setEditTriggers(W.QAbstractItemView.NoEditTriggers)
+        self.setFrameShape(W.QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(C.Qt.ScrollBarAsNeeded)
+        self.setVerticalScrollMode(W.QAbstractItemView.ScrollPerPixel)
+        self.verticalScrollBar().setSingleStep(ROW_HEIGHT//2)
+        self.setMouseTracking(True)
+        self.viewport().setAutoFillBackground(False)
+        self.entered.connect(self.setCurrentIndex)   # hover highlights, as in the main search
+        self.pressed.connect(self.press)
+
+    def press(self,index):
+        if W.QApplication.mouseButtons() & C.Qt.LeftButton and index.isValid():
+            self.chosen.emit(index.data(C.Qt.UserRole))
+
+    def count(self):
+        return self.model().rowCount()
+
+    def currentRow(self):
+        index = self.currentIndex()
+        return index.row() if index.isValid() else -1
+
+    def setCurrentRow(self,row):
+        if 0 <= row < self.count():
+            index = self.model().index(row)
+            self.setCurrentIndex(index)
+            self.scrollTo(index)
+        else:
+            self.clearSelection()
+            self.setCurrentIndex(C.QModelIndex())
+
+    def current_identity(self):
+        index = self.currentIndex()
+        return index.data(C.Qt.UserRole) if index.isValid() else None
+
+    def rows_height(self,rows):
+        return sum(row_height(slide) for slide in self.model().slides[:rows])
+
+
+class FloatingLibraryResults(W.QWidget):
+    def __init__(self,results,parent):
+        super().__init__(parent)
+        self.setAttribute(C.Qt.WA_TranslucentBackground)
+        outer = W.QVBoxLayout(self)
+        outer.setContentsMargins(*SHADOW_MARGINS)
+        self.panel = W.QFrame()
+        self.panel.setObjectName('suggestions')
+        outer.addWidget(self.panel)
+        layout = W.QVBoxLayout(self.panel)
+        layout.setContentsMargins(5,5,5,5)
+        layout.addWidget(results)
+        self.hide()
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        paint_soft_shadow(painter,self.panel.geometry())
+        painter.end()
+
+
+class PaneLibrarySearch(W.QWidget):
+    chosen = C.Signal(object)
+    layout_changed = C.Signal()
+
+    def __init__(self,library,parent=None):
+        super().__init__(parent)
+        self.library = library
+        self.snapshot = LibrarySnapshot()
+        self.matches = ()
+        self.target_height = 0
+        self.max_list_height = MAX_VISIBLE_ROWS*HINT_ROW_HEIGHT
+        self.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed)
+        self.setAttribute(C.Qt.WA_TranslucentBackground)
+        layout = W.QVBoxLayout(self)
+        layout.setContentsMargins(0,0,0,4)
+        layout.setSpacing(6)
+        self.search = W.QLineEdit()
+        self.search.setObjectName('paneLibrarySearch')
+        self.search.setAccessibleName('Search slide library for this pane')
+        self.search.setClearButtonEnabled(True)
+        self.search.addAction(search_icon(),W.QLineEdit.LeadingPosition)
+        self.search.setFixedHeight(40)
+        layout.addWidget(self.search)
+        self.results = PaneResultList()
+        self.results.setObjectName('paneLibraryResults')
+        self.results.setFixedHeight(0)
+        self.results.hide()
+        self.popup = FloatingLibraryResults(self.results,self)
+        self.hint = W.QLabel()
+        self.hint.setObjectName('paneLibraryHint')
+        self.hint.setContentsMargins(TEXT_INSET,0,TEXT_INSET,0)
+        self.hint.setWordWrap(True)
+        self.hint.setTextFormat(C.Qt.PlainText)
+        self.hint.setMinimumWidth(0)
+        self.hint.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Fixed)
+        layout.addWidget(self.hint)
+        self.animation = C.QVariantAnimation(self)
+        self.animation.setDuration(SuggestionPopup.ANIMATION_MS)
+        self.animation.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.animation.valueChanged.connect(self.set_list_height)
+        self.animation.finished.connect(self.finish_animation)
+        self.search.textChanged.connect(self.update_results)
+        self.search.returnPressed.connect(self.submit)
+        self.results.chosen.connect(lambda identity:self.submit(selected=identity))
+        self.search.installEventFilter(self)
+        self.results.installEventFilter(self)
+        library.changed.connect(self.refresh)
+        W.QApplication.instance().installEventFilter(self)
+        self.refresh()
+
+    def refresh(self):
+        self.snapshot = self.library.snapshot
+        ready = self.snapshot.search_ready and not self.library.loading
+        self.search.setEnabled(ready)
+        self.search.setPlaceholderText('Search WSI by name or ID' if ready else 'Library setup required')
+        self.search.setToolTip('Search the uploaded WSI list.' if ready else
+                               'Select a WSI Path List (.txt) and Mapping Folder in the sidebar.')
+        self.update_results()
+
+    def update_results(self,*args):
+        ready = self.search.isEnabled()
+        query = self.search.text().strip()
+        # All matches, ranked; the list scrolls rather than truncating.
+        self.matches = (self.snapshot.suggestions(query,limit=max(1,len(self.snapshot.slides)))
+                        if ready and query else ())
+        self.results.setUniformItemSizes(not any(slide.folder_hint for slide in self.matches))
+        self.results.model().set_matches(self.matches,query)
+        self.results.setCurrentRow(-1)   # typing must not implicitly select the first result
+        self.results.scrollToTop()
+        self.animate_list(self.wanted_list_height())
+        count = len(self.matches)
+        if self.library.loading:
+            text = 'Indexing slide library…'
+        elif not ready:
+            text = 'Select a WSI Path List (.txt) and Mapping Folder in the sidebar to search here.'
+        elif not query:
+            text = 'Search the uploaded WSI list to load a slide into this pane.'
+        else:
+            text = (f'{count} matching slide' + ('' if count == 1 else 's')) if count else 'No matching WSI'
+        self.set_hint(text)
+
+    def set_hint(self,text):
+        self.hint.setText(text)
+        self.hint.setVisible(bool(text))
+        self.sync_content_height()
+        self.layout_changed.emit()
+
+    def sync_content_height(self):
+        """Reserve the wrapped hint's real height before the card lays out.
+
+        A nested QWidget's unconstrained sizeHint can assume a wider label than
+        the pane actually provides. Explicit heights prevent the parent from
+        compressing the search and hint into the same space.
+        """
+        self.hint.ensurePolished()
+        margins = self.layout().contentsMargins()
+        width = max(1,self.width()-margins.left()-margins.right())
+        height = max(self.hint.fontMetrics().height(),self.hint.heightForWidth(width))
+        if self.hint.height() != height or self.hint.minimumHeight() != height:
+            self.hint.setFixedHeight(height)
+        self.layout().invalidate()
+        height = self.layout().sizeHint().height()
+        if self.minimumHeight() != height or self.maximumHeight() != height:
+            self.setFixedHeight(height)
+            self.updateGeometry()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,'hint'):
+            self.sync_content_height()
+            self.layout_changed.emit()
+
+    def wanted_list_height(self):
+        if not self.matches:
+            return 0
+        rows = min(len(self.matches),MAX_VISIBLE_ROWS)
+        return min(self.results.rows_height(rows),max(ROW_HEIGHT,self.max_list_height))
+
+    def set_max_list_height(self,height):
+        """The room the menu has for the list; set by the picker from the window/screen bounds."""
+        height = max(ROW_HEIGHT,int(height))
+        if height != self.max_list_height:
+            self.max_list_height = height
+            self.animate_list(self.wanted_list_height())
+
+    def animate_list(self,height):
+        if height == self.target_height:
+            return
+        self.target_height = height
+        self.animation.stop()
+        if height:
+            self.results.show()
+            self.popup.setParent(self.window())
+            self.popup.show()
+            self.popup.raise_()
+        self.animation.setStartValue(float(self.results.height()))
+        self.animation.setEndValue(float(height))
+        self.animation.start()
+
+    def set_list_height(self,height):
+        self.results.setFixedHeight(round(height))
+        self.position_popup()
+
+    def position_popup(self):
+        if not self.popup.isVisible():
+            return
+        host = self.window()
+        left,top,right,bottom = SHADOW_MARGINS
+        self.popup.setFixedWidth(min(host.width(),self.search.width()+left+right))
+        self.popup.setFixedHeight(self.results.height()+10+top+bottom)
+        position = self.search.mapTo(host,C.QPoint(-left,self.search.height()+4-top))
+        position.setX(max(0,min(position.x(),host.width()-self.popup.width())))
+        if position.y()+self.popup.height() > host.height():
+            position.setY(max(0,self.search.mapTo(host,C.QPoint()).y()-self.popup.height()))
+        self.popup.move(position)
+        self.popup.raise_()
+
+    def finish_animation(self):
+        if not self.target_height:
+            self.results.hide()
+            self.popup.hide()
+
+    def submit(self,item=None,selected=None):
+        if not self.search.isEnabled():
+            return
+        if selected is None and self.results.hasFocus():
+            selected = self.results.current_identity()
+        # Resolve against the whole current index, never just the visible rows.
+        slide = self.library.snapshot.resolve(self.search.text(),selected)
+        if slide is None:
+            self.set_hint('Select a matching slide from the list.' if self.matches else 'No matching WSI')
+            return
+        if slide.csv_path is None:
+            self.set_hint(slide.name+': '+slide.mapping_status+'. Check the mapping folder and reload.')
+            return
+        self.dismiss_results()
+        self.chosen.emit(slide)
+
+    def dismiss_results(self):
+        self.animation.stop()
+        self.target_height = 0
+        self.popup.hide()
+        self.results.hide()
+        self.results.setFixedHeight(0)
+
+    def hideEvent(self,event):
+        self.dismiss_results()
+        super().hideEvent(event)
+
+    def eventFilter(self,watched,event):
+        if self.popup.isVisible() and event.type() == C.QEvent.MouseButtonPress:
+            position = event.globalPosition().toPoint()
+            if (not self.popup.rect().contains(self.popup.mapFromGlobal(position))
+                    and not self.search.rect().contains(self.search.mapFromGlobal(position))):
+                self.dismiss_results()
+        if event.type() == C.QEvent.KeyPress:
+            if watched in (self.search,self.results) and event.key() == C.Qt.Key_Escape:
+                self.dismiss_results()
+                self.search.clear()
+                self.results.clearFocus()
+                self.search.clearFocus()
+                return True
+            if watched is self.search and event.key() == C.Qt.Key_Down and self.matches:
+                self.results.setFocus(C.Qt.OtherFocusReason)
+                self.results.setCurrentRow(0)
+                return True
+            if watched is self.results:
+                if event.key() in (C.Qt.Key_Return,C.Qt.Key_Enter):
+                    self.submit()
+                    return True
+                if event.key() == C.Qt.Key_Up and self.results.currentRow() == 0:
+                    self.results.setCurrentRow(-1)
+                    self.search.setFocus(C.Qt.OtherFocusReason)
+                    return True
+        return super().eventFilter(watched,event)
+
+
+class OpenTabsPicker(W.QPushButton):
+    """A bounded, floating tab list; opening it never changes the card layout."""
+    chosen = C.Signal(object)
+    ROW_HEIGHT = 36
+
+    def __init__(self,parent=None):
+        super().__init__('Use Slide from Tab',parent)
+        self.setObjectName('openTabsPicker')
+        self.setFixedHeight(40)
+        self.popup = ToolbarMenu(self,self)
+        # Match the main toolbar menus: the rounded panel paints its own shadow.
+        # A native Windows menu frame otherwise adds an opaque square surround
+        # and a second shadow behind it.
+        self.popup.setWindowFlags(self.popup.windowFlags() | C.Qt.FramelessWindowHint
+                                  | C.Qt.NoDropShadowWindowHint)
+        self.popup.setAttribute(C.Qt.WA_TranslucentBackground)
+        self.popup.setAttribute(C.Qt.WA_NoMouseReplay)
+        self.rows = W.QListWidget()
+        self.rows.setObjectName('openTabsResults')
+        self.rows.setFrameShape(W.QFrame.NoFrame)
+        self.rows.viewport().setAutoFillBackground(False)
+        self.rows.setTextElideMode(C.Qt.ElideMiddle)
+        self.rows.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
+        self.rows.setVerticalScrollBarPolicy(C.Qt.ScrollBarAsNeeded)
+        self.rows.setVerticalScrollMode(W.QAbstractItemView.ScrollPerPixel)
+        self.rows.setMouseTracking(True)
+        self.rows.itemEntered.connect(self.rows.setCurrentItem)
+        action = W.QWidgetAction(self.popup)
+        action.setDefaultWidget(self.rows)
+        self.popup.addAction(action)
+        self.clicked.connect(self.toggle_popup)
+        self.popup.aboutToHide.connect(self.closed)
+        self.rows.itemClicked.connect(self.select)
+        self.rows.installEventFilter(self)
+
+    def set_records(self,records):
+        self.popup.hide()
+        self.rows.clear()
+        for record in records:
+            item = W.QListWidgetItem(record[3],self.rows)
+            item.setData(C.Qt.UserRole,record)
+            item.setSizeHint(C.QSize(0,self.ROW_HEIGHT))
+            slide = record[2]()
+            item.setToolTip(record[3]+'\n'+(slide.paths.get('base','') if slide is not None else ''))
+        self.setEnabled(bool(records))
+        self.setText('Use Slide from Tab' if records else 'No Open Tabs Available')
+
+    def toggle_popup(self):
+        if self.popup.isVisible():
+            self.popup.hide()
+            return
+        if not self.rows.count():
+            return
+        # ToolbarMenu includes twelve pixels of shadow and fourteen of panel
+        # border/padding. Its panel edges align with the anchor's edges.
+        self.popup.setFixedWidth(self.width()+12)
+        self.rows.setFixedWidth(max(1,self.width()-14))
+        screen = self.screen().availableGeometry()
+        host = self.window()
+        bounds = screen.intersected(C.QRect(host.mapToGlobal(C.QPoint()),host.size()))
+        below = bounds.bottom()-self.mapToGlobal(C.QPoint(0,self.height())).y()-24
+        above = self.mapToGlobal(C.QPoint()).y()-bounds.top()-24
+        height = min(self.rows.count()*self.ROW_HEIGHT,7*self.ROW_HEIGHT,
+                     max(self.ROW_HEIGHT,max(above,below)))
+        self.rows.setFixedHeight(height)
+        self.rows.setCurrentRow(-1)
+        self.rows.scrollToTop()
+        self.setProperty('popupOpen',True)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        W.QApplication.instance().installEventFilter(self)
+        self.popup.popup(self.mapToGlobal(C.QPoint(0,self.height())))
+        self.rows.setFocus(C.Qt.PopupFocusReason)
+
+    def closed(self):
+        W.QApplication.instance().removeEventFilter(self)
+        self.setProperty('popupOpen',False)
+        self.setDown(False)
+        self.clearFocus()
+        self.style().unpolish(self)
+        self.style().polish(self)
+        C.QTimer.singleShot(0,self,self.clearFocus)
+
+    def select(self,item):
+        record = item.data(C.Qt.UserRole)
+        self.popup.hide()
+        self.chosen.emit(record)
+
+    def eventFilter(self,watched,event):
+        if self.popup.isVisible() and event.type() == C.QEvent.MouseButtonPress:
+            position = event.globalPosition().toPoint()
+            if self.rect().contains(self.mapFromGlobal(position)):
+                self.popup.hide()
+                return True
+            outside_control = (isinstance(watched,W.QWidget) and watched is not self.popup
+                               and not self.popup.isAncestorOf(watched))
+            if outside_control or not self.popup.geometry().contains(position):
+                self.popup.hide()
+        if watched is self.rows and event.type() == C.QEvent.KeyPress:
+            if event.key() == C.Qt.Key_Escape:
+                self.popup.hide()
+                return True
+            if event.key() in (C.Qt.Key_Return,C.Qt.Key_Enter):
+                if self.rows.currentItem() is not None:
+                    self.select(self.rows.currentItem())
+                return True
+        return super().eventFilter(watched,event)
+
+    def hideEvent(self,event):
+        self.popup.hide()
+        super().hideEvent(event)
+
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setPen(G.QPen(G.QColor('#64748b' if self.isEnabled() else '#94a3b8'),1.5))
+        center = C.QPointF(self.width()-18,self.height()/2)
+        painter.drawPolyline([center+C.QPointF(-3,-1.5),center+C.QPointF(0,1.5),center+C.QPointF(3,-1.5)])
+        painter.end()
+
+
+class PaneSlideCard(W.QFrame):
+    """An empty Compare side's card: library search, tab dropdown, manual inputs.
+
+    Kept as tab.open_slide_choices[pane]; records/refresh/choose match the old dropdown.
+    """
+    WIDTH = 640
+    ROOM_MARGIN = 24
+
+    def __init__(self,tab,pane,side):
+        super().__init__()
+        self.tab,self.pane = tab,pane
+        self.records,self.record_key = [],None
+        self.setObjectName('paneSlideCard')
+        self.setMaximumWidth(self.WIDTH)
+        self.setMinimumWidth(280)
+        self.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Maximum)
+        layout = W.QVBoxLayout(self)
+        layout.setContentsMargins(24,20,24,16)
+        layout.setSpacing(0)
+        title = W.QLabel('Add a WSI to Compare' if pane else 'Load a WSI')
+        title.setObjectName('paneCardTitle')
+        title.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addSpacing(2)
+        self.hint = W.QLabel(f'Choose a slide for the {side} side.')
+        self.hint.setObjectName('paneCardHint')
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
+        layout.addSpacing(16)
+        layout.addWidget(self.section('Slide Library'))
+        layout.addSpacing(6)
+        self.library_widget = PaneLibrarySearch(tab.window.library)
+        self.library_widget.chosen.connect(self.use_library_slide)
+        self.library_widget.layout_changed.connect(self.queue_room)
+        layout.addWidget(self.library_widget)
+        layout.addSpacing(12)
+        layout.addWidget(self.section('Open Tabs'))
+        layout.addSpacing(4)
+        self.tab_list = W.QVBoxLayout()
+        self.tab_list.setContentsMargins(0,0,0,0)
+        self.tab_list.setSpacing(2)
+        self.open_tabs = OpenTabsPicker(self)
+        self.open_tabs.chosen.connect(self.use_record)
+        self.tab_list.addWidget(self.open_tabs)
+        # Wired and shown by the tab (update_controls): only while the other side has a WSI.
+        self.same_button = W.QPushButton('Use the Same WSI as Left' if pane else 'Use the Same WSI as Right')
+        self.tab_list.addSpacing(4)
+        self.tab_list.addWidget(self.same_button)
+        layout.addLayout(self.tab_list)
+        layout.addSpacing(14)
+        divider = W.QFrame()
+        divider.setObjectName('paneCardDivider')
+        divider.setFixedHeight(1)
+        layout.addWidget(divider)
+        layout.addSpacing(6)
+        self.manual = AdvancedInputs()
+        self.manual.animation.valueChanged.connect(self.queue_room)
+        layout.addWidget(self.manual)
+
+    @staticmethod
+    def section(title):
+        label = W.QLabel(title)
+        label.setObjectName('panePickerSection')
+        return label
+
+    def sizeHint(self):
+        size = super().sizeHint()
+        size.setWidth(self.WIDTH)
+        return size
+
+    def minimumSizeHint(self):
+        size = super().minimumSizeHint()
+        size.setWidth(280)
+        return size
+
+    def refresh(self):
+        available = self.tab.available_open_slides()
+        self.records = [(weakref.ref(source),pane,weakref.ref(slide),label)
+                        for source,pane,slide,label in available]
+        self.setVisible(self.tab.comparing() and not self.tab.pane_has_image(self.pane))
+        self.setEnabled(not self.tab.busy)
+        key = tuple((id(source),pane,id(slide),label) for source,pane,slide,label in available)
+        if key != self.record_key:
+            self.record_key = key
+            self.rebuild_tab_rows()
+
+    def rebuild_tab_rows(self):
+        self.open_tabs.set_records(self.records)
+        self.queue_room()
+
+    def queue_room(self,*args):
+        C.QTimer.singleShot(0,self,self.update_room)
+
+    def update_room(self):
+        """Give the result list whatever height the pane has left below the card's other parts."""
+        page = self.parentWidget()
+        if page is None or not page.isVisible():
+            return
+        results = self.library_widget.results
+        anchor = self.library_widget.search
+        host = self.window()
+        y = anchor.mapTo(host,C.QPoint()).y()
+        room = max(y,host.height()-y-anchor.height())-32
+        self.library_widget.set_max_list_height(room)
+
+    def use_library_slide(self,record):
+        if self.tab.open_library_in_pane(self.pane,record):
+            self.library_widget.search.clear()
+
+    def choose(self,index):
+        if 0 <= index < len(self.records):
+            self.use_record(self.records[index])
+
+    def use_record(self,record):
+        source,pane,slide,_ = record
+        source,slide = source(),slide()
+        if source is not None and slide is not None:
+            self.tab.use_open_slide(self.pane,source,pane,slide)
+        else:
+            self.refresh()
+
+
+class PanePlaceholder(W.QWidget):
+    """An empty Compare side. The card sits a fixed share down the pane and grows
+    downward only, so typing never makes it jump up."""
+    TOP_SHARE = .16
+
+    def __init__(self,tab,pane,side):
+        super().__init__()
+        self.setFocusPolicy(C.Qt.ClickFocus)
+        layout = W.QVBoxLayout(self)
+        layout.setContentsMargins(24,0,24,24)
+        layout.setSpacing(0)
+        self.top = W.QSpacerItem(0,24,W.QSizePolicy.Minimum,W.QSizePolicy.Fixed)
+        layout.addItem(self.top)
+        self.card = PaneSlideCard(tab,pane,side)
+        # A preferred width keeps the card broad without propagating its current
+        # width as a minimum through the pane stack into the application window.
+        layout.addWidget(self.card,0,C.Qt.AlignHCenter)
+        layout.addStretch()
+
+    def resizeEvent(self,event):
+        top = max(24,int(self.height()*self.TOP_SHARE))
+        if self.top.sizeHint().height() != top:
+            self.top.changeSize(0,top,W.QSizePolicy.Minimum,W.QSizePolicy.Fixed)
+            self.layout().invalidate()
+        super().resizeEvent(event)
+        self.card.queue_room()
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        self.card.queue_room()

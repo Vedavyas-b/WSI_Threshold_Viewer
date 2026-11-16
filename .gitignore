@@ -1,6 +1,7 @@
 # Internal tracking files and local tests
 /DEV_CHANGES.md
 /VERSION_HISTORY.md
+/docs/plans/
 /tests/
 /test_*.py
 

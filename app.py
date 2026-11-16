@@ -17,8 +17,13 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from app_logging import NOTE, setup_logging
 from file_tasks import Job
+from mask_session import MaskSession
+from library_controller import LibraryController
+from library_search import SearchBox
+from slide_library import path_identity
+from tissue_masks import PROFILE, PARAMETERS
 from heatmap_export import settings_row, unique_path, write_settings_csv
-from native_controls import CopyNotice, ToolbarMenu
+from native_controls import CopyNotice, ToolbarMenu, TabAddButton
 from native_dialogs import (AboutDialog, ErrorDialog, KeyboardHelpDialog, NameDialog, ask,
                             show_closing_on_outside_click, show_message)
 from preview_defaults import configured_study, find_study, local_setting
@@ -26,7 +31,7 @@ from single_instance import SingleInstance, channel_name, send_to_running
 from ui_theme import STYLE, use_button_pointer
 from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, analysis_settings, check,
                        clean_name, described, file_entry, filename_part, locate_inputs, read_view, suggested_name,
-                       utc_now, write_view)
+                       utc_now, write_view, export_view as write_shared_view)
 from wsi_data import BASE_FILTER, MASK_FILTER, INPUT_NAMES, input_slide_id, slide_name
 from wsi_tab import WsiTab, WsiTabBar, app_settings
 
@@ -37,7 +42,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.4.0-dev.3'
+APP_VERSION = '1.4.0-dev.4'
 APP_AUTHOR = 'Vedavyas'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -92,6 +97,11 @@ def show_preview_window(window,geometry=None):
 class Window(W.QMainWindow):
     def __init__(self):
         super().__init__()
+        self.mask_session = MaskSession()
+        self.analysis_pool = C.QThreadPool(self)
+        self.analysis_pool.setMaxThreadCount(1)
+        self.library = LibraryController(self)
+        self.last_search_defaults = {}
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(G.QIcon(str(resource_path('assets/app_icon.png'))))
         screen = W.QApplication.primaryScreen()
@@ -133,35 +143,38 @@ class Window(W.QMainWindow):
             version = W.QLabel('v' + APP_VERSION)
             version.setObjectName('version')
             bar.addWidget(version)
-        spacer = W.QWidget()
-        spacer.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Preferred)
-        bar.addWidget(spacer)
-        shortcuts = {'Open View…':'Ctrl+O','Save Visualization PNG':'Ctrl+S','Keyboard Help':'F1'}
-        actions = {}
-        for title,callback in [('New WSI Tab',self.add),('Open View…',self.open_view_dialog),
-                               ('Export',None),('Save Visualization PNG',self.save_visualization),
-                               ('Keyboard Help',self.help),('About',self.about)]:
-            if callback is None:
-                self.add_export_menu(bar)
-                continue
-            action = bar.addAction(title)
-            action.triggered.connect(callback)
-            if title in shortcuts:
-                action.setShortcut(G.QKeySequence(shortcuts[title]))
-                action.setAutoRepeat(False)
-            actions[title] = action
-        self.save_action = actions['Save Visualization PNG']
-        self.open_view_action = actions['Open View…']
-        self.open_view_action.setToolTip('Open a shared .wsiview file (Ctrl+O)')
+        stretch = W.QWidget()
+        stretch.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Preferred)
+        bar.addWidget(stretch)
+        commands = W.QWidget()
+        commands.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Fixed)
+        command_layout = W.QHBoxLayout(commands)
+        command_layout.setContentsMargins(0,0,0,0)
+        command_layout.setSpacing(10)
+        self.slide_search = SearchBox()
+        self.slide_search.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Fixed)
+        self.slide_search.setFixedHeight(40)
+        self.add_main_menus(command_layout)
+        command_layout.addWidget(self.slide_search)
+        bar.addWidget(commands)
         self.tabs.currentChanged.connect(self.update_actions)
-        # Opening views: one job at a time; files that arrive meanwhile wait their turn.
         self.view_job = None
         self.view_queue = []
         self.setAcceptDrops(True)
-        if is_dev_preview():
-            refresh = bar.addAction('Refresh Preview')
-            refresh.setToolTip('Restart with the latest source code. Open inputs and settings will reset.')
-            refresh.triggered.connect(self.refresh_preview)
+        self.slide_search.chosen.connect(self.open_library_slide)
+        self.slide_search.focus_released.connect(self.return_focus_to_image)
+        self.library.changed.connect(self.library_changed)
+        plus_holder = W.QWidget()
+        # Reserve overflow space, but position the actual button after the tabs.
+        plus_holder.setFixedSize(38,32)
+        self.new_tab_button = TabAddButton(self.tabs)
+        self.new_tab_button.setObjectName('newTabButton')
+        self.new_tab_button.setFixedSize(32,32)
+        self.new_tab_button.setToolTip('New WSI Tab (Ctrl+T)')
+        self.new_tab_button.setAccessibleName('New WSI Tab')
+        self.new_tab_button.clicked.connect(self.add)
+        self.tabs.setCornerWidget(plus_holder,C.Qt.TopRightCorner)
+        self.tabs.currentChanged.connect(self.position_new_tab_button)
         self.copy_notice = CopyNotice(self)
         self.add_shortcuts()
         self.add()
@@ -170,7 +183,7 @@ class Window(W.QMainWindow):
         """Qt matches these keys itself and calls Python only when one is pressed.
         Text and number fields keep letter keys, so typing never triggers them."""
         bindings = [
-            ('Ctrl+T',self.add,True),
+            ('Ctrl+F',self.focus_slide_search,False),
             ('Ctrl+B',self.toggle_sidebar,False),
             ('Ctrl+W',lambda:self.close_tab(self.tabs.currentIndex()),True),
             ('Ctrl+Tab',lambda:self.cycle_tabs(1),True),
@@ -183,8 +196,6 @@ class Window(W.QMainWindow):
             ('C',self.toggle_compare,False),
             ('F',self.fit_current,True),
         ]
-        if is_dev_preview():
-            bindings.append(('R',self.refresh_preview,False))
         for keys,callback,repeat in bindings:
             shortcut = G.QShortcut(G.QKeySequence(keys),self)
             shortcut.setAutoRepeat(repeat)
@@ -202,38 +213,58 @@ class Window(W.QMainWindow):
         self.step_opacity(step)
         event.accept()
 
-    def add_export_menu(self,bar):
-        """Export ▾: this tab as a shared view, or every tab's settings as one CSV."""
-        button = W.QToolButton()
-        button.setObjectName('exportButton')
-        menu = ToolbarMenu(button,self)
-        menu.setObjectName('exportMenu')
-        # Draw only the styled rounded card: no square window corners or system shadow.
+    def styled_menu(self,button=None,parent=None):
+        menu = ToolbarMenu(button,parent or self)
         menu.setWindowFlags(menu.windowFlags() | C.Qt.FramelessWindowHint | C.Qt.NoDropShadowWindowHint)
         menu.setAttribute(C.Qt.WA_TranslucentBackground)
         menu.setToolTipsVisible(True)
-        self.export_view_action = menu.addAction('This View…')
-        self.export_view_action.setShortcut(G.QKeySequence('Ctrl+E'))
-        self.export_view_action.triggered.connect(self.export_view)
-        self.export_action = menu.addAction('All Tabs as CSV…')
-        self.export_action.triggered.connect(self.export)
-        for action in (self.export_view_action,self.export_action):
-            action.setAutoRepeat(False)
-            self.addAction(action)   # so Ctrl+E works while the menu is closed
-        menu.aboutToShow.connect(self.update_actions)
-        button.setText('Export ▾')
-        button.setToolTip('Export this view as a .wsiview file, or the settings of every tab as a CSV')
-        button.setMenu(menu)
-        button.setPopupMode(W.QToolButton.InstantPopup)
-        # Keep toolbar spacing outside the button, so its popup aligns with the
-        # visible border rather than the stylesheet's left margin.
-        holder = W.QWidget()
-        holder_layout = W.QHBoxLayout(holder)
-        holder_layout.setContentsMargins(8,0,0,0)
-        holder_layout.setSpacing(0)
-        holder_layout.addWidget(button)
-        bar.addWidget(holder)
-        self.export_button = button
+        return menu
+
+    def menu_action(self,menu,title,callback,shortcut=None):
+        action = menu.addAction(title)
+        action.triggered.connect(callback)
+        action.setAutoRepeat(False)
+        if shortcut:
+            action.setShortcut(G.QKeySequence(shortcut))
+            self.addAction(action)  # shortcuts also work while the menu is closed
+        return action
+
+    def add_main_menus(self,bar):
+        self.menu_button = W.QToolButton()
+        self.menu_button.setObjectName('mainMenuButton')
+        self.menu_button.setText('Menu ▾')
+        self.menu_button.setFixedHeight(40)
+        self.main_menu = self.styled_menu(self.menu_button)
+        self.main_menu.setObjectName('mainMenu')
+        self.new_tab_action = self.menu_action(self.main_menu,'New WSI Tab',self.add,'Ctrl+T')
+        self.open_view_action = self.menu_action(self.main_menu,'Open Saved View…',self.open_view_dialog,'Ctrl+O')
+        self.main_menu.addSeparator()
+        self.export_menu = self.styled_menu(parent=self.main_menu)
+        self.export_menu.setObjectName('exportMenu')
+        self.export_menu.setTitle('Export')
+        self.export_view_action = self.menu_action(self.export_menu,'This View…',self.export_view,'Ctrl+E')
+        self.export_action = self.menu_action(self.export_menu,'All Tabs as CSV…',self.export)
+        self.main_menu.addMenu(self.export_menu)
+        self.save_action = self.menu_action(self.main_menu,'Save Visualization PNG…',self.save_visualization,'Ctrl+S')
+        if is_dev_preview():
+            self.main_menu.addSeparator()
+            self.menu_action(self.main_menu,'Refresh Preview',self.refresh_preview,'R')
+        self.main_menu.aboutToShow.connect(self.update_actions)
+        self.export_menu.aboutToShow.connect(self.update_actions)
+        self.menu_button.setMenu(self.main_menu)
+        self.menu_button.setPopupMode(W.QToolButton.InstantPopup)
+        bar.addWidget(self.menu_button)
+        self.help_button = W.QToolButton()
+        self.help_button.setObjectName('helpMenuButton')
+        self.help_button.setText('Help ▾')
+        self.help_button.setFixedHeight(40)
+        self.help_menu = self.styled_menu(self.help_button)
+        self.help_menu.setObjectName('helpMenu')
+        self.menu_action(self.help_menu,'Keyboard Help',self.help,'F1')
+        self.menu_action(self.help_menu,'About',self.about)
+        self.help_button.setMenu(self.help_menu)
+        self.help_button.setPopupMode(W.QToolButton.InstantPopup)
+        bar.addWidget(self.help_button)
 
     def add(self):
         tab = WsiTab(self)
@@ -243,6 +274,74 @@ class Window(W.QMainWindow):
         # Start on the image so letter shortcuts work and no button looks selected.
         tab.view.setFocus(C.Qt.OtherFocusReason)
         return tab
+
+    def focus_slide_search(self):
+        if self.slide_search.isEnabled():
+            self.slide_search.setFocus(C.Qt.ShortcutFocusReason)
+            self.slide_search.selectAll()
+        else:
+            self.copy_notice.notify('Select a WSI Path List (.txt) and Mapping Folder to enable search.')
+
+    def library_changed(self):
+        self.slide_search.set_snapshot(self.library.snapshot,self.library.loading)
+
+    def search_display_defaults(self):
+        tab = self.tabs.currentWidget()
+        if tab is not None:
+            return dict(lower=None,upper=None,opacity=float(tab.opacity.value()),
+                        overlay=tab.show_overlay.isChecked())
+        return dict(self.last_search_defaults,lower=None,upper=None)
+
+    def finish_library_search(self,revision):
+        # Do not erase a newer search entered while this slide was loading.
+        if revision is not None and self.slide_search.query_revision == revision:
+            self.slide_search.clear()
+
+    def open_library_slide(self,record,defaults=None):
+        if self.library.loading:
+            return
+        if not self.library.snapshot.search_ready:
+            self.copy_notice.notify('Select a WSI Path List (.txt) and Mapping Folder to enable search.')
+            return
+        # Resolve identity in the current index, not a stale popup's mapping.
+        record = self.library.snapshot.resolve('',record.identity)
+        if record is None:
+            return
+        defaults = self.search_display_defaults() if defaults is None else dict(defaults)
+        if record.csv_path is None:
+            self.copy_notice.notify(f'{record.name}: {record.mapping_status}. Check the mapping folder and reload.',6000)
+            return
+        query_revision = self.slide_search.query_revision
+        key = (path_identity(record.path),path_identity(record.csv_path),PROFILE)
+        tabs = [self.tabs.widget(i) for i in range(self.tabs.count())]
+        current = self.tabs.currentWidget()
+        if current in tabs:
+            tabs.remove(current)
+            tabs.insert(0,current)
+        for tab in tabs:
+            if tab.library_pending_key == key:
+                tab.library_search_revision = query_revision
+                if tab.library_request is not None:
+                    tab.library_request = (*tab.library_request[:3],query_revision)
+                self.tabs.setCurrentWidget(tab)
+                return
+            for pane,slide in tab.shown_slides():
+                info = slide.mask_provenance if slide is not None else None
+                if (slide is not None and slide.complete() and info is not None
+                        and info.get('origin') == 'generated'
+                        and info.get('profile') == PROFILE and info.get('parameters') == dict(PARAMETERS)
+                        and path_identity(slide.paths.get('base','')) == key[0]
+                        and path_identity(slide.paths.get('csv','')) == key[1]
+                        and path_identity(info.get('source',{}).get('path','')) == key[0]):
+                    self.tabs.setCurrentWidget(tab)
+                    tab.set_active_view(tab.view if pane == 0 else tab.view_b)
+                    tab.focus_image()
+                    if slide.distance is not None:
+                        self.finish_library_search(query_revision)
+                    return
+        target = current if current is not None and current.can_import_in_place() else self.add()
+        self.tabs.setCurrentWidget(target)
+        target.start_library_load(record,defaults,key,query_revision)
 
     def duplicate_tab(self,index):
         """Copy the chosen tab beside itself without reopening or rebuilding its inputs."""
@@ -264,7 +363,7 @@ class Window(W.QMainWindow):
         layout.setSpacing(8)
         layout.addStretch()
         for text,name in (('No WSI Tabs Open','emptyTitle'),
-                          ('Click New WSI Tab or press Ctrl+T to open a new tab.','emptyHint')):
+                          ('Use Menu → New WSI Tab or press Ctrl+T to open a new tab.','emptyHint')):
             label = W.QLabel(text)
             label.setObjectName(name)
             label.setAlignment(C.Qt.AlignCenter)
@@ -276,10 +375,28 @@ class Window(W.QMainWindow):
     def update_empty_state(self,*args):
         self.tab_stack.setCurrentIndex(0 if self.tabs.count() else 1)
 
+    def position_new_tab_button(self,*args):
+        if not hasattr(self,'new_tab_button'):
+            return
+        bar = self.tabs.tabBar()
+        if not bar.count():
+            self.new_tab_button.hide()
+            return
+        last = bar.tabRect(bar.count()-1)
+        after_last = bar.mapTo(self.tabs,C.QPoint(last.right()+7,0)).x()
+        limit = self.tabs.width()-self.new_tab_button.width()-3
+        center_y = bar.mapTo(self.tabs,C.QPoint(0,last.center().y())).y()
+        self.new_tab_button.move(max(0,min(after_last,limit)),
+                                 max(0,center_y-self.new_tab_button.height()//2))
+        self.new_tab_button.show()
+        self.new_tab_button.raise_()
+
     def resizeEvent(self,event):
         super().resizeEvent(event)
         if hasattr(self,'copy_notice'):
             self.copy_notice.reposition()
+        if hasattr(self,'new_tab_button'):
+            C.QTimer.singleShot(0,self,self.position_new_tab_button)
 
     def copy_tab_name(self,index):
         """Copy the tab's WSI name, or 'left vs right' when it compares two WSIs."""
@@ -317,6 +434,7 @@ class Window(W.QMainWindow):
             index = self.tabs.indexOf(tab)
             if index >= 0 and not tab.busy:
                 tab.timer.stop()
+                tab.release_inputs()
                 self.tabs.removeTab(index)
                 tab.deleteLater()
         self.update_actions()
@@ -354,7 +472,7 @@ class Window(W.QMainWindow):
 
     def update_actions(self,*args):
         """Enable Save and the exports only when they can be used, saying why otherwise."""
-        if not hasattr(self,'export_button'):
+        if not hasattr(self,'export_view_action'):
             return
         tab = self.tabs.currentWidget()
         self.save_action.setEnabled(tab is not None and tab.has_heatmap())
@@ -365,7 +483,7 @@ class Window(W.QMainWindow):
         view = tab is not None and tab.base is not None and not tab.importing
         self.export_view_action.setEnabled(view)
         self.export_view_action.setToolTip('' if view else 'Load a WSI in this tab first.')
-        self.export_button.setEnabled(table or view)
+        self.export_menu.menuAction().setEnabled(table or view)
 
     def cycle_tabs(self,step):
         if self.tabs.count():
@@ -428,7 +546,7 @@ class Window(W.QMainWindow):
         # and its results at those settings.
         rows = [settings_row(paths,name,lower,upper,opacity,
                              tab.anomaly_percentage(lower,upper,slide) if slide.distances is not None else None,
-                             slide.nonoverlapping_patches,user,stamp)
+                             slide.nonoverlapping_patches,user,stamp,mask_provenance=slide.mask_provenance)
                 for tab in tabs for name,paths,lower,upper,opacity,slide in tab.heatmap_settings()]
         updating = any(not tab.heatmap_up_to_date() for tab in tabs)
         suggested = f'WSI_Results_{filename_part(user)}_{datetime.now():%Y-%m-%d}.csv'
@@ -526,37 +644,26 @@ class Window(W.QMainWindow):
         # An existing file is never replaced: the new one becomes name_1, name_2, ...
         target = unique_path(chosen)
         def write():
-            # Locating each file on its share and reading its size may wait on the network.
-            panes = [{'side':pane['side'],
-                      'files':{name:file_entry(pane['paths'][key]) for key,name in FILE_KEYS.items()},
-                      'thresholds':pane['thresholds'],'view':pane['view'],'results':pane['results']}
-                     for pane in state['panes']]
-            data = {'format':FORMAT,'schema_version':SCHEMA_VERSION,'app_version':APP_VERSION,
-                    'exported_by':user,'exported_at':utc_now(),'mode':state['mode'],
-                    'active_pane':state['active_pane'],'analysis':analysis_settings(),
-                    'display':state['display']}
-            if 'comparison' in state:
-                data['comparison'] = state['comparison']
-            data['panes'] = panes
-            check(data)
-            write_view(target,data)
-            return [described(entry) for pane in panes for entry in pane['files'].values() if not entry['share']]
+            return write_shared_view(target,state,user,APP_VERSION,writer=write_view)
         def done(local):
             self.exporting_tab = None
             if self.tabs.indexOf(tab) >= 0:
                 tab.mark_view_exported(exported_state)
-            self.view_exported(target,chosen,names,local)
+            self.view_exported(target,chosen,names,local,
+                               has_assets=any(pane.get('mask_provenance') is not None for pane in state['panes']))
             if on_success is not None:
                 on_success()
         self.exporting_tab = tab
         self.run_view_job(write,done,
                           'Could not export the view.',EXPORT_LOG)
 
-    def view_exported(self,target,chosen,names,local):
+    def view_exported(self,target,chosen,names,local,has_assets=False):
         self.open_next_view()
         remember_view_folder(target.parent)
         EXPORT_LOG.info('Exported view of %s\n%s',' vs '.join(names),target)
         notice = 'View exported' + (f' as {target.name}' if target != chosen else '')
+        if has_assets:
+            notice += ' — share the view and its assets folder together'
         self.copy_notice.notify(notice,4000)
         if local:
             EXPORT_LOG.log(NOTE,'The view refers to files on this computer only\n%s','\n'.join(local))
@@ -583,7 +690,7 @@ class Window(W.QMainWindow):
         IMPORT_LOG.info('Reading view\n%s',path)
         def read():
             data = read_view(path)
-            located,missing,changed = locate_inputs(data)
+            located,missing,changed = locate_inputs(data,view_path=path)
             return data,located,missing,changed
         self.copy_notice.notify('Reading the view…')
         self.run_view_job(read,lambda result:self.preview_view(path,*result),'Could not open the view.',IMPORT_LOG)
@@ -658,7 +765,8 @@ class Window(W.QMainWindow):
                                                      '',pattern)
             if not chosen:
                 break
-            if input_slide_id(chosen,key) != input_slide_id(name,key):
+            generated = key == 'mask' and data['panes'][SIDES.index(side)].get('mask_provenance') is not None
+            if not generated and input_slide_id(chosen,key) != input_slide_id(name,key):
                 show_message(self,'warning','Locate File','This File Is From Another WSI',
                              f'Choose {name}, or a file with the same WSI name.',chosen)
                 continue
@@ -708,7 +816,8 @@ class Window(W.QMainWindow):
     def refresh_preview(self):
         if not is_dev_preview():
             return
-        if self.view_job is not None or any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
+        if (self.view_job is not None or self.library.job is not None
+                or any(self.tabs.widget(i).busy for i in range(self.tabs.count()))):
             show_message(self,'info','Please Wait','Image Processing Is Still Running',
                          'Refresh the preview once it finishes, so its work is not lost.')
             return
@@ -760,7 +869,8 @@ class Window(W.QMainWindow):
                                    edit_name=self.edit_name))
 
     def closeEvent(self,event):
-        if self.view_job is not None or any(self.tabs.widget(i).busy for i in range(self.tabs.count())):
+        if (self.view_job is not None or self.library.job is not None
+                or any(self.tabs.widget(i).busy for i in range(self.tabs.count()))):
             self.close_confirmed = False
             show_message(self,'info','Please Wait','Processing Is Still Running',
                          'Close the app once it finishes, so its work is not lost.')
@@ -768,6 +878,9 @@ class Window(W.QMainWindow):
             return
         if getattr(self,'close_confirmed',False):
             self.close_confirmed = False
+            for i in range(self.tabs.count()):
+                self.tabs.widget(i).release_inputs()
+            self.mask_session.clear()
             LOG.info('Closed')
             event.accept()
             return
@@ -783,6 +896,9 @@ class Window(W.QMainWindow):
                 C.QTimer.singleShot(0,self,self.close)
             self.confirm_tabs_close(tabs,confirmed)
         else:
+            for i in range(self.tabs.count()):
+                self.tabs.widget(i).release_inputs()
+            self.mask_session.clear()
             LOG.info('Closed')
             event.accept()
 
