@@ -54,8 +54,9 @@ a separate anomaly overlay. Older views with saved mask assets remain supported;
 share the assets folder with their `.wsiview`. PNG exports keep the analysis resolution. See
 the input requirements in the [User Guide](docs/USER_GUIDE.md).
 
-The same launcher works on both branches: dev enables preview tools, main uses
-stable behavior. To produce an installer, follow the
+The launcher enables source preview tools (including Refresh Preview) on release
+branches too, using a separate window from the installed application. The version
+label remains the declared candidate version until the next version bump. To produce an installer, follow the
 [Build and Release Guide](docs/BUILD_AND_RELEASE.md).
 
 ## Documentation

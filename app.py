@@ -49,8 +49,8 @@ DEFAULT_WINDOW_SIZE = (1400,940)
 
 
 def is_dev_preview():
-    """Dev-only features run from source only; packaged builds never include them."""
-    return IS_DEV_BUILD and not getattr(sys,'frozen',False)
+    """Enable preview tools for dev source or an explicit source preview launch."""
+    return (IS_DEV_BUILD or '--preview' in sys.argv) and not getattr(sys,'frozen',False)
 
 
 def resource_path(relative_path):
@@ -822,7 +822,7 @@ class Window(W.QMainWindow):
     def restart_preview(self):
         source = Path(__file__).resolve()
         geometry = bytes(self.saveGeometry().toBase64()).decode('ascii')
-        started,_ = C.QProcess.startDetached(sys.executable,[str(source),'--preview-geometry',geometry],str(source.parent))
+        started,_ = C.QProcess.startDetached(sys.executable,[str(source),'--preview','--preview-geometry',geometry],str(source.parent))
         if started:
             LOG.info('Restarting for Refresh Preview')
             self.close_confirmed = True
@@ -898,6 +898,7 @@ class Window(W.QMainWindow):
 
 if __name__=='__main__':
     parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--preview',action='store_true')
     parser.add_argument('--preview-geometry')
     preview_options,qt_args = parser.parse_known_args(sys.argv[1:])
     # A double-clicked .wsiview arrives as an argument.
@@ -906,7 +907,7 @@ if __name__=='__main__':
     app=W.QApplication([sys.argv[0],*qt_args])
     # One window per user: a later launch hands its files to the running app and exits.
     # Refresh Preview starts the new window while the old one is closing, so it never hands over.
-    channel = channel_name('WSIAnomalyHeatmapVisualizer' + ('-dev' if IS_DEV_BUILD else ''))
+    channel = channel_name('WSIAnomalyHeatmapVisualizer' + ('-preview' if is_dev_preview() else '-dev' if IS_DEV_BUILD else ''))
     if not preview_options.preview_geometry and send_to_running(channel,files):
         sys.exit(0)
     # Source runs log to a separate -dev file and to the console.
