@@ -8,7 +8,7 @@ widget per match and the results are not a second card nested inside it.
 import re
 import weakref
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
-from library_search import SuggestionPopup, search_icon, paint_soft_shadow, SHADOW_MARGINS
+from library_search import SuggestionPopup, search_icon, paint_soft_shadow, SHADOW_MARGINS, SOURCE_BADGES
 from native_controls import AdvancedInputs, ToolbarMenu
 from slide_library import LibrarySnapshot
 
@@ -58,7 +58,7 @@ class SlideMatches(C.QAbstractListModel):
         if role == C.Qt.UserRole:
             return slide.identity
         if role == C.Qt.ToolTipRole:
-            return slide.name+'\n'+slide.path+'\n'+status_text(slide)
+            return slide.name+'\n'+slide.path+'\n'+((slide.source_type+' · ') if hasattr(slide,'source_type') else '')+status_text(slide)
         return None
 
 
@@ -92,7 +92,21 @@ class SlideMatchDelegate(W.QStyledItemDelegate):
         painter.drawText(C.QRectF(right-status_width,rect.top(),status_width,rect.height()),
                          C.Qt.AlignRight|C.Qt.AlignVCenter,status_text(slide))
         left = rect.left()+TEXT_INSET
-        width = max(0,int(right-status_width-STATUS_GAP-left))
+        name_right = right-status_width-STATUS_GAP
+        kind = getattr(slide,'source_type',None)
+        if kind is not None:
+            badge_width = max(small_metrics.horizontalAdvance(value) for value in SOURCE_BADGES)+14
+            badge_height = max(20,small_metrics.height()+4)
+            badge = C.QRectF(right-status_width-8-badge_width,rect.center().y()-badge_height/2,badge_width,badge_height)
+            background,foreground = SOURCE_BADGES[kind]
+            painter.setPen(C.Qt.NoPen)
+            painter.setBrush(G.QColor(background))
+            painter.drawRoundedRect(badge,4,4)
+            painter.setPen(G.QColor(foreground))
+            painter.setFont(small)
+            painter.drawText(badge,C.Qt.AlignCenter,kind)
+            name_right = badge.left()-12
+        width = max(0,int(name_right-left))
         # Elide with bold metrics so highlighted matches still fit.
         name = G.QFontMetrics(bold).elidedText(slide.name,C.Qt.ElideMiddle,width)
         if slide.folder_hint:

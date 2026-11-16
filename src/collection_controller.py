@@ -19,22 +19,13 @@ class CollectionController(C.QObject):
         self.pool.setMaxThreadCount(1)
 
     def configure(self,*,source_mode=None,image_folder=None,list_file=None,mask_folder=None,mapping_folder=None):
-        mode = source_mode or ('images' if image_folder is not None else 'wsi' if list_file is not None else self.source_mode)
-        if mode not in ('images','wsi'):
-            raise ValueError('Source mode must be images or wsi.')
-        if image_folder is not None and list_file is not None:
-            raise ValueError('Select an image folder or WSI list, not both.')
-        if (image_folder is not None and mode!='images') or (list_file is not None and mode!='wsi'):
-            raise ValueError('Source selection does not match the source mode.')
-        self.source_mode = mode
-        if mode == 'images':
-            self.list_file = ''
-        else:
-            self.image_folder = ''
+        if source_mode is not None and source_mode not in ('images','wsi','both'):
+            raise ValueError('Source mode must be images, wsi or both.')
         for name,value in (('image_folder',image_folder),('list_file',list_file),
                            ('mask_folder',mask_folder),('mapping_folder',mapping_folder)):
             if value is not None:
                 setattr(self,name,str(value))
+        self.source_mode = 'both' if self.image_folder and self.list_file else 'wsi' if self.list_file else 'images'
         self.reload()
 
     def reload(self):
@@ -68,8 +59,7 @@ class CollectionController(C.QObject):
             return 'Indexing slide collection…'
         s = self.snapshot
         errors = [s.list_error,s.mask_error,s.mapping_error]
-        if any(errors):
-            return ' · '.join(error for error in errors if error)
+        error_text = ' · '.join(error for error in errors if error)
         pending = []
         if not s.ready:
             pending.append('Slide Sources')
@@ -80,7 +70,7 @@ class CollectionController(C.QObject):
         if pending:
             loaded = []
             if s.ready:
-                loaded.append(f'{len(s.slides):,} slides indexed')
+                loaded.append(f'{len(s.slides):,} views indexed')
             if s.masks_ready:
                 matched = sum(slide.mask_path is not None for slide in s.slides)
                 loaded.append(f'Mask folder loaded: {matched:,}/{len(s.slides):,} matched'
@@ -88,9 +78,9 @@ class CollectionController(C.QObject):
             if s.mappings_ready:
                 loaded.append('Mapping folder loaded')
             prompt = 'Select '+', '.join(pending)+' to enable search.'
-            return (' · '.join(loaded)+'.\n' if loaded else '')+prompt
+            return (' · '.join(loaded)+'.\n' if loaded else '')+prompt+('\n'+error_text if error_text else '')
         ready = sum(slide.open_ready for slide in s.slides)
-        text = f'{ready:,}/{len(s.slides):,} slides ready to open.'
+        text = f'{ready:,}/{len(s.slides):,} views ready to open.'
         issues = []
         if s.missing_masks:
             issues.append(f'{len(s.missing_masks):,} masks missing')
@@ -99,7 +89,7 @@ class CollectionController(C.QObject):
         if s.ambiguous:
             issues.append(f'{len(s.ambiguous):,} ambiguous')
         if issues:
-            text += '\n'+', '.join(issues)+'. Only affected slides are unavailable.'
+            text += '\n'+', '.join(issues)+'. Only affected views are unavailable.'
             if ready:
-                text += ' Ready slides can still be opened.'
-        return text
+                text += ' Ready views can still be opened.'
+        return text+('\n'+error_text if error_text else '')

@@ -65,7 +65,7 @@ shows **No WSI Tabs Open** with how to open one.
 
 In **Slide Collection (Shared Across Tabs)**, select:
 
-1. **Select Slide Sources** → **Base Images Folder** or **WSI Path List (.txt)**.
+1. **Select Slide Sources** → **PNG / Base Images Folder** and/or **WSI Path List (.txt)**.
    A WSI TXT contains one SVS/NDPI path per line; quotes, comments and relative
    paths are supported. Folder scans use immediate entries, not subfolders.
 2. **Select Mask Folder** containing the supplied final tissue masks.
@@ -81,14 +81,20 @@ Provide a final mask incorporating any organ-specific ignore regions; separate
 ignore masks are not automatically subtracted.
 
 Search enables after all selections are indexed. The status reports how many
-slides are ready, for example **17/18 slides ready to open**. **View Issues**
+views are ready, for example **34/36 views ready to open**. **View Issues**
 shows affected slides; ready slides remain usable. Reload Collection refreshes
 filenames and image headers without decoding full images or opening WSIs.
 Setup is session-only and never changes already loaded slides.
 
 ### Search and opening
 
-Use the top search or Ctrl+F. Matches show both mask and CSV availability.
+Use the top search or Ctrl+F. Matches show a pastel **PNG** or **WSI** badge
+before mask and CSV availability. Selecting an image folder and a WSI TXT keeps
+both indexed: 20 slides available in both forms give 40 selectable views. Each
+representation uses the matching supplied mask and CSV. Selecting one leaves
+already loaded tabs unchanged. The source menu can remove either selection from
+the collection without deleting files or closing tabs. PNG is the base-image
+badge; other supported raster formats still work.
 Choose by mouse or arrows/Enter; an unselected Enter opens only a unique match.
 Missing or ambiguous inputs block only that slide. Search reads its memory index,
 not the shared drive on every key. Long names are elided and shown fully on hover.

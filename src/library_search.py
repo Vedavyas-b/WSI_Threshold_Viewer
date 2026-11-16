@@ -47,6 +47,9 @@ def search_icon():
     return G.QIcon(pixmap)
 
 
+SOURCE_BADGES = {'PNG':('#e7f1fb','#315f86'), 'WSI':('#eee8fa','#6b4a8f')}
+
+
 class SuggestionRow(W.QFrame):
     def __init__(self, popup, index):
         super().__init__(popup)
@@ -63,6 +66,11 @@ class SuggestionRow(W.QFrame):
         self.hint.setWordWrap(False)
         self.text.setObjectName('suggestionText')
         self.hint.setObjectName('suggestionHint')
+        self.source_badge = W.QLabel(self)
+        self.source_badge.setObjectName('sourceBadge')
+        self.source_badge.setAlignment(C.Qt.AlignCenter)
+        self.source_badge.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+        self.source_badge.hide()
         self.status = W.QLabel(self)
         self.status.setObjectName('suggestionCount')
         for label in (self.text, self.hint, self.status):
@@ -86,7 +94,14 @@ class SuggestionRow(W.QFrame):
         self.status.setFixedSize(width,height)
         right = max(10,self.width()-10-width)
         self.status.move(right,max(0,(self.height()-height)//2))
-        available = max(0,right-12-10)
+        name_right = right-12
+        if self.source_badge.isVisible() or (self.slide is not None and hasattr(self.slide,'source_type')):
+            metrics = self.source_badge.fontMetrics()
+            badge_width = max(metrics.horizontalAdvance(kind) for kind in SOURCE_BADGES)+14
+            badge_height = max(20,metrics.height()+4)
+            name_right = right-8-badge_width-12
+            self.source_badge.setGeometry(right-8-badge_width,max(0,(self.height()-badge_height)//2),badge_width,badge_height)
+        available = max(0,name_right-10)
         title_height = self.text.fontMetrics().height()+4
         if self.slide is not None and self.slide.folder_hint:
             self.text.setGeometry(10,3,available,title_height)
@@ -97,6 +112,12 @@ class SuggestionRow(W.QFrame):
 
     def set_slide(self,slide,query):
         self.slide,self.query = slide,query
+        kind = getattr(slide,'source_type',None)
+        self.source_badge.setVisible(kind is not None)
+        if kind is not None:
+            background,foreground = SOURCE_BADGES[kind]
+            self.source_badge.setText(kind)
+            self.source_badge.setStyleSheet(f'background: {background}; color: {foreground}; border: none; border-radius: 4px; font-size: 11px;')
         self.hint.setVisible(bool(slide.folder_hint))
         state = ('found' if slide.csv_path is not None else
                  'ambiguous' if len(slide.csv_paths) > 1 else
@@ -107,7 +128,7 @@ class SuggestionRow(W.QFrame):
         self.status.setProperty('mappingState',state)
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)
-        self.setToolTip(slide.name+'\n'+slide.path+'\n'+self.status.text())
+        self.setToolTip(slide.name+'\n'+slide.path+'\n'+((kind+' · ') if kind else '')+self.status.text())
         self.layout_labels()
 
     def update_labels(self):
