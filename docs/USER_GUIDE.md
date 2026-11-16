@@ -297,7 +297,8 @@ the left.
 
 ### Fill an empty side
 
-Each empty side shows a card near the top of its pane with three parts:
+Each empty side shows a card, centred in its pane, with three parts. Opening or
+closing Manual Inputs slides the card so it stays centred, and both sides line up:
 
 - **Slide Library**: type a WSI name or ID. Every match is listed with its CSV
   status; up to seven rows show at once in a floating list that scrolls for the

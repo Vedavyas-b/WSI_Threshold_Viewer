@@ -655,9 +655,10 @@ class PaneSlideCard(W.QFrame):
 
 
 class PanePlaceholder(W.QWidget):
-    """An empty Compare side. The card sits a fixed share down the pane and grows
-    downward only, so typing never makes it jump up."""
-    TOP_SHARE = .16
+    """An empty Compare side. The card stays vertically centred in the pane, also
+    while Manual Inputs slides open or closed; search results float over it, so
+    typing never moves it. Both panes share a height, so their cards line up."""
+    MARGIN = 24
 
     def __init__(self,tab,pane,side):
         super().__init__()
@@ -672,12 +673,31 @@ class PanePlaceholder(W.QWidget):
         # width as a minimum through the pane stack into the application window.
         layout.addWidget(self.card,0,C.Qt.AlignHCenter)
         layout.addStretch()
+        self.card.manual.animation.valueChanged.connect(self.follow_manual_inputs)
 
-    def resizeEvent(self,event):
-        top = max(24,int(self.height()*self.TOP_SHARE))
+    def follow_manual_inputs(self,*args):
+        # The disclosure changes its height on each animation frame. Refresh the
+        # card's measurement now, so it recentres in step rather than a pass later.
+        self.card.manual.updateGeometry()
+        self.center_card()
+
+    def center_card(self):
+        height = min(self.card.sizeHint().height(),self.card.maximumHeight())
+        top = max(self.MARGIN,(self.height()-height)//2)
         if self.top.sizeHint().height() != top:
             self.top.changeSize(0,top,W.QSizePolicy.Minimum,W.QSizePolicy.Fixed)
             self.layout().invalidate()
+            self.layout().activate()
+
+    def event(self,event):
+        # Any other change in the card's height (a wrapped hint, the Use the Same
+        # WSI button) arrives as a layout request; recentre before laying out.
+        if event.type() == C.QEvent.LayoutRequest:
+            self.center_card()
+        return super().event(event)
+
+    def resizeEvent(self,event):
+        self.center_card()
         super().resizeEvent(event)
         self.card.queue_room()
 
