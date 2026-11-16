@@ -9,6 +9,8 @@ import itertools
 import logging
 import os
 import traceback
+from copy import deepcopy
+import threading
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -20,13 +22,19 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from app_logging import NOTE
 from engine import reconstruct, render
 from file_tasks import Job, plain_message
+from library_controls import LibraryControls
+from slide_picker import PanePlaceholder
 from heatmap_export import anomaly_percentage, save_visualization, threshold_label, unique_path
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
-from native_controls import NumberField, ThresholdField, ToggleSwitch
-from native_dialogs import ErrorDialog
+from native_controls import AdvancedInputs, ZoomField, NumberField, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
+from native_dialogs import ErrorDialog, ask
+from wsi_loading import load_base, load_library_study
+from view_file import verify_generated_mask
 from slide_view import SlideView
-from wsi_data import (INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id, read_image, slide_name,
+from workspace_loading import WorkspaceLoading
+from wsi_data import (BASE_IMAGE_FILTER, IMAGE_EXTENSIONS, MASK_FILTER, INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id,
+                      is_wsi, read_base_image, read_image, read_study_images, slide_name,
                       validate_mapping_csv, validate_slide_names)
 
 LOG = logging.getLogger('app')
@@ -91,23 +99,59 @@ class Slide:
         self.distance = self.blur = self.distances = self.labels = None
         self.skipped = self.nonoverlapping_patches = 0
         self.input_revision = 0
+        self.mask_lease = None
+        self.mask_provenance = None
 
     def name(self):
         return slide_name(self.paths['base']) if self.paths.get('base') else None
 
     def complete(self):
-        return len(self.paths) == 3
+        return ('base' in self.paths and 'csv' in self.paths
+                and ('mask' in self.paths or self.mask_provenance is not None))
+
+    def input_path(self,key):
+        if key == 'mask' and self.mask_provenance is not None:
+            return 'Generated mask' + (' — review accepted' if self.mask_provenance.get('review_accepted') else '')
+        return self.paths.get(key)
+
+    def release_mask(self):
+        if self.mask_lease is not None:
+            self.mask_lease.close()
+            self.mask_lease = None
+
+    def mask_identity(self):
+        if self.mask_provenance is not None:
+            return self.mask_provenance['pixel_hash']
+        return self.paths.get('mask')
 
     def same_files(self,other):
         """Whether other is a separate Slide loaded from the same three files."""
         return (other is not None and other is not self and self.complete() and other.complete()
-                and all(same_file(self.paths[key],other.paths[key]) for key in INPUT_NAMES))
+                and all(same_file(self.paths[key],other.paths[key]) for key in ('base','csv'))
+                and ((self.mask_provenance is not None and other.mask_provenance is not None
+                      and self.mask_identity() == other.mask_identity())
+                     or (self.mask_provenance is None and other.mask_provenance is None
+                         and same_file(self.paths['mask'],other.paths['mask']))))
 
     def copy_inputs(self):
         """A separate Slide with the same files, so one of them can be changed."""
         copy = Slide()
         copy.paths = dict(self.paths)
         copy.base,copy.mask = self.base,self.mask
+        copy.mask_provenance = deepcopy(self.mask_provenance)
+        copy.mask_lease = self.mask_lease.clone() if self.mask_lease is not None else None
+        return copy
+
+    def copy_loaded(self):
+        """Independent input state, sharing arrays that the viewer only reads.
+
+        Replacements and rebuilds assign new arrays to this Slide, so a copied
+        tab can change any input without copying large images up front.
+        """
+        copy = self.copy_inputs()
+        for name in ('distance','blur','distances','labels','skipped',
+                     'nonoverlapping_patches','input_revision'):
+            setattr(copy,name,getattr(self,name))
         return copy
 
 
@@ -145,11 +189,19 @@ class WsiTab(W.QWidget):
         self.immediate_preview_pending = False
         self.revision = 0
         self.job = None
+        self.load_cancel = None
+        self.load_generation = 0
+        self.retry_wsi_request = None
+        self.library_request = None
+        self.pane_library_request = None
+        self.library_search_revision = None
+        self.library_pending_key = None
         self.build_queue = []
         self.overlay_b = None
         self.cache_key_a = self.cache_key_b = None
         self.view_b_source = None
         self.syncing_views = False
+        self.sidebar_transition = False
         # A view opened from a .wsiview file: where it came from, and whether it was
         # edited since. importing holds the view while it is still being opened.
         self.imported = None
@@ -158,11 +210,14 @@ class WsiTab(W.QWidget):
         self.importing = None
         layout = W.QHBoxLayout(self)
         layout.setContentsMargins(0,4,0,0)
-        layout.setSpacing(16)
+        layout.setSpacing(4)
         self.view = SlideView()
         self.view_b = SlideView()
         self.active_view = self.view
+        self.pane_overlays = [True,True]
+        self.syncing_overlay_control = False
         workspace_frame = W.QFrame()
+        self.workspace_frame = workspace_frame
         workspace_frame.setObjectName('imageWorkspace')
         workspace_layout = W.QVBoxLayout(workspace_frame)
         workspace_layout.setContentsMargins(6,6,6,6)
@@ -177,6 +232,7 @@ class WsiTab(W.QWidget):
         self.pane_stacks = []
         self.placeholder_buttons = []
         self.placeholder_ticks = []
+        self.open_slide_choices = []
         for pane,view in enumerate((self.view,self.view_b)):
             frame = W.QWidget()
             column = W.QVBoxLayout(frame)
@@ -209,25 +265,35 @@ class WsiTab(W.QWidget):
         workspace_layout.addLayout(image_row,1)
         layout.addWidget(workspace_frame,1)
         panel = W.QWidget()
-        panel.setObjectName('sidebar')
+        panel.setObjectName('sidebarContent')
         self.panel_layout = W.QVBoxLayout(panel)
         # Never squeeze the rows (which clips the text in the fields); the sidebar
         # scrolls instead when Compare adds the right image's settings.
         self.panel_layout.setSizeConstraint(W.QLayout.SetMinimumSize)
-        self.panel_layout.setContentsMargins(14,14,14,14)
+        self.panel_layout.setContentsMargins(14,4,14,4)
         self.panel_layout.setSpacing(18)
-        scroll = W.QScrollArea()
-        scroll.setObjectName('sidebarScroll')
-        scroll.setWidgetResizable(True)
+        scroll = SidebarCard(panel)
         scroll.setFixedWidth(SIDEBAR_WIDTH)
-        scroll.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
-        scroll.setWidget(panel)
         self.sidebar = scroll
-        layout.addWidget(scroll)
+        self.sidebar_drawer = SidebarDrawer(scroll)
+        self.sidebar_drawer.transition_started.connect(self.begin_sidebar_transition)
+        self.sidebar_drawer.transition_finished.connect(self.finish_sidebar_transition)
+        self.sidebar_drawer.handle.clicked.connect(self.focus_image)
+        layout.addWidget(self.sidebar_drawer)
+        self.section('Slide Library',scope='Shared Across Tabs')
+        self.library_controls = LibraryControls(window.library)
+        self.library_controls.selection_finished.connect(self.restore_library_focus,C.Qt.QueuedConnection)
+        self.form.addWidget(self.library_controls)
         self.add_view_section()
-        # With Compare on, each image loads from its own header instead.
-        self.inputs_section = self.section('Inputs')
-        self.upload_buttons,self.input_ticks = self.load_buttons(0,self.form)
+        # Manual replacements follow the selected pane in Compare.
+        self.inputs_section = self.section('Current Slide Inputs')
+        self.input_target = W.QLabel()
+        self.input_target.setObjectName('helpSection')
+        self.form.addWidget(self.input_target)
+        self.advanced_inputs = AdvancedInputs()
+        self.form.addWidget(self.advanced_inputs)
+        self.upload_buttons,self.input_ticks = self.load_buttons(None,self.advanced_inputs.form)
+        self.mapping_button = self.upload_buttons['csv']  # All three controls stay in Manual Inputs.
         self.section('Heatmap')
         self.setting_a_label = W.QLabel('LEFT')
         self.setting_a_label.setObjectName('helpSection')
@@ -283,19 +349,26 @@ class WsiTab(W.QWidget):
         self.status.setObjectName('status')
         self.status.setWordWrap(True)
         self.status.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
-        self.set_status('Load a matching base image, tissue mask and mapping CSV.')
+        self.set_status('Search the slide library, or load an image, mask and CSV using Manual Inputs.')
         self.form.addWidget(self.status)
-        self.processing_label = W.QLabel()
-        self.processing_label.setWordWrap(True)
-        self.form.addWidget(self.processing_label)
-        self.processing_bar = W.QProgressBar()
-        self.processing_bar.setRange(0,0)
-        self.processing_bar.setTextVisible(False)
-        self.processing_bar.setFixedHeight(6)
-        self.form.addWidget(self.processing_bar)
-        self.processing_label.hide()
-        self.processing_bar.hide()
+        self.loading_overlay = WorkspaceLoading(workspace_frame)
+        self.pane_loading_overlays = [WorkspaceLoading(stack) for stack in self.pane_stacks]
+        for overlay in (self.loading_overlay,*self.pane_loading_overlays):
+            overlay.cancelled.connect(self.cancel_loading)
+        for stack,overlay in zip(self.pane_stacks,self.pane_loading_overlays):
+            stack.currentChanged.connect(overlay.raise_above_content)
+        self.processing_overlay = self.loading_overlay
+        # Existing progress accessors now refer to the on-canvas card.
+        self.processing_label = self.processing_overlay.label
+        self.processing_bar = self.processing_overlay.bar
+        self.cancel_load_button = self.processing_overlay.cancel_button
+        self.retry_load_button = W.QPushButton('Retry WSI Loading')
+        self.retry_load_button.clicked.connect(self.retry_wsi_loading)
+        self.retry_load_button.hide()
+        self.form.addWidget(self.retry_load_button)
         self.processing_clock = C.QElapsedTimer()
+        self.processing_stage = ''
+        self.processing_fraction = None
         self.processing_timer = C.QTimer(self)
         self.processing_timer.setInterval(100)
         self.processing_timer.timeout.connect(self.update_processing)
@@ -313,21 +386,182 @@ class WsiTab(W.QWidget):
             switch.toggled.connect(self.note_change)
         self.update_inputs()
         self.update_controls()
+        self.window.tabs.currentChanged.connect(self.refresh_open_slide_choices)
 
     # ----- layout pieces
+
+    def copy_from(self,source):
+        """Initialize a fresh ordinary tab from an idle tab, including its hidden right pane."""
+        views = (self.view,self.view_b)
+        original_views = (source.view,source.view_b)
+        navigation = [(view.auto_fit,G.QTransform(view.transform()),
+                       C.QPointF(view.mapToScene(view.viewport().rect().center())),
+                       C.QPointF(view.zoom_point) if view.zoom_point is not None else None)
+                      for view in original_views]
+        active_right = source.active_view is source.view_b
+        pending = source.timer.isActive() or source.immediate_preview_pending
+        immediate_pending = source.immediate_preview_pending
+        scroll = source.sidebar.verticalScrollBar().value()
+        # Preserve sharing within a same-WSI comparison, never between tabs'
+        # mutable Slide objects or path dictionaries.
+        self.pane_overlays = list(source.pane_overlays)
+        copies = {}
+        self.slides = []
+        for slide in source.slides:
+            if slide is not None and id(slide) not in copies:
+                copies[id(slide)] = slide.copy_loaded()
+            self.slides.append(copies[id(slide)] if slide is not None else None)
+        controls = (self.compare,self.same_thresholds,self.link_views,self.show_overlay,
+                    self.lower,self.upper,self.lower_b,self.upper_b,self.opacity,*views)
+        blockers = [C.QSignalBlocker(control) for control in controls]
+        try:
+            for name in ('compare','same_thresholds','link_views','show_overlay'):
+                getattr(self,name).setChecked(getattr(source,name).isChecked())
+            for name in ('lower','upper','lower_b','upper_b'):
+                field,original = getattr(self,name),getattr(source,name)
+                field.setValue(original.value())
+                field.setText(original.text())
+            self.opacity.setValue(source.opacity.value())
+            self.applied_opacity = source.applied_opacity
+            self.revision,self.overlay_revision = source.revision,source.overlay_revision
+            self.composite,self.overlay_composite = source.composite,source.overlay_composite
+            self.overlay_b = source.overlay_b
+            for pane,name in enumerate(('cache_key_a','cache_key_b')):
+                key = getattr(source,name)
+                slide = self.slides[pane]
+                setattr(self,name,(slide.serial,*key[1:]) if key is not None and slide is not None else None)
+            drawer = self.sidebar_drawer
+            drawer.expanded = source.sidebar_drawer.expanded
+            drawer.setFixedWidth(drawer.expanded_width if drawer.expanded else drawer.HANDLE_WIDTH)
+            drawer.content.setVisible(drawer.expanded)
+            drawer.update_handle()
+            self.update_compare_layout()
+            for pane,(view,original) in enumerate(zip(views,original_views)):
+                slide = self.slides[pane]
+                if slide is not None and slide.base is not None:
+                    pixmap = original.item.pixmap()
+                    view.display(slide.base,False,pixmap if not pixmap.isNull() else None)
+                    overlay = self.overlay_composite if pane == 0 else self.overlay_b
+                    if overlay is not None:
+                        pixmap = original.overlay_item.pixmap()
+                        view.cache_overlay(overlay,original.overlay_item.isVisible(),
+                                           pixmap if not pixmap.isNull() else None)
+                    if pane == 1:
+                        self.view_b_source = slide.base
+            self.status.setTextFormat(source.status.textFormat())
+            self.status.setText(source.status.text())
+            self.status.setToolTip(source.status.toolTip())
+            self.set_active_view(self.view_b if active_right else self.view)
+            self.update_controls()
+        finally:
+            del blockers
+        self.timer.stop()
+        self.update_tab_name()   # fresh tab: no imported/modified/duplicate marker
+
+        def restore():
+            # The new tab must be visible with its final Compare/sidebar layout
+            # before restoring manual centres; linked panes restore independently.
+            self.syncing_views = True
+            try:
+                self.layout().activate()
+                for view,(fit,transform,center,point) in zip(views,navigation):
+                    view.fit_timer.stop()
+                    view.auto_fit = fit
+                    if not view.item.pixmap().isNull():
+                        if fit:
+                            view.fit_to_viewport()
+                        else:
+                            view.setTransform(transform)
+                            view.restore_center(center)
+                    view.zoom_point = point
+                    view.schedule_tiles()
+                self.sidebar.verticalScrollBar().setValue(scroll)
+            finally:
+                self.syncing_views = False
+            if not self.active_view.item.pixmap().isNull():
+                self.sync_zoom_percentage(self.active_view.transform().m11()*100)
+            if pending:
+                self.immediate_preview_pending = immediate_pending
+                self.timer.start()
+        C.QTimer.singleShot(0,self,restore)
+
+    def available_open_slides(self):
+        records = []
+        tabs = self.window.tabs
+        for index in range(tabs.count()):
+            source = tabs.widget(index)
+            if source is self or source.busy or source.importing or source.comparing():
+                continue
+            for pane,slide in source.shown_slides():
+                if slide.base is not None:
+                    records.append((source,pane,slide,slide.name() or 'Untitled WSI'))
+        counts = {}
+        for *_,name in records:
+            counts[name] = counts.get(name,0)+1
+        return [(source,pane,slide,name+(f' — Tab {tabs.indexOf(source)+1}'
+                                        if counts[name] > 1 else ''))
+                for source,pane,slide,name in records]
+
+    def refresh_open_slide_choices(self,*args):
+        for chooser in self.open_slide_choices:
+            chooser.refresh()
+
+    def use_open_slide(self,pane,source,source_pane,original):
+        # Check the live identity: a popup selection may outlive a source change.
+        if (self.busy or not self.comparing() or self.pane_has_image(pane)
+                or not any(self.window.tabs.widget(i) is source for i in range(self.window.tabs.count()))
+                or source.busy or source.importing or source.comparing() or source_pane != 0
+                or source.slides[source_pane] is not original or original.base is None):
+            self.refresh_open_slide_choices()
+            return
+        self.pane_library_request = None
+        self.retry_load_button.hide()
+        slide = original.copy_loaded()
+        values = [field.value() for field in source.threshold_fields(source_pane)]
+        source_view = source.view if source_pane == 0 else source.view_b
+        navigation = self.navigation(source_view)
+        self.timer.stop()
+        if pane:
+            self.set_right(slide)
+        else:
+            self.slides[0].release_mask()
+            self.slides[0] = slide
+            self.view.display(slide.base,True,source_view.item.pixmap())
+        self.same_thresholds.setChecked(False)
+        fields = (self.lower,self.upper) if pane == 0 else (self.lower_b,self.upper_b)
+        for field,value in zip(fields,values):
+            field.setValue(value)
+        self.pane_overlays[pane] = source.pane_overlays[source_pane]
+        self.update_compare_layout()
+        target = self.view if pane == 0 else self.view_b
+        self.set_active_view(target)
+        self.schedule()
+        self.update_controls()
+        # Wait for the placeholder/header layout to settle before restoring focus.
+        C.QTimer.singleShot(0,self,lambda:self.restore_navigation(target,navigation)
+                            if self.slides[pane] is slide else None)
+        self.focus_image()
 
     def load_buttons(self,pane,form):
         """Load Base Image, Tissue Mask and Mapping CSV buttons for one side, with their ticks."""
         buttons,ticks = {},{}
         for key,title in INPUT_TITLES.items():
             button = W.QPushButton(title)
-            button.clicked.connect(lambda checked=False,k=key:self.load(k,pane))
+            button.clicked.connect(lambda checked=False,k=key:self.load(k,self.active_pane() if pane is None else pane))
             button.setProperty('loaded',False)
             button.setAccessibleName(title + ': no file loaded')
             buttons[key] = button
             ticks[key] = self.input_tick(button)
             form.addWidget(button)
         return buttons,ticks
+
+    def load_header_input(self,key,pane):
+        slide = self.slides[pane]
+        if key == 'base' and slide is not None and is_wsi(slide.paths.get('base','')):
+            self.set_active_view(self.view if pane == 0 else self.view_b)
+            self.focus_image()  # Loaded WSI is an indicator; direct file picking was removed.
+        else:
+            self.load(key,pane)
 
     def pane_caption(self,pane):
         """The WSI name over an image, with a chip per input to load or replace it."""
@@ -351,7 +585,7 @@ class WsiTab(W.QWidget):
             chip.setObjectName('inputChip')
             chip.setFocusPolicy(C.Qt.TabFocus)
             chip.setIconSize(C.QSize(12,12))
-            chip.clicked.connect(lambda checked=False,k=key:self.load(k,pane))
+            chip.clicked.connect(lambda checked=False,k=key:self.load_header_input(k,pane))
             chips[key] = chip
             row.addWidget(chip)
         clear = WsiTabBar.tab_button(caption,'tabClose',f'Clear the {PANE_NAMES[pane]} image',line_icon(draw_close))
@@ -365,53 +599,28 @@ class WsiTab(W.QWidget):
         return caption
 
     def pane_placeholder(self,pane):
-        """An empty side in Compare: load a WSI there, or show the other side's WSI again."""
-        page = W.QWidget()
-        page.setFocusPolicy(C.Qt.ClickFocus)
-        column = W.QVBoxLayout(page)
-        column.setContentsMargins(24,24,24,24)
-        column.setSpacing(10)
-        column.addStretch()
-        title = W.QLabel('Add a WSI to Compare' if pane else 'Load a WSI')
-        title.setObjectName('emptyTitle')
-        title.setAlignment(C.Qt.AlignCenter)
-        column.addWidget(title)
-        hint = W.QLabel('Load another WSI, or show the left one again with other thresholds.' if pane
-                        else 'Load its base image, tissue mask and mapping CSV.')
-        hint.setObjectName('emptyHint')
-        hint.setAlignment(C.Qt.AlignCenter)
-        hint.setWordWrap(True)
-        column.addWidget(hint)
-        if pane:
-            self.right_hint = hint   # names the left WSI only while there is one (update_controls)
-        column.addSpacing(8)
-        buttons = W.QWidget()
-        buttons.setFixedWidth(260)
-        stack = W.QVBoxLayout(buttons)
-        stack.setContentsMargins(0,0,0,0)
-        stack.setSpacing(6)
-        load_buttons,ticks = self.load_buttons(pane,stack)
+        """An empty side in Compare: one card with library search, open tabs and manual inputs."""
+        page = PanePlaceholder(self,pane,PANE_NAMES[pane])
+        card = page.card
+        self.open_slide_choices.append(card)
+        load_buttons,ticks = self.load_buttons(pane,card.manual.form)
         self.placeholder_buttons.append(load_buttons)
         self.placeholder_ticks.append(ticks)
-        either = W.QLabel('or')
-        either.setObjectName('emptyHint')
-        either.setAlignment(C.Qt.AlignCenter)
-        stack.addWidget(either)
         if pane:
             # Shown only while the left side has a WSI (see update_controls).
-            self.right_either = either
-            self.same_wsi_button = W.QPushButton('Use the Same WSI as Left')
+            self.same_wsi_button = card.same_button
             self.same_wsi_button.clicked.connect(self.use_same_wsi)
-            stack.addWidget(self.same_wsi_button)
         else:
             # Shown only while the right side has its own WSI (see update_controls).
-            self.left_either = either
-            self.same_wsi_as_right_button = W.QPushButton('Use the Same WSI as Right')
+            self.same_wsi_as_right_button = card.same_button
             self.same_wsi_as_right_button.clicked.connect(self.use_same_wsi_as_right)
-            stack.addWidget(self.same_wsi_as_right_button)
-        column.addWidget(buttons,0,C.Qt.AlignHCenter)
-        column.addStretch()
         return page
+
+    def restore_library_focus(self):
+        # Native pickers restore their launcher focus while closing. Move it only
+        # after that restoration, and never focus a tab the user switched away from.
+        if self.window.tabs.currentWidget() is self:
+            self.focus_image()
 
     def focus_image(self):
         """Focus the last used image, the other one if it is hidden, or else the empty
@@ -486,14 +695,49 @@ class WsiTab(W.QWidget):
         if self.comparing() and self.right_is_other_wsi():
             names.append(self.slides[1].name())
         names = [name for index,name in enumerate(names) if name and name not in names[:index]]
+        if not names and self.library_request is not None:
+            return self.library_request[0].name
         return COMPARE_JOIN.join(names) or None
 
     # ----- controls
+
+    def update_zoom_availability(self):
+        """Only a pane with an image and a committed valid threshold pair can zoom."""
+        for pane,view in enumerate((self.view,self.view_b)):
+            lower,upper = (field.value() for field in self.threshold_fields(pane))
+            view.zoom_enabled = (self.pane_has_image(pane) and (pane == 0 or self.comparing())
+                                 and lower is not None and upper is not None
+                                 and np.isfinite(lower) and np.isfinite(upper) and upper >= lower)
+            if not view.zoom_enabled:
+                view.zoom_press_position = None
+        self.zoom_field.setEnabled(self.active_view.zoom_enabled)
+
+    def threshold_problem(self):
+        missing,invalid = [],[]
+        for pane,slide in self.shown_slides():
+            if slide.distance is None:
+                continue
+            lower,upper = (field.value() for field in self.threshold_fields(pane))
+            if lower is None or upper is None:
+                missing.append(pane)
+            elif upper < lower:
+                invalid.append(pane)
+        def side(panes):
+            if self.comparing() and len(panes) == 2:
+                return ' for both images'
+            return self.where(panes[0])
+        messages = []
+        if missing:
+            messages.append('Enter the lower and upper thresholds'+side(missing)+'.')
+        if invalid:
+            messages.append('The upper threshold must be at least the lower threshold'+side(invalid)+'.')
+        return ' '.join(messages)
 
     def update_threshold_prompts(self):
         """Once a distance map is ready, ask for missing thresholds: a card over
         each image without them, and Build Heatmap waits until they are entered.
         A right WSI missing inputs says which ones."""
+        self.update_zoom_availability()
         missing = []
         for pane,view in ((0,self.view),(1,self.view_b)):
             slide = self.slides[pane] if pane == 0 or self.comparing() else None
@@ -505,22 +749,39 @@ class WsiTab(W.QWidget):
             if slide.distance is not None and empty:
                 view.set_notice('No Thresholds Entered','Enter the lower and upper thresholds to build the heatmap')
                 missing.append(pane)
+                view.set_overlay_visible(False)
+            elif slide.distance is not None and upper.value() < lower.value():
+                view.set_notice('Invalid Thresholds','The upper threshold must be at least the lower threshold')
+                missing.append(pane)
+                view.set_overlay_visible(False)
             elif self.comparing() and slide.base is not None and not slide.complete():
-                needed = [lower_first(INPUT_NAMES[key]) for key in INPUT_NAMES if key not in slide.paths]
+                needed = [lower_first(INPUT_NAMES[key]) for key in INPUT_NAMES if slide.input_path(key) is None]
                 view.set_notice('Inputs Missing','Load the ' + ' and '.join(needed) + ' for this WSI')
             else:
                 view.set_notice()
         if missing:
-            side = self.where(missing[0]) if len(missing) == 1 else ''
             self.build_button.setEnabled(False)
-            self.build_button.setToolTip('Enter the lower and upper thresholds' + side)
+            self.build_button.setToolTip(self.threshold_problem().rstrip('.'))
         else:
             # Before a distance map exists, Build Heatmap must stay usable so a
             # failed build can be retried.
             self.build_button.setEnabled(any(slide.complete() for _,slide in self.shown_slides()))
             self.build_button.setToolTip('')
+        if not self.busy:
+            problem = self.threshold_problem()
+            if problem:
+                if self.has_heatmap():
+                    self.update_results()
+                else:
+                    self.set_status(problem)
+                    self.threshold_status_active = True
+            elif getattr(self,'threshold_status_active',False):
+                self.set_status('Thresholds entered. Build the heatmap.')
+                self.update_results_if_ready()
 
     def update_controls(self):
+        self.compare.setEnabled(self.library_pending_key is None
+                                and not (self.busy and self.pane_library_request is not None))
         can_link = self.navigation_link_available()
         self.link_views.setEnabled(self.comparing() and can_link)
         self.link_views.setToolTip('Zoom and pan both images together' if can_link else
@@ -533,26 +794,21 @@ class WsiTab(W.QWidget):
         right = self.slides[1]
         for control in (self.lower_b,self.upper_b):
             control.setEnabled(right is not None and right.distance is not None)
-        for control in (self.opacity,self.show_overlay):
-            control.setEnabled(self.has_heatmap())
+        self.opacity.setEnabled(self.has_heatmap())
+        self.show_overlay.setEnabled(self.active_overlay() is not None)
         # Each side offers the other side's WSI only while there is one to use.
-        left_available = self.base is not None
-        self.right_either.setVisible(left_available)
-        self.same_wsi_button.setVisible(left_available)
-        self.right_hint.setText('Load another WSI, or show the left one again with other thresholds.'
-                                if left_available else 'Load its base image, tissue mask and mapping CSV.')
-        right_available = self.right_is_other_wsi() and self.right_has_image()
-        self.left_either.setVisible(right_available)
-        self.same_wsi_as_right_button.setVisible(right_available)
+        self.same_wsi_button.setVisible(self.base is not None)
+        self.same_wsi_as_right_button.setVisible(self.right_is_other_wsi() and self.right_has_image())
         self.fit_button.setEnabled(self.base is not None or (self.comparing() and self.right_has_image()))
         self.update_threshold_prompts()
+        self.refresh_open_slide_choices()
         self.window.update_actions()
         self.window.tabs.tabBar().update()
 
     def update_compare_layout(self):
         """Show the right image, its sidebar settings and the image headers only in Compare."""
         on = self.comparing()
-        self.inputs_section.setVisible(not on)
+        self.inputs_section.setVisible(True)
         self.setting_a_label.setVisible(on)
         self.same_thresholds.setVisible(on and self.right_is_other_wsi())
         self.show_setting_b(on and self.slides[1] is not None and not self.uses_same_thresholds())
@@ -562,29 +818,47 @@ class WsiTab(W.QWidget):
         for header in self.image_headers:
             header.setVisible(on)
         self.update_inputs()
+        self.update_zoom_availability()
 
     def update_inputs(self):
         """Ticks, chips and image headers for the files on each side."""
-        for key,path in ((key,self.paths.get(key)) for key in INPUT_NAMES):
+        self.input_target.setVisible(self.comparing())
+        self.input_target.setText(PANE_NAMES[self.active_pane()].upper())
+        active_slide = self.slides[self.active_pane()]
+        for key,path in ((key,active_slide.input_path(key) if active_slide is not None else None) for key in INPUT_NAMES):
             self.mark_loaded(self.upload_buttons[key],self.input_ticks[key],path)
+        self.upload_buttons['mask'].setText('Generated Mask — Replace…' if active_slide is not None and active_slide.mask_provenance
+                                            else INPUT_TITLES['mask'])
         right = self.slides[1]
         for pane,slide in enumerate(self.slides):
             for key in INPUT_NAMES:
-                path = slide.paths.get(key) if slide is not None else None
+                path = slide.input_path(key) if slide is not None else None
                 self.mark_loaded(self.placeholder_buttons[pane][key],self.placeholder_ticks[pane][key],path)
         for pane,chips in enumerate(self.chips):
             slide = self.slides[pane]
             for key,chip in chips.items():
                 # An empty side shows its own load buttons instead.
                 chip.setVisible(self.pane_has_image(pane))
-                path = slide.paths.get(key) if slide is not None else None
-                # A loaded input shows a tick; a missing one is a dashed "+ Tissue Mask" to click.
-                chip.setText(CHIP_TITLES[key] if path else '+ ' + CHIP_TITLES[key])
+                path = slide.input_path(key) if slide is not None else None
+                # All input chips keep the same shape; loaded ones add a tick.
+                generated = key == 'mask' and slide is not None and slide.mask_provenance is not None
+                direct_wsi = key == 'base' and path is not None and is_wsi(path)
+                chip.setProperty('inputIndicator',direct_wsi)
+                chip.setFocusPolicy(C.Qt.NoFocus if direct_wsi else C.Qt.TabFocus)
+                title = 'Generated Mask' if generated else 'WSI Loaded' if direct_wsi else CHIP_TITLES[key]
+                chip.setText(title)
+                chip.setAccessibleName(title + (': loaded' if path else ': not loaded'))
                 chip.setIcon(ring_icon('success') if path else G.QIcon())
                 chip.setProperty('loaded',path is not None)
-                name = f'{lower_first(INPUT_NAMES[key])} for the {PANE_NAMES[pane]} image'
-                chip.setToolTip(f'Click to replace the {name}\nLoaded: {path}' if path
-                                else f'Click to load the {name}')
+                name = f'{"WSI" if direct_wsi else lower_first(INPUT_NAMES[key])} for the {PANE_NAMES[pane]} image'
+                if direct_wsi:
+                    chip.setToolTip(f'Loaded WSI: {path}\nUse the slide library to open another slide.')
+                elif generated:
+                    chip.setToolTip(f'Automatically generated tissue mask for the {PANE_NAMES[pane]} image.\n'
+                                    'Click to replace it with a supplied tissue mask.')
+                else:
+                    chip.setToolTip(f'Click to replace the {name}\nLoaded: {path}' if path
+                                    else f'Click to load the {name}')
                 chip.style().unpolish(chip)
                 chip.style().polish(chip)
             name = slide.name() if slide is not None else None
@@ -639,6 +913,7 @@ class WsiTab(W.QWidget):
 
     def set_status(self,text,tooltip=''):
         """A plain message in the Results box."""
+        self.threshold_status_active = False
         self.status.setTextFormat(C.Qt.PlainText)
         self.status.setText(text)
         self.status.setToolTip(tooltip)
@@ -651,6 +926,7 @@ class WsiTab(W.QWidget):
         self.compare.toggled.connect(self.set_comparison)
         self.form.addWidget(self.compare)
         self.show_overlay = ToggleSwitch('Show Overlay (H)')
+        self.show_overlay.setToolTip('Show or hide the overlay for the selected image (H)')
         self.show_overlay.setChecked(True)
         self.form.addWidget(self.show_overlay)
         self.link_views = ToggleSwitch('Link Zoom and Pan')
@@ -662,7 +938,7 @@ class WsiTab(W.QWidget):
         zoom_row = W.QHBoxLayout()
         zoom_row.setSpacing(10)
         zoom_row.addWidget(W.QLabel('Zoom'))
-        self.zoom_field = NumberField()
+        self.zoom_field = ZoomField()
         self.zoom_field.focus_after_enter = self.view
         self.zoom_field.setRange(.1,10000)
         self.zoom_field.setDecimals(1)
@@ -675,8 +951,8 @@ class WsiTab(W.QWidget):
         self.zoom_field.setAccessibleName('Zoom percentage')
         self.zoom_field.setToolTip('Click an image location, then type a percentage and press Enter to zoom there. 100% is the base image’s native pixel scale, not microscope magnification.')
         self.zoom_field.editingFinished.connect(self.apply_zoom_field)
-        self.view.zoom_changed.connect(self.sync_zoom_percentage)
-        self.view_b.zoom_changed.connect(self.sync_zoom_percentage)
+        self.view.zoom_changed.connect(lambda value:self.sync_zoom_percentage(value) if self.active_view is self.view else None)
+        self.view_b.zoom_changed.connect(lambda value:self.sync_zoom_percentage(value) if self.active_view is self.view_b else None)
         zoom_row.addWidget(self.zoom_field)
         zoom_row.addStretch()
         self.fit_button = W.QPushButton('Fit (F)')
@@ -690,8 +966,39 @@ class WsiTab(W.QWidget):
         self.active_view = view
         self.zoom_field.focus_after_enter = view
         self.opacity.focus_after_enter = view
+        self.sync_zoom_percentage(view.transform().m11()*100)
+        self.update_zoom_availability()
+        self.syncing_overlay_control = True
+        try:
+            # Signals stay enabled so the switch retains its existing animation.
+            self.show_overlay.setChecked(self.pane_overlays[self.active_pane()])
+        finally:
+            self.syncing_overlay_control = False
+        self.show_overlay.setEnabled(self.active_overlay() is not None)
+        self.update_inputs()
+
+    def begin_sidebar_transition(self):
+        if self.sidebar_transition:
+            return
+        self.sidebar_transition = True
+        for view in (self.view,self.view_b):
+            view.begin_sidebar_transition()
+
+    def finish_sidebar_transition(self):
+        def settled():
+            if self.sidebar_drawer.animation.state() == C.QAbstractAnimation.Running:
+                return
+            self.layout().activate()
+            for view in (self.view,self.view_b):
+                view.finish_sidebar_transition()
+            self.sidebar_transition = False
+            self.sync_views(self.active_view)
+        C.QTimer.singleShot(0,self,settled)
 
     def apply_zoom_field(self):
+        if not self.active_view.zoom_enabled:
+            self.sync_zoom_percentage(self.active_view.transform().m11()*100)
+            return
         # Qt reports every focus loss as finished editing. Apply only a value that
         # differs from the shown zoom, so clicking in and out keeps Fit active.
         current = self.active_view.transform().m11()*100
@@ -705,13 +1012,15 @@ class WsiTab(W.QWidget):
             self.view_b.fit()
 
     def sync_views(self,source):
-        if (self.syncing_views or self.view.frozen or self.view_b.frozen
+        if (self.syncing_views or self.sidebar_transition or self.view.frozen or self.view_b.frozen
                 or not self.comparing() or not self.link_views.isChecked()
                 or not self.navigation_link_available()
                 or self.base is None or not self.right_has_image()):
             return
         target = self.view_b if source is self.view else self.view
         if target.item.pixmap().isNull():
+            return
+        if target.transform() != source.transform() and source.zoom_enabled and not target.zoom_enabled:
             return
         self.syncing_views = True
         try:
@@ -723,6 +1032,7 @@ class WsiTab(W.QWidget):
             if target.transform() != source.transform():
                 target.setTransform(source.transform())
             target.centerOn(source.mapToScene(source.viewport().rect().center()))
+            target.schedule_tiles()
             self.sync_zoom_percentage(source.transform().m11()*100)
         finally:
             self.syncing_views = False
@@ -756,12 +1066,10 @@ class WsiTab(W.QWidget):
     def show_overlay_b(self):
         # When B's heatmap is the same image as A's, share A's pixmap.
         same = self.overlay_b is self.overlay_composite
-        self.view_b.cache_overlay(self.overlay_b,self.show_overlay.isChecked(),
+        self.view_b.cache_overlay(self.overlay_b,self.pane_overlays[1],
                                   self.view.overlay_item.pixmap() if same else None)
 
     def set_comparison(self,enabled):
-        center = self.view.mapToScene(self.view.viewport().rect().center())
-        auto_fit = self.view.auto_fit
         # Change the pane layout as one operation. Intermediate resize/show
         # events must not refit and synchronize the large pixmaps repeatedly.
         views = (self.view,self.view_b)
@@ -780,8 +1088,6 @@ class WsiTab(W.QWidget):
         finally:
             for view in views:
                 view.freeze(False)
-            if not auto_fit:
-                self.view.centerOn(center)
             del blockers
         self.sync_views(self.view)
         if not self.active_view.item.pixmap().isNull():
@@ -793,6 +1099,8 @@ class WsiTab(W.QWidget):
         """Put slide on the right: None (empty), the left Slide (same WSI) or its own Slide."""
         previous = self.slides[1]
         self.slides[1] = slide
+        if previous is not None and previous not in self.slides:
+            previous.release_mask()
         self.overlay_b = None
         self.cache_key_b = None
         self.view_b.clear_overlay()
@@ -854,30 +1162,44 @@ class WsiTab(W.QWidget):
     def clear_right(self):
         if self.busy:
             return
+        self.pane_library_request = None
+        self.retry_wsi_request = None
+        self.retry_load_button.hide()
         self.drop_import_mark()
         self.set_right(None)
         self.update_results_if_ready()
         self.focus_image()
 
     def clear_left(self):
-        """Empty the left side to load another WSI there. A right side showing the
-        same WSI is cleared too; another WSI on the right stays."""
+        """Empty only the left pane, retaining any slide owned by the right."""
         if self.busy:
             return
+        self.pane_library_request = None
+        self.retry_wsi_request = None
+        self.library_request = None
+        self.library_pending_key = None
+        self.retry_load_button.hide()
         self.drop_import_mark()
-        if self.slides[1] is self.slides[0]:
-            self.set_right(None)
+        if self.slides[1] is not None and self.uses_same_thresholds():
+            self.lower_b.setValue(self.lower.value())
+            self.upper_b.setValue(self.upper.value())
+            self.same_thresholds.setChecked(False)
+        previous = self.slides[0]
         self.slides[0] = Slide()
+        if previous is not self.slides[1]:
+            previous.release_mask()
         self.composite = None
         self.overlay_composite = None
         self.cache_key_a = None
         self.overlay_revision = -1
         self.revision += 1
         self.view.clear()
-        self.set_status('Load a matching base image, tissue mask and mapping CSV.')
+        self.set_status('Search the slide library, or load an image, mask and CSV using Manual Inputs.')
         self.update_compare_layout()
         self.update_results_if_ready()
         self.update_controls()
+        if self.right_has_image():
+            self.set_active_view(self.view_b)
         self.focus_image()
 
     def own_slide(self,pane):
@@ -897,18 +1219,25 @@ class WsiTab(W.QWidget):
         self.update_controls()
 
     def sync_zoom_percentage(self,value):
-        self.zoom_field.setEnabled(True)
+        self.update_zoom_availability()
+        # Deferred Fit/resize signals must not replace a number being typed.
+        if self.zoom_field.hasFocus() and self.zoom_field.lineEdit().isModified():
+            return
         blocker = C.QSignalBlocker(self.zoom_field)
         self.zoom_field.setValue(value)
 
-    def section(self,title):
+    def section(self,title,scope=None):
         group = W.QFrame()
         group.setObjectName('section')
         self.form = W.QVBoxLayout(group)
         self.form.setContentsMargins(0,0,0,0)
         self.form.setSpacing(6)
-        heading = W.QLabel(title.upper())
+        heading = W.QLabel(title.upper() + (f' ({scope})' if scope else ''))
         heading.setObjectName('sectionTitle')
+        if scope:
+            heading.setWordWrap(True)
+            heading.setMinimumWidth(0)
+            heading.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
         self.form.addWidget(heading)
         self.panel_layout.addWidget(group)
         return group
@@ -971,11 +1300,21 @@ class WsiTab(W.QWidget):
         if not self.busy:
             self.preview()
 
+    def active_pane(self):
+        return 1 if self.comparing() and self.active_view is self.view_b else 0
+
+    def active_overlay(self):
+        return self.overlay_b if self.active_pane() else self.overlay_composite
+
     def toggle_overlay(self,checked):
+        if self.syncing_overlay_control:
+            return
+        pane = self.active_pane()
+        self.pane_overlays[pane] = checked
         ready = self.overlay_revision == self.revision
-        self.view.set_overlay_visible(checked and ready and self.overlay_composite is not None)
-        self.view_b.set_overlay_visible(checked and ready and self.overlay_b is not None)
-        self.composite = self.overlay_composite if checked and ready else self.base
+        self.active_view.set_overlay_visible(checked and ready and self.active_overlay() is not None)
+        self.composite = self.overlay_composite if self.pane_overlays[0] and ready else self.base
+
 
     def drop_overlays(self,slide):
         """Forget the heatmaps made from slide, on whichever side shows it."""
@@ -1039,7 +1378,7 @@ class WsiTab(W.QWidget):
     def input_lines(self):
         """The loaded file paths, one per line; grouped by side when Compare shows another WSI."""
         def lines(slide):
-            return [f'{INPUT_NAMES[key]}: {slide.paths[key]}' for key in INPUT_NAMES if key in slide.paths]
+            return [f'{INPUT_NAMES[key]}: {slide.input_path(key)}' for key in INPUT_NAMES if slide.input_path(key)]
         if not (self.comparing() and self.right_is_other_wsi() and self.slides[1].paths):
             return '\n'.join(lines(self.slides[0]))
         return '\n\n'.join(f'{PANE_NAMES[pane].capitalize()}\n' + '\n'.join(lines(slide))
@@ -1075,7 +1414,9 @@ class WsiTab(W.QWidget):
             slide = self.slides[pane]
             where = self.where(pane)
             if slide is None or not slide.complete():
-                return 'Load the base image, tissue mask and mapping CSV' + where + ' first.'
+                missing = [INPUT_NAMES[k].lower() for k in INPUT_NAMES
+                           if slide is None or slide.input_path(k) is None]
+                return 'Load the ' + ', '.join(missing) + where + ' first.'
             if slide.distance is None:
                 return 'Wait until the distance map' + where + ' is built.'
             lower,upper = (field.value() for field in self.threshold_fields(pane))
@@ -1102,14 +1443,17 @@ class WsiTab(W.QWidget):
             lower,upper = (field.value() for field in self.threshold_fields(pane))
             percent = self.anomaly_percentage(lower,upper,slide)
             panes.append({'side':PANE_NAMES[pane],'paths':dict(slide.paths),
+                          'mask_provenance':deepcopy(slide.mask_provenance),
+                          '_mask_pixels':slide.mask if slide.mask_provenance is not None else None,
                           'thresholds':{'lower':lower,'upper':upper},
                           'view':self.navigation(self.view if pane == 0 else self.view_b),
+                          'show_overlay':self.pane_overlays[pane],
                           'results':{'anomaly_percent':None if percent is None else round(float(percent),4),
                                      'nonoverlapping_patches':int(slide.nonoverlapping_patches)}})
         state = {'mode':'compare' if compare else 'single',
                  'active_pane':'right' if compare and self.active_view is self.view_b else 'left',
                  'display':{'opacity':round(float(self.opacity.value()),4),
-                            'show_overlay':self.show_overlay.isChecked()},
+                            'show_overlay':self.pane_overlays[0]},
                  'panes':panes}
         if compare:
             state['comparison'] = {'link_zoom_and_pan':self.link_views.isChecked(),
@@ -1148,6 +1492,8 @@ class WsiTab(W.QWidget):
         """Open a shared view in this empty tab. paths: for each pane, its local input paths.
         The images load in the background, then the distance maps build and the heatmaps
         render; finish_import restores the navigation and checks the results."""
+        self.pane_library_request = None
+        self.retry_load_button.hide()
         when = data.get('exported_at') or ''
         try:
             day = datetime.fromisoformat(when.replace('Z','+00:00')).astimezone().strftime('%d %b %Y').lstrip('0')
@@ -1155,24 +1501,27 @@ class WsiTab(W.QWidget):
             day = ''
         self.imported = {'file':Path(source).name,'by':data['exported_by'],'day':day}
         self.import_changed = False
-        same = len(paths) == 2 and all(same_file(paths[0][key],paths[1][key]) for key in INPUT_NAMES)
+        same = (len(paths) == 2 and all(same_file(paths[0][key],paths[1][key]) for key in INPUT_NAMES)
+                and data['panes'][0].get('mask_provenance') == data['panes'][1].get('mask_provenance'))
         unique = paths[:1] if same else paths
-        self.importing = {'data':data,'warnings':list(warnings),'unique':unique,'same':same}
+        infos = [pane.get('mask_provenance') for pane in data['panes']][:len(unique)]
+        self.importing = {'data':data,'warnings':list(warnings),'unique':unique,'same':same,'infos':infos}
         self.sidebar.setEnabled(False)   # settings stay as shared until the view is ready
         IMPORT_LOG.info('Opening shared view by %s\n%s\n%s',data['exported_by'],source,
                         '\n'.join(f'{INPUT_NAMES[key]}: {files[key]}' for files in unique for key in INPUT_NAMES))
         def read_inputs():
             images = []
-            for files in unique:
-                validate_slide_names(files)
+            for files,info in zip(unique,infos):
+                validate_slide_names({k:v for k,v in files.items() if k != 'mask' or info is None})
                 validate_mapping_csv(files['csv'])
-                base,mask = read_image(files['base'],'RGB'),read_image(files['mask'],'L')
-                if base.shape[:2] != mask.shape:
-                    raise ValueError('Base image and tissue mask dimensions must match. Use the base image at mask magnification.')
+                base,mask = read_study_images(files)
+                if info is not None:
+                    verify_generated_mask(mask,info)
+                    mask = np.frombuffer(mask.tobytes(),dtype=np.uint8).reshape(mask.shape)
                 images.append((base,mask))
             return images
         self.update_tab_name()
-        self.run(read_inputs,self.import_loaded,'Opening shared view',IMPORT_LOG)
+        self.run(read_inputs,self.import_loaded,'Opening shared view',IMPORT_LOG,pool=self.window.analysis_pool)
 
     def import_loaded(self,images):
         self.finish_processing()
@@ -1182,6 +1531,7 @@ class WsiTab(W.QWidget):
         left = self.slides[0]
         left.paths = dict(unique[0])
         left.base,left.mask = images[0]
+        left.mask_provenance = deepcopy(importing['infos'][0])
         compare = data['mode'] == 'compare'
         self.compare.setChecked(compare)
         if compare:
@@ -1191,6 +1541,7 @@ class WsiTab(W.QWidget):
                 right = Slide()
                 right.paths = dict(unique[1])
                 right.base,right.mask = images[1]
+                right.mask_provenance = deepcopy(importing['infos'][1])
                 self.set_right(right)
         panes,display = data['panes'],data['display']
         self.lower.setValue(panes[0]['thresholds']['lower'])
@@ -1204,7 +1555,10 @@ class WsiTab(W.QWidget):
             self.link_views.setChecked(comparison['link_zoom_and_pan'] and self.navigation_link_available())
         self.opacity.setValue(display['opacity'])
         self.applied_opacity = self.opacity.value()
-        self.show_overlay.setChecked(display['show_overlay'])
+        self.pane_overlays = [pane.get('show_overlay',display['show_overlay']) for pane in panes]
+        if not compare:
+            self.pane_overlays.append(self.pane_overlays[0])
+        self.set_active_view(self.active_view)
         self.invalidate()
         self.display_base(True)
         self.update_inputs()
@@ -1253,9 +1607,10 @@ class WsiTab(W.QWidget):
         for pane in ((0,1) if self.comparing() else (0,)):
             slide = self.slides[pane]
             panes.append({'paths':dict(slide.paths) if slide is not None else {},
+                          'mask_identity':slide.mask_identity() if slide is not None else None,
                           'thresholds':tuple(field.value() for field in self.threshold_fields(pane))})
         return {'compare':self.comparing(),'panes':panes,'opacity':self.opacity.value(),
-                'overlay':self.show_overlay.isChecked(),
+                'overlay':tuple(self.pane_overlays[:2] if self.comparing() else self.pane_overlays[:1]),
                 'linked':self.comparing() and self.link_views.isChecked(),
                 'same_thresholds':self.uses_same_thresholds()}
 
@@ -1282,10 +1637,7 @@ class WsiTab(W.QWidget):
         validate_slide_names(paths)
         validate_mapping_csv(paths['csv'])
         def read_study():
-            base,mask = read_image(paths['base'],'RGB'),read_image(paths['mask'],'L')
-            if base.shape[:2] != mask.shape:
-                raise ValueError('Base image and tissue mask dimensions must match. Use the base image at mask magnification.')
-            return base,mask
+            return read_study_images(paths)
         self.pending_study = dict(paths)
         LOAD_LOG.info('Loading preview sample\n%s',
                       '\n'.join(f'{INPUT_NAMES[key]}: {paths[key]}' for key in ('base','mask','csv')))
@@ -1294,6 +1646,8 @@ class WsiTab(W.QWidget):
     def study_loaded(self,images):
         self.finish_processing()
         self.busy = False
+        self.slides[0].release_mask()
+        self.slides[0].mask_provenance = None
         self.base,self.mask = images
         self.paths = self.pending_study
         LOAD_LOG.info('Preview sample loaded: %d x %d px',self.base.shape[1],self.base.shape[0])
@@ -1307,19 +1661,24 @@ class WsiTab(W.QWidget):
         else:
             self.build()
 
-    def load(self,key,pane=0):
+    def load(self,key,pane=0,path=None):
         if self.busy:
             self.focus_image()
             return
         try:
-            pattern = 'CSV (*.csv)' if key=='csv' else 'Images (*.png *.jpg *.jpeg *.tif *.tiff)'
+            image_picker = key == 'base' and path is None
+            pattern = 'CSV (*.csv)' if key=='csv' else BASE_IMAGE_FILTER if key=='base' else MASK_FILTER
             titles = {'base':'Select Base Image','mask':'Select Tissue Mask','csv':'Select Mapping CSV'}
             side = f' for the {PANE_NAMES[pane]} image' if pane else ''
             title = titles[key] + (f' ({PANE_NAMES[pane].capitalize()} Image)' if pane else '')
-            path,_ = W.QFileDialog.getOpenFileName(self,title,'',pattern)
+            if path is None:
+                path,_ = W.QFileDialog.getOpenFileName(self,title,'',pattern)
             if not path:
                 return
-            LOAD_LOG.info('Loading %s%s\n%s',lower_first(INPUT_NAMES[key]),side,path)
+            if image_picker and Path(path).suffix.lower() not in IMAGE_EXTENSIONS:
+                raise ValueError('Choose a PNG, JPEG or TIFF base image. Load SVS or NDPI slides through the slide library.')
+            label = 'WSI' if key == 'base' and is_wsi(path) else lower_first(INPUT_NAMES[key])
+            LOAD_LOG.info('Loading %s%s\n%s',label,side,path)
             # A base image from another WSI starts over on that side: its old
             # tissue mask and mapping CSV are cleared instead of rejected.
             current = self.slides[pane].paths if self.slides[pane] is not None else {}
@@ -1327,17 +1686,37 @@ class WsiTab(W.QWidget):
             if key == 'base':
                 new_id = input_slide_id(path,'base')
                 stale = [k for k in ('mask','csv') if k in current and input_slide_id(current[k],k) != new_id]
+                if self.slides[pane] is not None and self.slides[pane].mask_provenance and 'mask' not in current:
+                    stale.append('mask')
             remaining = {k:v for k,v in current.items() if k not in stale}
-            validate_slide_names({**remaining,key:path})
+            named = dict(remaining)
+            if self.slides[pane] is not None and self.slides[pane].mask_provenance is not None:
+                named.pop('mask',None)  # generated assets are identified by hash
+            validate_slide_names({**named,key:path})
             if key == 'csv':
                 validate_mapping_csv(path)
                 self.apply_input(pane,key,path,stale)
             else:
                 # Decode images in the worker so the window stays responsive.
-                mode = 'RGB' if key == 'base' else 'L'
+                slide = self.slides[pane]
+                if key == 'base' and is_wsi(path):
+                    explicit_mask = (slide.mask if slide is not None and 'mask' in remaining else None)
+                    self.start_wsi_load(pane,path,stale,explicit_mask)
+                    return
+                mask_shape = (slide.mask.shape if slide is not None and slide.mask is not None
+                              and 'mask' not in stale else None)
+                def read_input():
+                    if key == 'base':
+                        return read_base_image(path,mask_shape)
+                    array = read_image(path,'L')
+                    if (slide is not None and slide.base is not None and is_wsi(slide.paths.get('base',''))
+                            and slide.base.shape[:2] != array.shape):
+                        raise ValueError('The mask must match the stored WSI analysis-level dimensions. '
+                                         'Cropped or resized masks are not supported; use the matching analysis PNG.')
+                    return array
                 self.pending_input = pane,key,path,stale
-                self.run(lambda:read_image(path,mode),self.image_loaded,
-                         'Loading '+lower_first(INPUT_NAMES[key])+side,LOAD_LOG)
+                self.run(read_input,self.image_loaded,
+                         'Loading '+lower_first(INPUT_NAMES[key])+side,LOAD_LOG,pane=pane)
         except Exception as exc:
             # An input check (ValueError) explains itself; anything else also logs its traceback.
             self.error(plain_message(exc),None if isinstance(exc,ValueError) else traceback.format_exc(),LOAD_LOG)
@@ -1349,9 +1728,17 @@ class WsiTab(W.QWidget):
         self.busy = False
         self.apply_input(*self.pending_input,array)
 
-    def apply_input(self,pane,key,path,stale,array=None):
+    def apply_input(self,pane,key,path,stale,array=None,mask_lease=None,review_accepted=False):
+        self.pane_library_request = None
+        self.library_request = None
+        self.library_pending_key = None
+        self.retry_wsi_request = None
+        self.retry_load_button.hide()
         self.drop_import_mark()
         slide = self.own_slide(pane)
+        if key == 'mask' or 'mask' in stale or mask_lease is not None:
+            slide.release_mask()
+            slide.mask_provenance = None
         side = f' for the {PANE_NAMES[pane]} image' if pane else ''
         if array is not None:
             setattr(slide,key,array)
@@ -1362,10 +1749,20 @@ class WsiTab(W.QWidget):
             LOAD_LOG.log(NOTE,'New WSI on the %s; cleared its previous %s',PANE_NAMES[pane],
                          ' and '.join(lower_first(INPUT_NAMES[k]) for k in stale))
         for k in stale:
-            del slide.paths[k]
+            slide.paths.pop(k,None)
             if k == 'mask':
                 slide.mask = None
         slide.paths[key] = path
+        if mask_lease is not None:
+            slide.paths.pop('mask',None)
+            slide.mask_lease = mask_lease
+            slide.mask = mask_lease.result.pixels
+            slide.mask_provenance = mask_lease.result.provenance()
+            if review_accepted:
+                slide.mask_provenance['review_accepted'] = True
+            LOAD_LOG.info('Generated tissue mask ready: %.2f%% coverage; %s; %s',
+                          mask_lease.result.coverage*100,mask_lease.result.key.profile,
+                          mask_lease.result.pixel_hash)
         self.invalidate(slide)
         if key == 'base':
             if pane == 0:
@@ -1373,9 +1770,11 @@ class WsiTab(W.QWidget):
             else:
                 self.show_right(True)
         self.update_inputs()
-        self.set_status(f'{len(slide.paths)} of 3 inputs loaded{side}')
-        if stale:
-            cleared = ' and '.join(lower_first(INPUT_NAMES[k]) for k in stale)
+        count = sum(slide.input_path(k) is not None for k in INPUT_NAMES)
+        self.set_status(f'{count} of 3 inputs loaded{side}')
+        missing = [k for k in stale if slide.input_path(k) is None]
+        if missing:
+            cleared = ' and '.join(lower_first(INPUT_NAMES[k]) for k in missing)
             self.window.copy_notice.notify(f'New base image loaded{side}. Load its {cleared}.',4000)
         else:
             self.window.copy_notice.notify(INPUT_NAMES[key]+' loaded successfully'+side)
@@ -1402,12 +1801,304 @@ class WsiTab(W.QWidget):
 
     # ----- background work
 
+    def open_library_in_pane(self,pane,record):
+        """Resolve a current library selection without replacing the other pane."""
+        if self.busy or self.importing or not self.comparing() or self.pane_has_image(pane):
+            return False
+        library = self.window.library
+        if library.loading or not library.snapshot.search_ready:
+            self.window.copy_notice.notify('Select a WSI Path List (.txt) and Mapping Folder to enable search.')
+            return False
+        record = library.snapshot.resolve('',record.identity)
+        if record is None:
+            return False
+        if record.csv_path is None:
+            self.window.copy_notice.notify(record.name+': '+record.mapping_status+'. Check the mapping folder and reload.')
+            return False
+        defaults = self.window.search_display_defaults()
+        self.start_pane_library_load(pane,record,defaults)
+        return True
+
+    def start_pane_library_load(self,pane,record,defaults):
+        """Read/mask/reconstruct off-thread; publish only into the requested pane."""
+        if self.busy or not self.comparing() or self.pane_has_image(pane):
+            return
+        original = self.slides[pane]
+        revision = original.input_revision if original is not None else None
+        self.pane_library_request = (pane,record,dict(defaults),original,revision)
+        self.library_request = None
+        self.library_pending_key = None
+        self.retry_wsi_request = None
+        self.retry_load_button.hide()
+        self.timer.stop()
+        self.load_generation += 1
+        generation = self.load_generation
+        cancel = self.load_cancel = threading.Event()
+        def read(stage,progress):
+            return load_library_study(record.path,record.csv_path,self.window.mask_session,cancel,stage,progress)
+        def current():
+            return (not cancel.is_set() and generation == self.load_generation and self.comparing()
+                    and self.slides[pane] is original
+                    and (original is None or original.input_revision == revision))
+        def loaded(result):
+            self.finish_processing()
+            self.busy = False
+            self.load_cancel = None
+            if not current():
+                result.close()
+                self.pane_library_request = None
+                self.set_status('Pane load cancelled or inputs changed; result discarded.')
+                self.update_controls()
+                return
+            mask = result.image.lease.result
+            accepted = False
+            if mask.needs_review:
+                accepted = ask(self,'warning','Generated Mask','Review Generated Mask',
+                               'The generated mask is empty or covers the entire image. Use it explicitly or cancel.',
+                               ('Use Mask','Cancel'),f'Coverage: {mask.coverage:.2%}','MASK') == 'Use Mask'
+                if not accepted or not current():
+                    result.close()
+                    self.set_status('Generated mask was not accepted; existing panes retained.')
+                    self.retry_load_button.show()
+                    self.update_controls()
+                    return
+            candidate = Slide()
+            candidate.paths = {'base':record.path,'csv':record.csv_path}
+            candidate.base,candidate.mask = result.image.base,mask.pixels
+            candidate.mask_provenance = mask.provenance()
+            if accepted:
+                candidate.mask_provenance['review_accepted'] = True
+            candidate.mask_lease = result.image.lease
+            result.image.lease = None
+            self.slides[pane] = candidate
+            if original is not None and original not in self.slides:
+                original.release_mask()
+            self.drop_import_mark()
+            self.invalidate(candidate)
+            (candidate.distance,candidate.blur,candidate.distances,candidate.labels,
+             candidate.skipped,candidate.nonoverlapping_patches) = result.reconstructed
+            # Opacity is shared by the tab. Keep it and the other pane's controls.
+            if self.uses_same_thresholds() and pane == 0:
+                self.lower_b.setValue(self.lower.value())
+                self.upper_b.setValue(self.upper.value())
+            self.same_thresholds.setChecked(False)
+            fields = (self.lower,self.upper) if pane == 0 else (self.lower_b,self.upper_b)
+            blockers = [C.QSignalBlocker(field) for field in fields]
+            for field in fields:
+                field.setValue(None)
+            del blockers
+            self.pane_overlays[pane] = defaults.get('overlay',True)
+            self.pane_library_request = None
+            if pane == 0:
+                self.view.display(candidate.base,True)
+            else:
+                self.view_b_source = None
+                self.show_right(True)
+            self.update_compare_layout()
+            self.set_active_view(self.view if pane == 0 else self.view_b)
+            self.update_controls()
+            self.schedule()
+            if self.window.tabs.currentWidget() is self:
+                self.focus_image()
+            if result.image.mask_generated:
+                self.window.copy_notice.notify('Mask generated')
+        self.run(read,loaded,'Queued: loading '+PANE_NAMES[pane]+' library slide',LOAD_LOG,
+                 progress=True,stages=True,pool=self.window.analysis_pool,pane=pane)
+        self.update_controls()
+
+    def start_library_load(self,record,defaults,request_key,search_revision=None):
+        """An immutable library request, in an empty single-view tab."""
+        self.pane_library_request = None
+        self.library_search_revision = search_revision
+        self.library_request = (record,dict(defaults),request_key,search_revision)
+        self.library_pending_key = request_key
+        self.retry_wsi_request = None
+        self.retry_load_button.hide()
+        self.timer.stop()
+        self.compare.setChecked(False)
+        self.load_generation += 1
+        generation = self.load_generation
+        original, revision = self.slides[0],self.slides[0].input_revision
+        cancel = self.load_cancel = threading.Event()
+        for field,value in ((self.lower,None),(self.upper,None)):
+            blocker = C.QSignalBlocker(field)
+            field.setValue(value)
+        del blocker
+        blocker = C.QSignalBlocker(self.opacity)
+        self.opacity.setValue(defaults.get('opacity',.6))
+        del blocker
+        self.applied_opacity = self.opacity.value()
+        blocker = C.QSignalBlocker(self.show_overlay)
+        self.pane_overlays[0] = defaults.get('overlay',True)
+        self.show_overlay.setChecked(self.pane_overlays[0])
+        del blocker
+        def read(stage,progress):
+            return load_library_study(record.path,record.csv_path,self.window.mask_session,cancel,stage,progress)
+        def loaded(result):
+            self.finish_processing()
+            self.busy = False
+            self.load_cancel = None
+            self.library_pending_key = None
+            self.update_controls()
+            if (cancel.is_set() or generation != self.load_generation or self.slides[0] is not original
+                    or original.input_revision != revision):
+                result.close()
+                self.set_status('Library load cancelled or inputs changed; result discarded.')
+                return
+            mask = result.image.lease.result
+            accepted = False
+            if mask.needs_review:
+                accepted = ask(self,'warning','Generated Mask','Review Generated Mask',
+                               'The generated mask is empty or covers the entire image. Use it explicitly or cancel.',
+                               ('Use Mask','Cancel'),f'Coverage: {mask.coverage:.2%}','MASK') == 'Use Mask'
+                if not accepted:
+                    result.close()
+                    self.set_status('Generated mask was not accepted.')
+                    self.retry_load_button.show()
+                    return
+            candidate = Slide()
+            candidate.paths = {'base':record.path,'csv':record.csv_path}
+            candidate.base,candidate.mask = result.image.base,mask.pixels
+            candidate.mask_lease = result.image.lease
+            result.image.lease = None
+            candidate.mask_provenance = mask.provenance()
+            if accepted:
+                candidate.mask_provenance['review_accepted'] = True
+            original.release_mask()
+            self.slides[0] = candidate
+            self.invalidate(candidate)
+            (candidate.distance,candidate.blur,candidate.distances,candidate.labels,
+             candidate.skipped,candidate.nonoverlapping_patches) = result.reconstructed
+            self.library_request = None
+            self.display_base(True)
+            self.update_inputs()
+            self.update_controls()
+            self.set_status('Slide loaded. Enter thresholds to build the heatmap.' if self.lower.value() is None
+                            else 'Slide loaded. Rendering heatmap…')
+            self.schedule()
+            self.window.finish_library_search(self.library_search_revision)
+            if result.image.mask_generated:
+                self.window.copy_notice.notify('Mask generated')
+        self.run(read,loaded,'Queued: opening library slide',LOAD_LOG,
+                 progress=True,stages=True,pool=self.window.analysis_pool)
+        self.update_controls()
+        self.update_tab_name()
+
+    def start_wsi_load(self,pane,path,stale,explicit_mask):
+        self.pane_library_request = None
+        self.library_request = None
+        self.library_pending_key = None
+        self.load_generation += 1
+        generation = self.load_generation
+        original = self.slides[pane]
+        revision = original.input_revision if original is not None else None
+        csv_path = original.paths.get('csv') if original is not None and 'csv' not in stale else None
+        self.retry_wsi_request = (pane,path,stale,explicit_mask,original,revision)
+        self.retry_load_button.hide()
+        self.load_cancel = cancel = threading.Event()
+        def read(stage,progress):
+            if csv_path:
+                validate_mapping_csv(csv_path)
+            return load_base(path,self.window.mask_session,explicit_mask,cancel,stage,progress)
+        def loaded(result):
+            self.finish_processing()
+            self.busy = False
+            self.load_cancel = None
+            if (cancel.is_set() or generation != self.load_generation
+                    or self.slides[pane] is not original
+                    or (original is not None and original.input_revision != revision)):
+                result.close()
+                self.set_status('Loading cancelled or inputs changed; previous inputs retained.')
+                return
+            review = result.lease is not None and result.lease.result.needs_review
+            if review:
+                choice = ask(self,'warning','Generated Mask','Review Generated Mask',
+                             'The generated mask is empty or covers the entire image. '
+                             'Use it explicitly, or cancel and keep the previous inputs.',
+                             ('Use Mask','Cancel'),f'Coverage: {result.lease.result.coverage:.2%}','MASK')
+                if choice != 'Use Mask':
+                    result.close()
+                    self.set_status('Generated mask was not accepted; previous inputs retained.')
+                    return
+            self.retry_wsi_request = None
+            self.apply_input(pane,'base',path,stale,result.base,result.lease,review)
+            result.lease = None  # ownership transferred to Slide
+            if result.mask_generated:
+                self.window.copy_notice.notify('Mask generated')
+        self.run(read,loaded,'Queued: loading WSI and tissue mask',LOAD_LOG,
+                 progress=True,stages=True,pool=self.window.analysis_pool,pane=pane)
+
+    def cancel_loading(self):
+        if self.load_cancel is not None:
+            self.load_cancel.set()
+            self.cancel_load_button.setEnabled(False)
+            self.cancel_load_button.setText('Cancelling…')
+            self.processing_overlay.title.setText('Cancelling load')
+            self.processing_stage = 'Cancelling after the current image operation…'
+            self.update_processing()
+            self.set_status('Cancelling after the current image operation…')
+
+    def loading_cancelled(self):
+        self.finish_processing()
+        self.busy = False
+        self.load_cancel = None
+        self.library_pending_key = None
+        self.set_status('Loading cancelled; previous inputs retained. Select the WSI to retry.')
+        self.retry_load_button.setVisible(self.retry_wsi_request is not None or self.library_request is not None
+                                         or self.pane_library_request is not None)
+        self.update_controls()
+
+    def retry_wsi_loading(self):
+        if not self.busy and self.pane_library_request is not None:
+            pane,record,defaults,original,revision = self.pane_library_request
+            if (self.comparing() and not self.pane_has_image(pane) and self.slides[pane] is original
+                    and (original is None or original.input_revision == revision)):
+                self.start_pane_library_load(pane,record,defaults)
+            else:
+                self.pane_library_request = None
+                self.retry_load_button.hide()
+                self.set_status('Inputs changed. Choose the slide again.')
+            return
+        if not self.busy and self.library_request is not None:
+            if self.can_import_in_place():
+                self.start_library_load(*self.library_request)
+            else:
+                self.library_request = None
+                self.retry_load_button.hide()
+                self.set_status('Inputs changed. Search for the WSI again.')
+            return
+        if self.busy or self.retry_wsi_request is None:
+            return
+        pane,path,stale,mask,original,revision = self.retry_wsi_request
+        if (self.slides[pane] is not original
+                or (original is not None and original.input_revision != revision)):
+            self.retry_load_button.hide()
+            self.retry_wsi_request = None
+            self.set_status('Inputs changed. Select the WSI again to load it.')
+            return
+        self.start_wsi_load(pane,path,stale,mask)
+
+    def release_inputs(self):
+        self.pane_library_request = None
+        self.retry_wsi_request = None
+        self.library_request = None
+        self.library_pending_key = None
+        for slide in {s for s in self.slides if s is not None}:
+            slide.release_mask()
+
+    def show_stage(self,text):
+        if self.load_cancel is not None and self.load_cancel.is_set():
+            return
+        self.processing_stage = text
+        self.update_processing()
+
     def update_processing(self):
-        elapsed = self.processing_clock.elapsed()/1000
+        elapsed = self.processing_clock.elapsed()/1000 if self.processing_clock.isValid() else 0.
         if self.processing_fraction is None:
-            self.processing_label.setText(f'{self.processing_stage} — {elapsed:.1f} s elapsed')
+            text = f'{self.processing_stage} — {elapsed:.1f} s elapsed'
         else:
-            self.processing_label.setText(f'{self.processing_stage} — {self.processing_fraction:.0%} · {elapsed:.1f} s')
+            text = f'{self.processing_stage} — {self.processing_fraction:.0%} · {elapsed:.1f} s'
+        self.processing_overlay.update_text(text)
 
     def show_progress(self,fraction):
         self.processing_fraction = fraction
@@ -1416,29 +2107,42 @@ class WsiTab(W.QWidget):
 
     def finish_processing(self):
         self.processing_timer.stop()
-        self.processing_label.hide()
-        self.processing_bar.hide()
+        self.processing_overlay.end()
+        self.cancel_load_button.setEnabled(True)
 
-    def run(self,function,callback,stage,log,progress=False):
+    def run(self,function,callback,stage,log,progress=False,stages=False,pool=None,pane=None,show_loading=True):
         """Run function in the background. With progress=True the bar shows the
         real fraction done; otherwise it shows ongoing activity."""
         self.busy = True
+        selected = self.pane_loading_overlays[pane] if pane is not None and self.comparing() else self.loading_overlay
+        for overlay in (self.loading_overlay,*self.pane_loading_overlays):
+            if not show_loading:
+                overlay.dismiss()
+            elif overlay is not selected:
+                overlay.end()
+        self.processing_overlay = selected
+        self.processing_label,self.processing_bar = selected.label,selected.bar
+        self.cancel_load_button = selected.cancel_button
         self.processing_stage = stage
         self.processing_fraction = 0. if progress else None
         self.processing_bar.setRange(0,100 if progress else 0)
         self.processing_bar.setValue(0)
         self.processing_clock.start()
         self.update_processing()
-        self.processing_label.show()
-        self.processing_bar.show()
-        self.processing_timer.start()
+        if show_loading:
+            selected.begin(cancellable=self.load_cancel is not None)
+            self.processing_timer.start()
+        else:
+            self.processing_timer.stop()
         self.job_log = log
         # Keep a reference so the job's signals stay alive until it finishes.
-        self.job = Job(function,progress)
-        self.job.signals.done.connect(callback)
-        self.job.signals.error.connect(self.job_failed)
-        self.job.signals.progress.connect(self.show_progress)
-        C.QThreadPool.globalInstance().start(self.job)
+        self.job = Job(function,progress,stages)
+        self.job.signals.done.connect(callback,C.Qt.QueuedConnection)
+        self.job.signals.error.connect(self.job_failed,C.Qt.QueuedConnection)
+        self.job.signals.progress.connect(self.show_progress,C.Qt.QueuedConnection)
+        self.job.signals.stage.connect(self.show_stage,C.Qt.QueuedConnection)
+        self.job.signals.cancelled.connect(self.loading_cancelled,C.Qt.QueuedConnection)
+        (pool or C.QThreadPool.globalInstance()).start(self.job)
 
     def job_failed(self,message,details):
         self.error(message,details,self.job_log)
@@ -1446,10 +2150,17 @@ class WsiTab(W.QWidget):
     def error(self,message,details=None,log=LOG):
         """Log the error with its details, then show it to the user."""
         log.error(message + ('\n'+details.rstrip() if details else ''))
+        loading_wsi = self.load_cancel is not None
         self.busy = False
+        self.load_cancel = None
+        self.library_pending_key = None
         self.immediate_preview_pending = False
         self.build_queue = []
         self.finish_processing()
+        self.retry_load_button.setVisible(loading_wsi and (self.retry_wsi_request is not None
+                                                        or self.library_request is not None
+                                                        or self.pane_library_request is not None))
+        self.update_controls()
         summary = message.split('\n\n',1)[0]
         self.set_status(summary,message)
         importing,self.importing = self.importing,None
@@ -1472,7 +2183,7 @@ class WsiTab(W.QWidget):
                 if candidate.complete() and candidate not in shown:
                     shown.append(candidate)
             if not shown:
-                self.set_status('Load all three inputs first.')
+                self.set_status('Search the slide library, or load an image, mask and CSV using Manual Inputs.')
                 return
             targets = [candidate for candidate in shown if candidate.distance is None] or shown
         else:
@@ -1485,7 +2196,8 @@ class WsiTab(W.QWidget):
         self.drop_overlays(slide)
         self.update_controls()
         try:
-            validate_slide_names(slide.paths)
+            validate_slide_names({k:v for k,v in slide.paths.items()
+                                  if k != 'mask' or slide.mask_provenance is None})
         except ValueError as exc:
             self.error(str(exc),log=BUILD_LOG)
             return
@@ -1508,7 +2220,10 @@ class WsiTab(W.QWidget):
             progress(1.)
             return distance,blur,distances,labels,skipped,nonoverlapping
         BUILD_LOG.info('Reconstructing distance map%s\n%s',side,path)
-        self.run(reconstruct_with_qc,self.built,'Reconstructing distance map'+side,BUILD_LOG,progress=True)
+        self.run(reconstruct_with_qc,self.built,'Reconstructing distance map'+side,BUILD_LOG,
+                 progress=True,pool=self.window.analysis_pool,
+                 pane=(0 if slide is self.slides[0] else 1)
+                 if self.comparing() and self.slides[0] is not self.slides[1] else None)
 
     def built(self,result):
         self.finish_processing()
@@ -1545,20 +2260,16 @@ class WsiTab(W.QWidget):
             if slide.distance is None:
                 continue   # the right WSI is still waiting for its inputs or build
             lower,upper = (field.value() for field in self.threshold_fields(pane))
-            if lower is None or upper is None:
-                if pane == 0:
-                    self.set_status('Enter the lower and upper thresholds' + self.where(pane) + '.')
-                    self.composite = None
-                    return
-                continue   # its image shows that thresholds are missing
-            if upper < lower:
-                self.set_status('The upper threshold must be at least the lower threshold' + self.where(pane) + '.')
+            if lower is None or upper is None or upper < lower:
                 if pane == 0:
                     self.composite = None
-                    return
-                continue
+                continue  # A valid other pane may still render independently.
             panes.append((pane,slide,lower,upper))
         if not panes:
+            problem = self.threshold_problem()
+            if problem:
+                self.set_status(problem)
+                self.threshold_status_active = True
             return
         rev = self.revision
         opacity = self.opacity.value()
@@ -1598,7 +2309,10 @@ class WsiTab(W.QWidget):
                 images[pane] = (array,key)
             return rev,images
         stage = 'Rendering comparison heatmaps' if renders == 2 else 'Rendering heatmap'
-        self.run(render_settings,self.rendered,stage,RENDER_LOG,progress=True)
+        changed_panes = [pane for pane,key,inputs,_ in work if inputs is not None and not reuses_left(pane,key)]
+        self.run(render_settings,self.rendered,stage,RENDER_LOG,progress=True,
+                 show_loading=False,
+                 pane=changed_panes[0] if len(changed_panes) == 1 and self.comparing() else None)
 
     def anomaly_percentage(self,lower,upper,slide=None):
         slide = slide or self.slides[0]
@@ -1633,6 +2347,8 @@ class WsiTab(W.QWidget):
             if slide.distances is None:
                 return 'N/A'
             lower,upper = (field.value() for field in self.threshold_fields(pane))
+            if lower is None or upper is None or upper < lower:
+                return '—'
             value = self.anomaly_percentage(lower,upper,slide)
             return f'{value:.2f}%' if value is not None else 'N/A'
         panes = (0,1) if self.comparing() and self.slides[1] is not None else (0,)
@@ -1654,6 +2370,10 @@ class WsiTab(W.QWidget):
                 + row('Anomaly',[value for _,value,_ in columns])
                 + row('Patches',[value for _,_,value in columns])
                 + '</table>')
+        problem = self.threshold_problem()
+        if problem:
+            html += '<p>'+escape(problem)+'</p>'
+        self.threshold_status_active = bool(problem)
         self.status.setTextFormat(C.Qt.RichText)
         self.status.setText(html)
         self.status.setToolTip(self.results_tooltip())
@@ -1674,12 +2394,17 @@ class WsiTab(W.QWidget):
             return
         if 0 in images:
             self.overlay_composite,self.cache_key_a = images[0]
-            self.view.cache_overlay(self.overlay_composite,self.show_overlay.isChecked())
+            self.view.cache_overlay(self.overlay_composite,self.pane_overlays[0])
         elif self.overlay_composite is not None:
             self.overlay_composite = None
             self.cache_key_a = None
             self.view.clear_overlay()
         self.overlay_revision = rev
+        chosen = 1 if self.comparing() and self.active_view is self.view_b else 0
+        if chosen in images:
+            key = images[chosen][1]
+            self.window.last_search_defaults = dict(lower=key[-3],upper=key[-2],opacity=key[-1],
+                                                   overlay=self.show_overlay.isChecked())
         if 1 in images:
             self.overlay_b,self.cache_key_b = images[1]
             self.show_overlay_b()
@@ -1688,7 +2413,7 @@ class WsiTab(W.QWidget):
             self.overlay_b = None
             self.cache_key_b = None
             self.view_b.clear_overlay()
-        self.composite = self.overlay_composite if self.show_overlay.isChecked() else self.base
+        self.composite = self.overlay_composite if self.pane_overlays[0] else self.base
         self.update_results()
         self.update_controls()
         if self.importing and self.import_ready():
@@ -1702,15 +2427,14 @@ class WsiTab(W.QWidget):
         right = self.comparing() and self.right_has_image()
         current = self.overlay_revision == self.revision
         if (self.busy or self.timer.isActive() or not (left or right)
-                or (left and (self.composite is None or (self.show_overlay.isChecked() and not current)))
+                or (left and (self.composite is None or (self.pane_overlays[0] and not current)))
                 or (right and (self.overlay_b is None or not current))):
             self.set_status('Wait for a valid heatmap preview before saving.')
             return
-        overlay = self.show_overlay.isChecked()
         panes = [(self.slides[0],self.lower.value(),self.upper.value(),self.composite)] if left else []
         if right:
             lower,upper = (field.value() for field in self.threshold_fields(1))
-            panes.append((self.slides[1],lower,upper,self.overlay_b if overlay else self.slides[1].base))
+            panes.append((self.slides[1],lower,upper,self.overlay_b if self.pane_overlays[1] else self.slides[1].base))
         settings = [(lower,upper) for _,lower,upper,_ in panes]
         names = []
         for slide,*_ in panes:
@@ -1728,8 +2452,8 @@ class WsiTab(W.QWidget):
             # An existing file is never replaced: the new one becomes name_1, name_2, ...
             target = unique_path(chosen)
             output = captioned([(image,slide.name() or 'Visualization',
-                                 f'Lower threshold {lower:g}  ·  Upper threshold {upper:g}' if overlay else None)
-                                for slide,lower,upper,image in panes])
+                                 f'Lower threshold {lower:g}  ·  Upper threshold {upper:g}' if self.pane_overlays[pane] else None)
+                                for pane,(slide,lower,upper,image) in zip(([0] if left else [])+([1] if right else []),panes)])
             save_visualization(str(target),output)
             remember_save_folder(target.parent)
             used = [f'LT {lower:g} · UT {upper:g}' for lower,upper in settings]
@@ -1875,7 +2599,7 @@ class WsiTabBar(W.QTabBar):
     A click only switches tabs. The copy button stays on the current loaded tab
     and appears on hovered loaded tabs. The close button stays on the current tab and
     fades in on hovered inactive tabs.
-    Right-click offers copying and closing.
+    Right-click offers copying, duplication and closing.
     """
     IMPORT_SPACE = 22    # room for the imported icon before the name
     COMPARE_SPACE = 23   # room for the Compare icon before the name
@@ -1908,6 +2632,12 @@ class WsiTabBar(W.QTabBar):
         layout.addWidget(close)
         self.setTabButton(index,W.QTabBar.RightSide,slot)
         self.update_buttons()
+
+    def tabLayoutChange(self):
+        super().tabLayoutChange()
+        window = getattr(self,'window',None)
+        if window is not None and hasattr(window,'position_new_tab_button'):
+            C.QTimer.singleShot(0,window,window.position_new_tab_button)
 
     @staticmethod
     def tab_button(parent,name,tip,icon,kind=W.QToolButton):
@@ -1967,6 +2697,9 @@ class WsiTabBar(W.QTabBar):
         items = [
             ('Copy WSI Name',lambda:self.window.copy_tab_name(index()),tab.wsi_name() is not None),
             ('Copy File Paths',lambda:self.window.copy_tab_paths(index()),bool(tab.input_lines())),
+            None,
+            ('Duplicate Tab',lambda:self.window.duplicate_tab(index()),
+             not tab.busy and not tab.importing and not tab.sidebar_transition),
             None,
             ('Close Tab',lambda:self.window.close_tab(index()),not tab.busy),
             ('Close Other Tabs',lambda:self.window.close_other_tabs(tab),self.count() > 1),

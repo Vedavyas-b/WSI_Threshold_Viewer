@@ -1,0 +1,3 @@
+# Optional direct-WSI source preview dependencies. Base requirements unchanged.
+openslide-python==1.4.7
+openslide-bin==4.0.1.2

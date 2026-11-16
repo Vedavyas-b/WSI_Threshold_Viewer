@@ -8,41 +8,155 @@ They describe expected behavior rather than a log of past test runs.
 ## Automated tests
 
 The test suite lives in `tests/`, which is kept locally and is not part of the
-repository. Run it on Windows from the project root:
+repository; it must be present locally to run these commands. Run them on
+Windows from the project root. The WSI and mask groups need the optional
+dependencies:
+`.venv\Scripts\python.exe -m pip install -r requirements-wsi.txt -r requirements-masks.txt`.
+
+Set `WSI_TEST_HIDE=1` to run the windows off screen. The tests never start a real
+render from their small sample heatmaps and never wait for a click. They use
+synthetic arrays, temporary TXT/CSV/PNG files and mocked OpenSlide readers; no
+real slide or company dataset is read.
+
+### Core application
 
 ```powershell
-.venv\Scripts\python.exe -m unittest tests.test_zoom_fit tests.test_controls tests.test_logging_export tests.test_shared_views -v
+.venv\Scripts\python.exe -m unittest tests.test_zoom_fit tests.test_controls tests.test_logging_export tests.test_shared_views tests.test_duplicate_tab -v
 ```
 
 | Module | Covers |
 | --- | --- |
-| `test_zoom_fit` | Default window size, Fit, typed zoom and Compare views sharing the fit |
-| `test_controls` | Build Heatmap availability, shortcuts, tabs, Compare, saving PNGs, captions, the sidebar and dialogs |
+| `test_zoom_fit` | Default window size, Fit, typed zoom, heatmap navigation and Compare navigation (`HeatmapNavigation`, `CompareNavigation`) |
+| `test_controls` | Build Heatmap availability, shortcuts, tabs, Compare sides, saving PNGs, captions, the sidebar and dialogs |
 | `test_logging_export` | Log files, crash logging, progress reporting and the settings CSV |
 | `test_shared_views` | Share paths across drive letters, the `.wsiview` format and its checks, export and open round trips, the imported tab, missing and damaged files, handing files to the running app |
+| `test_duplicate_tab` | Duplication from an inactive tab, adjacent placement, cache reuse without reconstruction, independent input replacement, preserved settings/navigation/sidebar, same- and different-WSI Compare, a hidden right pane, empty tabs, busy/import guards, duplicates of imported views |
 
-Set `WSI_TEST_HIDE=1` to run the windows off screen. The tests never start a real
-render from their small sample heatmaps and never wait for a click.
-
-For focused drag and wheel-pan timing, run
-`.venv\Scripts\python.exe -m unittest tests.test_navigation_performance -v`.
-Keep its windows visible and unobscured. It compares full and minimal viewport
-updates on synthetic 3000 × 2000 heatmaps at 125% zoom, in Single and linked
-Compare. After a warm-up it reports input-processing median/p95/max, paint-handler
-timing, and repaint counts. Timings include Qt event processing, not display
-presentation or compositor latency; they are advisory rather than hardware-dependent
-pass limits. Test windows alone change update modes; the app's settings stay as-is.
-
-Image navigation uses full viewport updates, smooth pixmap scaling,
-and cached heatmaps. Showing or dismissing a centred notice keeps the same
-update mode. Check these behaviors
-with `python -m unittest tests.test_zoom_fit.HeatmapNavigation -v`.
-
-To look at every warning and notice dialog one after another, run:
+### Sidebar and navigation
 
 ```powershell
-.venv\Scripts\python.exe tests\show_dialogs.py
+.venv\Scripts\python.exe -m unittest tests.test_sidebar_drawer tests.test_sidebar_scroll tests.test_zoom_fit.HeatmapNavigation tests.test_zoom_fit.CompareNavigation -v
 ```
+
+| Module | Covers |
+| --- | --- |
+| `test_sidebar_drawer` | Ctrl+B and the arrow handle, fixed control sizes during the slide, rapid reversal, Fit and manual zoom/pan, linked and independent Compare, cached heatmap identity, per-tab state, no modified mark; Keyboard Help fits without scrolling on a large screen and scrolls on smaller ones |
+| `test_sidebar_scroll` | The 5 px inset hover scrollbar, overflow-only visibility, stable card and viewport geometry, content-only scrolling, hidden WSI view scrollbars with preserved navigation ranges |
+
+`CompareNavigation` also checks that repeated Compare off/on toggles preserve
+both centres and zoom levels, that linked views follow pans made in Single mode,
+and that different WSIs keep independent positions.
+
+### Direct WSI reading and detail tiles
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_wsi_sources tests.test_wsi_tiles -v
+```
+
+| Module | Covers |
+| --- | --- |
+| `test_wsi_sources` | Analysis-level selection and geometry checks with fake OpenSlide objects, both input orders, rejected mismatched masks and unsupported levels, inputs kept after a failed replacement |
+| `test_wsi_tiles` | Bounded geometry, resolution selection including display scaling and reduction between levels, overlap, the separate overlay layer, unchanged RGB exports, stale results, hidden panes, linked Compare and cache sharing; read recovery (one retry with a fresh handle, no duplicate reads, cancellation during backoff, one shared handle per shown WSI, replacing a broken handle, pausing only failed tiles, at most three failed jobs per tile); retained detail during zoom and the shared 64-item limit |
+
+### Automatic masks, WSI loading and generated views
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_tissue_masks tests.test_automatic_masks tests.test_generated_views tests.test_loading_progress tests.test_workspace_loading -v
+```
+
+| Module | Covers |
+| --- | --- |
+| `test_tissue_masks` | The legacy Case B algorithm, binary masks and pixel hashes, provenance, source/grid/dependency identity, cancellation, bounded session reuse and concurrent requests. Legacy scikit-image deprecation and integer-label warnings are expected. |
+| `test_automatic_masks` | Both input orders, manual overrides, failure/retry and cancellation preserving existing inputs, stale results, generated-mask review, Compare and duplicate lease ownership |
+| `test_generated_views` | Portable single and Compare mask assets, corruption, missing assets, atomic schema-2 publication, schema-1 compatibility, per-pane overlay visibility round trips |
+| `test_loading_progress` | Determinate progress signals, monotonic completed steps, cached masks, failure before completion, library reconstruction progress, simultaneous stage and fraction signals |
+| `test_workspace_loading` | The loading card's visibility without sidebar scrolling, centred and pane-scoped layout, real progress, cancel/error cleanup, resize, unchanged pixels and transforms, no opacity effect on WSI views, fades between phases, no flash after fast completion |
+
+These checks do not measure real-slide memory or timing.
+
+### Slide library and search
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_slide_library tests.test_library_workflow tests.test_library_indicators tests.test_library_focus tests.test_search_suggestions tests.test_mapping_issues_dialog tests.test_button_focus -v
+```
+
+| Module | Covers |
+| --- | --- |
+| `test_slide_library` | TXT parsing, filename coverage, missing and ambiguous mappings, duplicate slide names, ranking |
+| `test_library_workflow` | Session reset, mirrored sidebar controls, coalesced stale reloads, search keyboard/focus/animation, no file access per query, 10k-name timing (advisory), request and default snapshots, tab reuse and focus, manual overrides, cancellation/retry, CSV checks before expensive work |
+| `test_library_indicators` | Mapping folder accepted before any list, search disabled until the TXT, filename matching after the TXT, the change from loaded-folder success to a coverage warning |
+| `test_library_focus` | Focus returning to the current image after choosing or cancelling a selector |
+| `test_search_suggestions` | Found/missing/ambiguous statuses, aligned right-hand labels, matching search and popup widths, narrow-field elision, full-name tooltips |
+| `test_mapping_issues_dialog` | Light palette, wrapped and selectable issue rows, no horizontal scroll, screen bounds, clearing the View Missing launcher on dismissal |
+| `test_button_focus` | Mouse versus keyboard focus on push and tool buttons, plain-area and other-button clicks, popup focus restoration, unaffected text entry |
+
+### Compare inputs and pane cards
+
+```powershell
+.venv\Scripts\python.exe -m unittest tests.test_compare_inputs tests.test_compare_library tests.test_input_pickers -v
+```
+
+| Module | Covers |
+| --- | --- |
+| `test_compare_inputs` | Open Tabs eligibility (Single-mode only), independent reuse without source reads, stale selections, per-pane zoom and overlay with switch animation, one CSV control in each Manual Inputs, selected-pane replacement and ticks, missing-chip labels, threshold messages naming one or both sides, rendering a valid side while the other waits, threshold-gated zoom |
+| `test_compare_library` | The pane card's sections and setup guidance, every match listed and scrolling, missing CSV refusal, keyboard selection, Escape and ambiguity, loading left or right without a new tab, preserved other-side inputs/zoom/thresholds/opacity/overlay, stale results, mask review rejection, cancellation/retry with the original CSV, shared threshold edits, the independent top search and its Ctrl+F |
+| `test_input_pickers` | Raster-only Manual Inputs wording and filters, rejecting a typed WSI path, inputs unchanged on rejection, no direct WSI controls, indicator and replacement chips, retained shared-view WSI support |
+
+### Performance and tracing tools
+
+- `.venv\Scripts\python.exe -m unittest tests.test_navigation_performance -v`
+  compares full and minimal viewport updates on synthetic 3000 × 2000 heatmaps
+  at 125% zoom, in Single and linked Compare. Keep its windows visible and
+  unobscured. After a warm-up it reports input-processing median/p95/max,
+  paint-handler timing and repaint counts. Timings include Qt event processing,
+  not display presentation, and are advisory rather than pass limits.
+- `.venv\Scripts\python.exe tests\trace_pan.py` traces a manual WSI pan: load a
+  WSI, wait for detail at 200–400%, then drag with the overlay off and on. It
+  watches the SlideView paint path but does not time native opens or tile
+  decodes. Note zoom, display scaling, viewport and memory; synthetic pan timings
+  are not a WSI benchmark.
+- `.venv\Scripts\python.exe tests\show_dialogs.py` shows every warning and notice
+  dialog one after another.
+
+`test_memory_monitor` covers the memory recorder's report calculations, not the
+app.
+
+## Manual checks with real slides
+
+Run these on Windows with real data. Measure memory and shared-drive
+responsiveness separately before drawing performance conclusions.
+
+**Slide library.** Select a TXT with SVS and NDPI paths, then a mapping folder
+missing some CSVs. Check the coverage count and **View Missing**; unique,
+ambiguous and missing-CSV searches; Ctrl+F, arrows, mouse and Escape; layout at a
+screen edge and at 125% and 150% display scaling. Open two slides, change the
+library while a slide is loading, cancel and retry, then close and restart the
+app and confirm the library selections are empty.
+
+**Automatic masks.** Open a slide through the library. Check the **Generated
+Mask** labels, stage progress, the threshold prompt and normal results. Try
+Cancel/Retry, replacing the mask manually, Duplicate Tab and both Compare sides.
+Export a view, copy it with its assets folder to another location and reopen it;
+check that a missing or changed mask is refused or located, never regenerated.
+
+**WSI detail.** Zoom a WSI to 200–400% with the overlay hidden, wait for detail
+and pan, then show the overlay and vary opacity. Compare with the PNG at the same
+analysis zoom: boundaries stay attached, percentages and patch counts do not
+change, and sidebar and Compare toggles keep focus. PNG exports stay at analysis
+resolution.
+
+**Compare cards.** In an empty tab, turn on Compare and search from each side
+with a short query; check that every match is listed and scrolls, that the
+floating list does not move the controls below, and that **Use Slide from Tab**
+and **Manual Inputs** work. Shrink the window and check the card still fits.
+
+**Duplicate Tab.** Right-click a loaded tab, duplicate it and replace the mask,
+CSV and base image in separate copies; the originals keep their inputs and
+heatmaps. Duplicate a Compare tab with different thresholds and a panned image;
+the copy starts at the same view with no suffix or import/modified mark.
+
+**Sidebar drawer.** Open and close the drawer repeatedly, locally and over Remote
+Desktop. Automated timings do not measure remote display delivery.
 
 ## Review checks
 
@@ -63,7 +177,7 @@ Load a matching base image, tissue mask and mapping CSV, then check:
 | Clear the left side in Compare with another WSI on the right | **Use the Same WSI as Right** appears; clicking it keeps the right's thresholds and heatmap |
 | Compare two WSIs with long names | The tab reads like `11a639ce…160216 vs 6e3c923e…143918`; the tooltip lists both full names |
 | Close the app while a WSI is processing | A **Please Wait** notice; the app stays open |
-| Export ▾ → This View…, then open it with **Open View…** | A new tab with the arrow-into-tray mark, the same thresholds, opacity, overlay and zoom |
+| **Menu ▾ → Export → This View…**, then open it with **Menu ▾ → Open Saved View…** | A new tab with the arrow-into-tray mark, the same thresholds, opacity, overlay and zoom |
 | Open a shared view with an empty current tab | Reuses that tab; creates one if all tabs were closed |
 | Open a shared view with partial inputs or a hidden right WSI | Opens a new tab and preserves the existing inputs |
 | Open that view after changing a threshold in its source tab | Unaffected: the file holds the exported settings |
@@ -75,7 +189,8 @@ On a Windows computer, with the built installer:
 
 1. Install it. Setup needs no administrator rights and offers a desktop shortcut.
 2. Open the app from the Start menu. **About** shows the stable version and no
-   version tag appears beside the title; **Refresh Preview** is absent.
+   version tag appears beside the title; **Refresh Preview** is absent from
+   **Menu ▾**.
 3. Load a sample WSI, build a heatmap, save a PNG and export the settings CSV.
 4. Open **About → Open Log Folder**: `wsi_viewer.log` lists those steps.
 5. Export a view, then double-click the `.wsiview` file: it opens in a new tab. With
@@ -89,10 +204,36 @@ On a Windows computer, with the built installer:
 
 ## Known limits
 
-- Raw SVS slides are not read; use a PNG, JPEG or TIFF base image.
+- Direct SVS/NDPI reading and automatic masks require the optional OpenSlide,
+  SciPy and scikit-image dependencies and the supported analysis geometry; other
+  inputs use a PNG, JPEG or TIFF base image. Bundling these dependencies, and
+  their licence notices, in the installer has not yet been validated.
+- Generated masks closely match, but are not identical to, reference masks.
 - The WSI name check compares filenames, not image contents, and matching
   dimensions do not prove two files belong to one slide.
 - A CSV alone cannot establish its coordinate scale; the fixed mapping settings
   (patch 224, stride 112, magnifications 40 and 2.5) are assumed.
 - Large slides can use a lot of memory, especially with several tabs open.
-- Settings are kept only while tabs are open; nothing is restored after restart.
+  Memory while loading a WSI and generating its mask has not yet been measured.
+- Open tabs and library TXT/folder selections are session-only. User name and
+  last export folders keep their per-user preferences.
+
+## Windows memory recording
+
+The memory recorder is a local developer tool under the ignored `tests/`
+directory; it is not included in a fresh checkout. When that tool is available,
+run `.\.venv\Scripts\python.exe -B tests\trace_memory.py` from the project
+folder. A separate recorder samples a dedicated viewer process every 200ms,
+including during loading/rendering. Type checkpoint labels in the terminal.
+Close the viewer normally to save the final summary. No inputs open automatically.
+Reports stay under the ignored tests/memory_reports directory. For repeatable
+sessions, mark the empty baseline, loaded inputs, completed heatmap, first and
+repeated pans, same-slide and different-slide Compare, and closed tabs after a
+15-second wait. Repeat comparable load/build/close cycles five times, then
+compare against the PNG workflow in a fresh process. Check for a stable plateau
+rather than requiring memory to return exactly to baseline: caches and native
+allocators may retain memory. Process peaks cover brief spikes between samples;
+sampled private-memory maxima and system minima can miss very short changes.
+The report includes working set, private/committed bytes, process lifetime peaks,
+system memory headroom and named checkpoints. It measures the remote app process
+when run over Remote Desktop; other users can affect system-wide headroom.

@@ -270,6 +270,89 @@ class ErrorDialog(MessageDialog):
                          details or None,'FILES TO CHECK' if mismatch else details_heading)
 
 
+class MissingMappingsDialog(W.QDialog):
+    """Readable, wrapped mapping issues in the same light card style as the app."""
+    def __init__(self,parent,missing,ambiguous):
+        super().__init__(parent)
+        self.setObjectName('mappingIssuesDialog')
+        self.setWindowTitle('Mapping Issues')
+        self.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
+        layout = W.QVBoxLayout(self)
+        layout.setContentsMargins(24,20,24,20)
+        layout.setSpacing(14)
+        title = W.QLabel('Mapping Issues')
+        title.setObjectName('mappingIssuesTitle')
+        layout.addWidget(title)
+        summary = W.QLabel(f'{len(missing):,} missing · {len(ambiguous):,} ambiguous')
+        summary.setObjectName('mappingIssuesSummary')
+        layout.addWidget(summary)
+        message = W.QLabel('These slides need one matching CSV in the selected mapping folder.')
+        message.setObjectName('mappingIssuesHint')
+        message.setWordWrap(True)
+        layout.addWidget(message)
+        self.issues_scroll = W.QScrollArea()
+        self.issues_scroll.setObjectName('mappingIssuesScroll')
+        self.issues_scroll.setWidgetResizable(True)
+        self.issues_scroll.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
+        content = W.QWidget()
+        content.setObjectName('mappingIssuesContent')
+        rows = W.QVBoxLayout(content)
+        rows.setContentsMargins(0,0,6,0)
+        rows.setSpacing(10)
+        for slide in (*missing,*ambiguous):
+            card = W.QFrame()
+            card.setObjectName('mappingIssueCard')
+            column = W.QVBoxLayout(card)
+            column.setContentsMargins(12,10,12,10)
+            column.setSpacing(6)
+            heading = W.QHBoxLayout()
+            heading.setSpacing(12)
+            name = W.QLabel(slide.name)
+            name.setObjectName('mappingIssueName')
+            name.setTextFormat(C.Qt.PlainText)
+            name.setWordWrap(True)
+            name.setMinimumWidth(0)
+            name.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
+            name.setTextInteractionFlags(C.Qt.TextSelectableByMouse)
+            heading.addWidget(name,1)
+            status = W.QLabel(slide.mapping_status)
+            status.setObjectName('mappingIssueStatus')
+            heading.addWidget(status,0,C.Qt.AlignTop)
+            column.addLayout(heading)
+            path = W.QLabel(slide.path)
+            path.setObjectName('mappingIssuePath')
+            path.setTextFormat(C.Qt.PlainText)
+            path.setWordWrap(True)
+            path.setMinimumWidth(0)
+            path.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
+            path.setTextInteractionFlags(C.Qt.TextSelectableByMouse)
+            path.setToolTip(slide.path)
+            column.addWidget(path)
+            rows.addWidget(card)
+        rows.addStretch()
+        self.issues_scroll.setWidget(content)
+        layout.addWidget(self.issues_scroll,1)
+        footer = W.QHBoxLayout()
+        footer.setSpacing(16)
+        hint = W.QLabel('Update the mapping folder, then select Reload Library.')
+        hint.setObjectName('mappingIssuesHint')
+        hint.setWordWrap(True)
+        footer.addWidget(hint,1)
+        self.close_button = W.QPushButton('Close')
+        self.close_button.setMinimumSize(88,36)
+        self.close_button.setDefault(True)
+        self.close_button.clicked.connect(self.reject)
+        footer.addWidget(self.close_button,0,C.Qt.AlignBottom)
+        layout.addLayout(footer)
+        screen = parent.screen() if parent is not None else W.QApplication.primaryScreen()
+        area = screen.availableGeometry() if screen is not None else C.QRect(0,0,1024,768)
+        width = max(1,min(780,area.width()-48))
+        height = max(1,min(200+95*min(len(missing)+len(ambiguous),5),680,area.height()-64))
+        self.setMinimumSize(min(520,width),min(320,height))
+        self.resize(width,height)
+        open_without_button_focus(self)
+
+
 class KeyboardHelpDialog(W.QDialog):
     """dev=True adds the Dev Preview section."""
     def __init__(self,parent,dev=False):
@@ -278,7 +361,7 @@ class KeyboardHelpDialog(W.QDialog):
         self.setWindowTitle('Keyboard Help')
         self.setWindowFlag(C.Qt.WindowContextHelpButtonHint,False)
         self.setMinimumWidth(720)
-        self.resize(880,490)
+        self.resize(1120,680)
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(24,20,24,20)
         layout.setSpacing(10)
@@ -310,7 +393,7 @@ class KeyboardHelpDialog(W.QDialog):
             ('Heatmap',[
                 ('L / Shift+L','Lower threshold: decrease / increase by 1'),
                 ('U / Shift+U','Upper threshold: decrease / increase by 1'),
-                ('H','Show / hide overlay'),
+                ('H','Show / hide selected image overlay'),
                 ('C','Turn Compare on / off'),
                 ('Shift+< / Shift+>','Overlay opacity: decrease / increase by 5 percentage points'),
             ]),
@@ -319,6 +402,7 @@ class KeyboardHelpDialog(W.QDialog):
                 ('Ctrl+S','Save visualization as PNG'),
                 ('Ctrl+E','Export this view as a .wsiview file'),
                 ('Ctrl+O','Open a shared view'),
+                ('Ctrl+B','Show / hide sidebar'),
             ]),
             ('Image Navigation',[
                 ('Ctrl+Scroll','Zoom in / out'),
@@ -367,7 +451,7 @@ class KeyboardHelpDialog(W.QDialog):
         screen = self.screen()
         if screen:
             available = screen.availableGeometry()
-            self.setMinimumWidth(min(720,available.width()-80))
+            self.setMinimumWidth(min(900,max(320,available.width()-80)))
             self.resize(min(self.width(),available.width()-80),min(self.height(),available.height()-80))
         open_without_button_focus(self)
 

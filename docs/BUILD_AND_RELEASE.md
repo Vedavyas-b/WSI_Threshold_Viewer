@@ -91,6 +91,13 @@ Semantic Versioning:
 | Backward-compatible new functionality | `1.2.0` → `1.3.0` |
 | Major or incompatible change | `1.x.x` → `2.0.0` |
 
+When a batch of dev commits warrants a version bump, finish the batch with a
+`chore: version X.Y.Z-dev.N` commit updating `APP_VERSION`, then create the
+annotated `vX.Y.Z-dev.N` tag on that latest commit. Behaviour changes warrant a
+new dev version; documentation-only changes normally do not. Keep the installer
+release values unchanged until preparing a Windows release, and push only when
+requested.
+
 Publisher is **Vedavyas**. Keep the permanent installer AppId unchanged:
 
 ```text

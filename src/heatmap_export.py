@@ -41,14 +41,17 @@ def unique_path(path):
     return candidate
 
 
-def settings_row(paths,setting,lower,upper,opacity,anomaly=None,patches=None,exported_by='',exported_at=''):
+def settings_row(paths,setting,lower,upper,opacity,anomaly=None,patches=None,exported_by='',exported_at='',mask_provenance=None):
     """One row of the settings CSV: a WSI's inputs, one threshold setting, its results
     (anomaly percentage and non-overlapping patches) and who exported it when."""
-    return dict(base=paths['base'],mask=paths['mask'],mapping=paths['csv'],setting=setting,
+    return dict(base=paths['base'],mask=paths.get('mask',''),mapping=paths['csv'],setting=setting,
                 LT=lower,UT=upper,anomaly_percent='' if anomaly is None else round(float(anomaly),4),
                 nonoverlapping_patches='' if patches is None else patches,
                 cutoff=ANOMALY_CUTOFF,opacity=opacity,**MAPPING_PARAMETERS,
-                exported_by=exported_by,exported_at=exported_at)
+                exported_by=exported_by,exported_at=exported_at,
+                mask_origin='generated' if mask_provenance else 'file',
+                mask_profile=mask_provenance.get('profile','') if mask_provenance else '',
+                mask_pixel_hash=mask_provenance.get('pixel_hash','') if mask_provenance else '')
 
 
 def write_settings_csv(path,rows):

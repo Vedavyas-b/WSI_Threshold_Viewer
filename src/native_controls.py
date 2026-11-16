@@ -2,11 +2,50 @@
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 
+class MenuClosingFade(W.QWidget):
+    """Noninteractive snapshot: let the native menu release focus immediately."""
+    def __init__(self,parent):
+        super().__init__(parent,C.Qt.ToolTip | C.Qt.FramelessWindowHint
+                         | C.Qt.NoDropShadowWindowHint | C.Qt.WindowTransparentForInput
+                         | C.Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(C.Qt.WA_TranslucentBackground)
+        self.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(C.Qt.WA_ShowWithoutActivating)
+        self.setFocusPolicy(C.Qt.NoFocus)
+        self.snapshot = G.QPixmap()
+        self.fade = C.QPropertyAnimation(self,b'windowOpacity',self)
+        self.fade.setDuration(110)
+        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.finished.connect(self.stop)
+
+    def start(self,snapshot,geometry,opacity):
+        self.stop()
+        self.snapshot = snapshot
+        self.setGeometry(geometry)
+        self.setWindowOpacity(opacity)
+        self.show()
+        self.fade.setStartValue(opacity)
+        self.fade.setEndValue(0.)
+        self.fade.start()
+
+    def stop(self):
+        self.fade.stop()
+        self.hide()
+        self.snapshot = G.QPixmap()
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.drawPixmap(self.rect(),self.snapshot)
+        painter.end()
+
+
 class ToolbarMenu(W.QMenu):
-    """A softly opening popup aligned below its toolbar button."""
+    """Softly opening menu; root menus align below a button, submenus keep Qt's placement."""
     def __init__(self,button,parent=None):
         super().__init__(parent)
         self.anchor_button = button
+        self.setProperty('toolbarPopup',True)
+        self.closing_fade = None
         self.fade = C.QPropertyAnimation(self,b'windowOpacity',self)
         self.fade.setDuration(140)
         self.fade.setStartValue(0.)
@@ -14,27 +53,327 @@ class ToolbarMenu(W.QMenu):
         self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
 
     def showEvent(self,event):
+        if self.closing_fade is not None:
+            self.closing_fade.stop()
         self.fade.stop()
+        self.fade.setStartValue(0.)
+        self.fade.setEndValue(1.)
         self.setWindowOpacity(0.)
         super().showEvent(event)
         button = self.anchor_button
-        position = button.mapToGlobal(C.QPoint(0,button.height()+6))
+        if button is None:
+            self.fade.start()
+            return
+        # Six transparent pixels around the rounded panel hold the soft shadow.
+        # Align the panel, rather than the shadow's outer edge, with the button.
+        panel_margin = 6
+        position = button.mapToGlobal(C.QPoint(-panel_margin,button.height()-2))
         screen = button.screen()
         if screen is not None:
-            available = screen.availableGeometry()
+            available = screen.availableGeometry().adjusted(8,8,-8,-8)
+            host = button.window()
+            host_bounds = C.QRect(host.mapToGlobal(C.QPoint(0,0)),host.size()).adjusted(8,8,-8,-8)
+            available = available.intersected(host_bounds)
             position.setX(max(available.left(),min(position.x(),available.right()-self.width()+1)))
             if position.y()+self.height() > available.bottom()+1:
-                position.setY(button.mapToGlobal(C.QPoint(0,-self.height()-6)).y())
+                position.setY(button.mapToGlobal(C.QPoint(0,-self.height()+2)).y())
             position.setY(max(available.top(),position.y()))
         self.move(position)
         self.fade.start()
 
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setPen(C.Qt.NoPen)
+        panel = C.QRectF(self.rect()).adjusted(6,6,-6,-6)
+        for layer in range(4,0,-1):
+            painter.setBrush(G.QColor(15,23,42,4+(4-layer)*2))
+            painter.drawRoundedRect(panel.adjusted(-layer,-layer+1,layer,layer+2),8+layer,8+layer)
+        painter.end()
+        super().paintEvent(event)
+
     def hideEvent(self,event):
-        # Closing or choosing an item during the fade must not leave a running
-        # animation or a partially transparent menu on the next opening.
         self.fade.stop()
+        host = self.parentWidget()
+        while isinstance(host,W.QMenu):
+            host = host.parentWidget()
+        if (host is not None and host.isVisible() and host.isActiveWindow()
+                and not C.QCoreApplication.closingDown() and self.windowOpacity() > 0):
+            if self.closing_fade is None:
+                self.closing_fade = MenuClosingFade(host)
+            self.closing_fade.start(self.grab(),self.geometry(),self.windowOpacity())
         super().hideEvent(event)
         self.setWindowOpacity(1.)
+
+
+class TabAddButton(W.QToolButton):
+    """Draw the plus geometrically, independent of font baseline and glyph metrics."""
+    def paintEvent(self,event):
+        option = W.QStyleOptionToolButton()
+        self.initStyleOption(option)
+        option.text = ''
+        painter = W.QStylePainter(self)
+        painter.drawComplexControl(W.QStyle.CC_ToolButton,option)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        pen = G.QPen(G.QColor('#0f7e87' if self.underMouse() else '#64748b'),1.6)
+        pen.setCapStyle(C.Qt.RoundCap)
+        painter.setPen(pen)
+        center = C.QRectF(self.rect()).center()
+        painter.drawLine(center+C.QPointF(-5,0),center+C.QPointF(5,0))
+        painter.drawLine(center+C.QPointF(0,-5),center+C.QPointF(0,5))
+
+
+class FadingScrollBar(W.QScrollBar):
+    """Fade only the narrow scrollbar paint, without caching the card behind it."""
+    def __init__(self,parent):
+        super().__init__(C.Qt.Vertical,parent)
+        self.fade_opacity = 0.
+        self.shown = False
+        self.fade = C.QVariantAnimation(self)
+        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.valueChanged.connect(self.set_fade_opacity)
+        self.fade.finished.connect(self.fade_finished)
+        self.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def set_fade_opacity(self,value):
+        self.fade_opacity = float(value)
+        self.update()
+
+    def paintEvent(self,event):
+        option = W.QStyleOptionSlider()
+        self.initStyleOption(option)
+        # Reuse Qt's slider geometry/hit testing, but draw the thumb directly:
+        # transient platform scrollbar styles can suppress drawComplexControl
+        # when the pointer is over the card rather than the narrow bar itself.
+        thumb = self.style().subControlRect(W.QStyle.CC_ScrollBar,option,
+                                            W.QStyle.SC_ScrollBarSlider,self)
+        if thumb.isEmpty() or self.maximum() <= self.minimum():
+            return
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setOpacity(self.fade_opacity)
+        painter.setPen(C.Qt.NoPen)
+        painter.setBrush(G.QColor('#94a3b8' if self.underMouse() or self.isSliderDown() else '#b8c5d4'))
+        painter.drawRoundedRect(C.QRectF(thumb),2,2)
+        painter.end()
+
+    def set_shown(self,shown,immediate=False):
+        if immediate:
+            self.shown = bool(shown)
+            self.fade.stop()
+            self.set_fade_opacity(1. if shown else 0.)
+            self.setAttribute(C.Qt.WA_TransparentForMouseEvents,not shown)
+            self.setVisible(shown)
+            return
+        if shown == self.shown:
+            return
+        self.shown = bool(shown)
+        self.fade.stop()
+        self.setAttribute(C.Qt.WA_TransparentForMouseEvents,not shown)
+        if shown:
+            self.show()
+        self.fade.setStartValue(self.fade_opacity)
+        self.fade.setEndValue(1. if shown else 0.)
+        self.fade.setDuration(180 if shown else 160)
+        self.fade.start()
+
+    def fade_finished(self):
+        if not self.shown:
+            self.hide()
+
+
+class SidebarCard(W.QFrame):
+    """Fixed rounded card with scrolling contents and an inset hover scrollbar.
+
+    Keep the real scroll area's bars hidden, but retain their range/wheel/focus
+    handling. The overlay mirrors that range without taking layout space, so
+    showing it never resizes fields or moves the card's rounded background.
+    """
+    BAR_WIDTH = 5
+    BAR_INSET = 5
+    EDGE_MARGIN = 10
+
+    def __init__(self,content,parent=None):
+        super().__init__(parent)
+        self.setObjectName('sidebar')
+        self.setAttribute(C.Qt.WA_StyledBackground)
+        self.hovered = False
+        layout = W.QVBoxLayout(self)
+        layout.setContentsMargins(0,self.EDGE_MARGIN,0,self.EDGE_MARGIN)
+        self.scroll = W.QScrollArea()
+        self.scroll.setObjectName('sidebarScroll')
+        self.scroll.setFrameShape(W.QFrame.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setVerticalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
+        self.scroll.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
+        self.scroll.viewport().setAutoFillBackground(False)
+        self.scroll.setWidget(content)
+        content.setAutoFillBackground(False)
+        layout.addWidget(self.scroll)
+        self.bar = FadingScrollBar(self)
+        self.bar.setObjectName('sidebarOverlayScroll')
+        self.bar.setFixedWidth(self.BAR_WIDTH)
+        self.bar.setAccessibleName('Sidebar content scroll')
+        self.bar.hide()
+        native = self.verticalScrollBar()
+        native.rangeChanged.connect(self.sync_bar)
+        native.valueChanged.connect(self.bar.setValue)
+        self.bar.valueChanged.connect(native.setValue)
+        self.bar.sliderReleased.connect(self.slider_released)
+        self.scroll.viewport().installEventFilter(self)
+        content.installEventFilter(self)
+
+    def verticalScrollBar(self):
+        return self.scroll.verticalScrollBar()
+
+    def widget(self):
+        return self.scroll.widget()
+
+    def sync_bar(self,*_):
+        native = self.verticalScrollBar()
+        self.bar.setRange(native.minimum(),native.maximum())
+        self.bar.setPageStep(native.pageStep())
+        self.bar.setSingleStep(native.singleStep())
+        self.bar.setValue(native.value())
+        overflow = native.maximum() > native.minimum()
+        self.bar.set_shown(overflow and self.isVisible()
+                           and (self.hovered or self.bar.isSliderDown()),
+                           immediate=not overflow or not self.isVisible())
+        self.bar.raise_()
+
+    def enterEvent(self,event):
+        self.hovered = True
+        self.sync_bar()
+        super().enterEvent(event)
+
+    def eventFilter(self,watched,event):
+        if event.type() == C.QEvent.Enter and self.isVisible():
+            self.hovered = True
+            self.sync_bar()
+        return super().eventFilter(watched,event)
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        self.hovered = self.rect().contains(self.mapFromGlobal(G.QCursor.pos()))
+        C.QTimer.singleShot(0,self,self.sync_bar)
+
+    def leaveEvent(self,event):
+        self.hovered = False
+        self.sync_bar()
+        super().leaveEvent(event)
+
+    def hideEvent(self,event):
+        self.hovered = False
+        self.bar.set_shown(False,immediate=True)
+        super().hideEvent(event)
+
+    def slider_released(self):
+        self.hovered = self.rect().contains(self.mapFromGlobal(G.QCursor.pos()))
+        self.sync_bar()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,'bar'):
+            self.bar.setGeometry(self.width()-self.BAR_INSET-self.BAR_WIDTH,
+                                 self.EDGE_MARGIN,self.BAR_WIDTH,
+                                 max(0,self.height()-2*self.EDGE_MARGIN))
+            self.sync_bar()
+            C.QTimer.singleShot(0,self,self.sync_bar)
+
+
+class SidebarHandle(W.QToolButton):
+    """The drawer's handle: a chevron drawn exactly in the middle of the button.
+    A text arrow sits off centre and its weight changes with the font."""
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.pointing_right = True
+        self.setAttribute(C.Qt.WA_Hover)
+
+    def set_pointing_right(self,right):
+        self.pointing_right = right
+        self.update()
+
+    def paintEvent(self,event):
+        option = W.QStyleOptionToolButton()
+        self.initStyleOption(option)
+        option.text = ''
+        option.icon = G.QIcon()
+        painter = W.QStylePainter(self)
+        painter.drawComplexControl(W.QStyle.CC_ToolButton,option)   # background and border from the style sheet
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        active = self.underMouse() or self.hasFocus()
+        pen = G.QPen(G.QColor('#0f7e87' if active else '#64748b'),1.75)
+        pen.setCapStyle(C.Qt.RoundCap)
+        pen.setJoinStyle(C.Qt.RoundJoin)
+        painter.setPen(pen)
+        center = C.QRectF(self.rect()).center()
+        half_width,half_height = 2.5,5.
+        tip = half_width if self.pointing_right else -half_width
+        painter.drawPolyline([C.QPointF(center.x()-tip,center.y()-half_height),
+                              C.QPointF(center.x()+tip,center.y()),
+                              C.QPointF(center.x()-tip,center.y()+half_height)])
+
+
+class SidebarDrawer(W.QWidget):
+    """Slide a fixed-width sidebar by clipping it, leaving a handle to reopen it."""
+    transition_started = C.Signal()
+    transition_finished = C.Signal()
+    HANDLE_WIDTH = 20
+    HANDLE_HEIGHT = 44
+    HANDLE_GAP = 6
+    CONTENT_LEFT = HANDLE_WIDTH+HANDLE_GAP
+
+    def __init__(self,content,parent=None):
+        super().__init__(parent)
+        self.content = content
+        content.setParent(self)
+        self.expanded = True
+        self.expanded_width = self.CONTENT_LEFT+content.width()
+        self.setFixedWidth(self.expanded_width)
+        self.setSizePolicy(W.QSizePolicy.Fixed,W.QSizePolicy.Expanding)
+        self.handle = SidebarHandle(self)
+        self.handle.setObjectName('sidebarHandle')
+        self.handle.setFixedSize(self.HANDLE_WIDTH,self.HANDLE_HEIGHT)
+        self.handle.clicked.connect(self.toggle)
+        self.animation = C.QVariantAnimation(self)
+        self.animation.setDuration(200)
+        self.animation.setEasingCurve(C.QEasingCurve.InOutCubic)
+        self.animation.valueChanged.connect(lambda value:self.setFixedWidth(round(value)))
+        self.animation.finished.connect(self.finish_transition)
+        self.update_handle()
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.handle.move(0,max(0,(self.height()-self.HANDLE_HEIGHT)//2))
+        self.content.setGeometry(self.CONTENT_LEFT,0,self.expanded_width-self.CONTENT_LEFT,self.height())
+
+    def update_handle(self):
+        self.handle.set_pointing_right(self.expanded)
+        label = 'Hide sidebar' if self.expanded else 'Show sidebar'
+        self.handle.setToolTip(label+' (Ctrl+B)')
+        self.handle.setAccessibleName(label)
+
+    def toggle(self):
+        # Reverse from the current width if the user toggles again mid-slide.
+        self.animation.stop()
+        self.expanded = not self.expanded
+        if self.expanded:
+            self.content.show()
+        self.update_handle()
+        self.transition_started.emit()
+        self.animation.setStartValue(self.width())
+        self.animation.setEndValue(self.expanded_width if self.expanded else self.HANDLE_WIDTH)
+        if self.isVisible():
+            self.animation.start()
+        else:
+            self.setFixedWidth(round(self.animation.endValue()))
+            self.finish_transition()
+
+    def finish_transition(self):
+        if not self.expanded:
+            self.content.hide()   # collapsed controls must not receive keyboard focus
+        self.transition_finished.emit()
 
 
 class ToggleSwitch(W.QCheckBox):
@@ -130,6 +469,118 @@ class NumberField(W.QDoubleSpinBox):
     def showEvent(self,event):
         super().showEvent(event)
         self.lineEdit().setGeometry(self.rect().adjusted(10,5,-10,-5))
+
+
+class ZoomField(NumberField):
+    """Edit a plain number; display the percentage unit after committing."""
+    def __init__(self):
+        super().__init__()
+        self.setSuffix('%')
+        self.editingFinished.connect(lambda:self.display_unit('%'))
+
+    def display_unit(self,suffix):
+        if self.suffix() != suffix:
+            self.setSuffix(suffix)
+        # Changing a suffix can rerun Qt's styled NoButtons editor layout.
+        self.lineEdit().setGeometry(self.rect().adjusted(10,5,-10,-5))
+
+    def focusInEvent(self,event):
+        self.display_unit('')
+        super().focusInEvent(event)
+
+    def wheelEvent(self,event):
+        event.accept()  # Neither zoom nor the containing card should scroll.
+
+
+class DisclosureButton(W.QToolButton):
+    """A full-width section toggle: a small chevron (right when closed, down when open) and its label."""
+    HEIGHT = 30
+
+    def __init__(self,text,parent=None):
+        super().__init__(parent)
+        self.setObjectName('disclosureButton')
+        self.setText(text)
+        self.setCheckable(True)
+        self.setFixedHeight(self.HEIGHT)
+        self.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed)
+        self.setCursor(C.Qt.PointingHandCursor)
+        self.toggled.connect(self.update)
+
+    def paintEvent(self,event):
+        option = W.QStyleOptionToolButton()
+        self.initStyleOption(option)
+        option.text = ''
+        option.icon = G.QIcon()
+        painter = W.QStylePainter(self)
+        painter.drawComplexControl(W.QStyle.CC_ToolButton,option)   # background and border from the style sheet
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        active = self.underMouse() or self.hasFocus()
+        color = G.QColor('#0f7e87' if active else '#475569')
+        pen = G.QPen(color,1.6)
+        pen.setCapStyle(C.Qt.RoundCap)
+        pen.setJoinStyle(C.Qt.RoundJoin)
+        painter.setPen(pen)
+        cx,cy = 14.,self.height()/2
+        if self.isChecked():
+            points = [(-4.,-2.),(0.,2.),(4.,-2.)]
+        else:
+            points = [(-2.,-4.),(2.,0.),(-2.,4.)]
+        painter.drawPolyline([C.QPointF(cx+x,cy+y) for x,y in points])
+        font = self.font()
+        font.setWeight(G.QFont.DemiBold)
+        painter.setFont(font)
+        text_rect = self.rect().adjusted(26,0,-8,0)
+        text = G.QFontMetrics(font).elidedText(self.text(),C.Qt.ElideRight,text_rect.width())
+        painter.drawText(text_rect,C.Qt.AlignVCenter|C.Qt.AlignLeft,text)
+
+
+class AdvancedInputs(W.QWidget):
+    """Clip fixed-size content while animating its visible height."""
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        layout = W.QVBoxLayout(self)
+        layout.setContentsMargins(0,0,0,0)
+        layout.setSpacing(0)
+        self.button = DisclosureButton('Manual Inputs')
+        layout.addWidget(self.button)
+        self.clip = W.QWidget()
+        self.clip.setFixedHeight(0)
+        self.clip.setFocusPolicy(C.Qt.NoFocus)
+        self.content = W.QWidget(self.clip)
+        self.form = W.QVBoxLayout(self.content)
+        self.form.setContentsMargins(0,6,0,2)   # same width as the buttons above; a little air below the toggle
+        self.form.setSpacing(6)
+        layout.addWidget(self.clip)
+        self.animation = C.QPropertyAnimation(self,b'revealHeight',self)
+        self.animation.setDuration(180)
+        self.animation.setEasingCurve(C.QEasingCurve.InOutCubic)
+        self.button.toggled.connect(self.set_expanded)
+        self.animation.finished.connect(lambda:self.content.setVisible(self.button.isChecked()))
+        self.content.hide()
+        self.clip.installEventFilter(self)
+
+    def eventFilter(self,watched,event):
+        if watched is self.clip and event.type() == C.QEvent.Resize:
+            self.content.resize(self.clip.width(),self.content.sizeHint().height())
+        return super().eventFilter(watched,event)
+
+    def get_reveal_height(self):
+        return self.clip.height()
+
+    def set_reveal_height(self,height):
+        self.clip.setFixedHeight(height)
+
+    revealHeight = C.Property(int,get_reveal_height,set_reveal_height)
+
+    def set_expanded(self,on):
+        self.animation.stop()
+        if on:
+            self.content.show()
+        height = self.content.sizeHint().height()
+        self.content.resize(self.clip.width(),height)
+        self.animation.setStartValue(self.clip.height())
+        self.animation.setEndValue(height if on else 0)
+        self.animation.start()
 
 
 class ThresholdField(W.QLineEdit):
