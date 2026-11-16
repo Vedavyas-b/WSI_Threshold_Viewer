@@ -254,3 +254,16 @@ startup, native tile reading, bundled licence contents and install/uninstall
 still require an explicitly authorized Windows build and smoke test. Stable
 app/Inno/numeric versions will be synchronized at release finalization; current
 dev versions intentionally fail the installer build guard.
+
+
+## Candidate build verification and cancellation
+
+```cmd
+.\.venv\Scripts\python.exe -m unittest tests.test_release_artifacts tests.test_release_packaging tests.test_release_collection_ui -v
+```
+
+Artifact tests use fake EXE/DLL/metadata/TOC fixtures and do not build or execute
+programs. The collection cancellation regression runs a bounded mock worker,
+cancels it, changes collection configuration and checks Retry still uses the
+original supplied mask/CSV paths. Actual frozen/native/installed cancellation
+still needs manual acceptance; those flags remain false in the build report.
