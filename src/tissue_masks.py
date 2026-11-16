@@ -50,8 +50,8 @@ def processing_versions():
         values['openslide-native'] = openslide.__library_version__
         return tuple(sorted(values.items()))
     except (ImportError, OSError) as exc:
-        raise ValueError('Automatic masks require requirements-masks.txt and '
-                         'requirements-wsi.txt in the viewer environment.') from exc
+        raise ValueError('Automatic masks require OpenSlide, SciPy and scikit-image. When running '
+                         'from source, install requirements.txt into the viewer environment.') from exc
 
 
 def source_path(path):
@@ -184,7 +184,8 @@ def generate_mask(rgb, key, cancel=None, progress=None):
         from scipy import ndimage
         from skimage import color, filters, morphology
     except (ImportError, OSError) as exc:
-        raise ValueError('Automatic masks require requirements-masks.txt.') from exc
+        raise ValueError('Automatic masks require SciPy and scikit-image. When running from '
+                         'source, install requirements.txt into the viewer environment.') from exc
 
     image = rgb[:, :, ::-1]  # validated legacy Case B convention
     stage(MASK_STAGES[1])

@@ -48,10 +48,8 @@ saving, the log file and keyboard shortcuts.
 After the one-time [preview setup](docs/DEVELOPER_GUIDE.md#source-preview),
 double-click **Start_Viewer.bat** in the project folder on Windows.
 
-Direct SVS/NDPI viewing and automatic tissue masks need the optional
-dependencies as well:
-`.venv\Scripts\python.exe -m pip install -r requirements-wsi.txt -r requirements-masks.txt`.
-Zooming in loads sharp WSI detail beneath a separate anomaly overlay. Views with
+`requirements.txt` includes OpenSlide, SciPy and scikit-image for direct
+SVS/NDPI viewing and automatic tissue masks; the installer bundles them. Zooming in loads sharp WSI detail beneath a separate anomaly overlay. Views with
 generated masks export the exact masks in an assets folder beside the
 `.wsiview`; share both together. PNG exports keep the analysis resolution. See
 the input requirements in the [User Guide](docs/USER_GUIDE.md).
