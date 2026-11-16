@@ -29,11 +29,10 @@ if (-not (Test-Path -LiteralPath $python)) {
     throw "Project Python environment not found: $python"
 }
 
-# Slide library, WSI viewing and automatic masks need these in the bundle.
-# Stop before packaging an installer whose WSI features would fail.
-& $python -c "import openslide, openslide_bin, scipy.ndimage, skimage.morphology; print('OpenSlide', openslide.__library_version__)"
+# Check release imports and WSI native DLLs without opening slides or writing data.
+& $python -B (Join-Path $PSScriptRoot 'check_release_dependencies.py')
 if ($LASTEXITCODE -ne 0) {
-    throw "The build environment is missing the WSI or mask dependencies. Run: $python -m pip install -r requirements.txt"
+    throw "The release dependency check failed. Run: $python -m pip install -r requirements.txt"
 }
 
 & $python -m PyInstaller `

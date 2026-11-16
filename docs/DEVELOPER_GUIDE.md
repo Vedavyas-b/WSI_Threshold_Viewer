@@ -12,10 +12,11 @@ py -3 -m venv .venv
 ```
 
 `requirements.txt` also covers direct SVS/NDPI viewing (OpenSlide:
-`openslide-python`, `openslide-bin`) and automatic masks (SciPy and
-scikit-image). The installer build checks that they are installed in `.venv` and
-bundles them, including OpenSlide's native library and the packages' licence
-files.
+`openslide-python`, `openslide-bin`). This release requires supplied masks;
+SciPy and scikit-image are not runtime requirements. The build preflight imports
+the app and dependencies while blocking generation modules. The spec retains
+OpenSlide native binaries and dependency metadata/licence files; frozen bundle
+and installer smoke tests are still required before release.
 
 Then double-click **Start_Viewer.bat**. Keep `.venv` alongside the source files.
 The launcher window logs each step and prints these commands if `.venv` is

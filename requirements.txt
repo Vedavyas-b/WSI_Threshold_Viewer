@@ -5,6 +5,4 @@ opencv-python==5.0.0.93
 # Direct SVS/NDPI viewing (OpenSlide), bundled into the installer.
 openslide-python==1.4.7
 openslide-bin==4.0.1.2
-# Automatic tissue masks, bundled into the installer.
-scipy==1.18.1
-scikit-image==0.26.0
+# This release uses supplied masks; automatic generation packages are not required.

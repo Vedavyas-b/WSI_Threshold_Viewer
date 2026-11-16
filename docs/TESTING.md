@@ -234,3 +234,23 @@ sampled private-memory maxima and system minima can miss very short changes.
 The report includes working set, private/committed bytes, process lifetime peaks,
 system memory headroom and named checkpoints. It measures the remote app process
 when run over Remote Desktop; other users can affect system-wide headroom.
+
+
+## Supplied-mask release packaging preflight
+
+Run without creating an installer or opening slides:
+
+```cmd
+.\.venv\Scripts\python.exe -m unittest tests.test_release_packaging tests.test_generated_views -v
+.\.venv\Scripts\python.exe -B packaging\check_release_dependencies.py
+```
+
+The first command checks canonical saved-mask hashes and the mocked PyInstaller
+manifest, including native WSI binaries/metadata and generator exclusions. The
+second imports actual Windows dependencies and the app under a guard rejecting
+SciPy, scikit-image and generation modules, then verifies a tiny synthetic mask.
+It does not open the GUI, read a WSI or build an installer. Actual frozen-app
+startup, native tile reading, bundled licence contents and install/uninstall
+still require an explicitly authorized Windows build and smoke test. Stable
+app/Inno/numeric versions will be synchronized at release finalization; current
+dev versions intentionally fail the installer build guard.
