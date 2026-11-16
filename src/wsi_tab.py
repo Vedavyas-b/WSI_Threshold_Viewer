@@ -692,7 +692,8 @@ class WsiTab(W.QWidget):
         if self.comparing() and self.right_is_other_wsi():
             names.append(self.slides[1].name())
         names = [name for index,name in enumerate(names) if name and name not in names[:index]]
-        if not names and self.library_request is not None:
+        if (not names and self.library_request is not None and self.library_pending_key is not None
+                and not (self.load_cancel is not None and self.load_cancel.is_set())):
             return self.library_request[0].name
         return COMPARE_JOIN.join(names) or None
 
@@ -1999,6 +2000,9 @@ class WsiTab(W.QWidget):
     def cancel_loading(self):
         if self.load_cancel is not None:
             self.load_cancel.set()
+            if self.library_request is not None:
+                self.window.finish_library_search(self.library_search_revision)
+            self.update_tab_name()
             self.cancel_load_button.setEnabled(False)
             self.cancel_load_button.setText('Cancelling…')
             self.processing_overlay.title.setText('Cancelling load')
@@ -2011,7 +2015,8 @@ class WsiTab(W.QWidget):
         self.busy = False
         self.load_cancel = None
         self.library_pending_key = None
-        self.set_status('Loading cancelled; previous inputs retained. Select the WSI to retry.')
+        self.update_tab_name()
+        self.set_status('Loading cancelled; previous inputs retained. Choose a slide or retry loading.')
         self.retry_load_button.setVisible(self.retry_wsi_request is not None or self.library_request is not None
                                          or self.pane_library_request is not None)
         self.update_controls()
