@@ -19,7 +19,11 @@ def anomaly_percentage(distances,labels,lower,upper):
 
 def threshold_label(settings):
     """The thresholds as named in saved files, e.g. LT500_UT580, or
-    A_LT500_UT580_B_LT510_UT590 for a comparison. settings: [(lower, upper), ...]."""
+    A_LT500_UT580_B_LT510_UT590 for a comparison. Identical settings are named
+    once, so PNGs and views follow the same rule. settings: [(lower, upper), ...]."""
+    settings = [tuple(pair) for pair in settings]
+    if len(set(settings)) == 1:
+        settings = settings[:1]
     parts = [f'LT{lower:g}_UT{upper:g}' for lower,upper in settings]
     if len(parts) == 1:
         return parts[0]

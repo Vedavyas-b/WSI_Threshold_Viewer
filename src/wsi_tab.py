@@ -288,9 +288,6 @@ class WsiTab(W.QWidget):
         self.add_view_section()
         # Manual replacements follow the selected pane in Compare.
         self.inputs_section = self.section('Current Slide Inputs')
-        self.input_target = W.QLabel()
-        self.input_target.setObjectName('helpSection')
-        self.form.addWidget(self.input_target)
         self.advanced_inputs = AdvancedInputs()
         self.form.addWidget(self.advanced_inputs)
         self.upload_buttons,self.input_ticks = self.load_buttons(None,self.advanced_inputs.form)
@@ -825,7 +822,6 @@ class WsiTab(W.QWidget):
             widget.setVisible(heatmap_visible)
         self.inputs_section.setVisible(not on)
         self.advanced_inputs.setVisible(not on)
-        self.input_target.hide()
         shared = on and left and right and self.uses_same_thresholds()
         self.setting_a_label.setText('LEFT & RIGHT' if shared else 'LEFT')
         self.setting_a_label.setVisible(on and left)
@@ -836,8 +832,6 @@ class WsiTab(W.QWidget):
 
     def update_inputs(self):
         """Ticks, chips and image headers for the files on each side."""
-        self.input_target.hide()
-        self.input_target.setText(PANE_NAMES[self.active_pane()].upper())
         active_slide = self.slides[self.active_pane()]
         for key,path in ((key,active_slide.input_path(key) if active_slide is not None else None) for key in INPUT_NAMES):
             self.mark_loaded(self.upload_buttons[key],self.input_ticks[key],path)
@@ -2414,7 +2408,7 @@ class WsiTab(W.QWidget):
             if (slide.name() or 'visualization') not in names:
                 names.append(slide.name() or 'visualization')
         # Thresholds are recorded in the file name and above each image; the PNG has no metadata.
-        label = threshold_label(settings[:1] if len(set(settings)) == 1 and len(names) == 2 else settings)
+        label = threshold_label(settings)
         suggested = unique_path(Path(last_save_folder())/f'{"_vs_".join(names)}_{label}.png')
         path,_ = W.QFileDialog.getSaveFileName(self,'Save Visualization PNG',str(suggested),'PNG (*.png)',
                                                options=W.QFileDialog.DontConfirmOverwrite)

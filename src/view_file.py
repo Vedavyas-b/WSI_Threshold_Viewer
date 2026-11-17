@@ -134,11 +134,8 @@ def filename_part(text):
 
 def suggested_name(names,settings):
     """Name a view by its slides and thresholds; owner/time stay inside JSON."""
-    settings = tuple(tuple(pair) for pair in settings)
     if not settings:
         raise ValueError('View export requires threshold settings.')
-    if len(set(settings)) == 1:
-        settings = settings[:1]
     return filename_part('_vs_'.join(names))+'_'+threshold_label(settings)+EXTENSION
 
 
