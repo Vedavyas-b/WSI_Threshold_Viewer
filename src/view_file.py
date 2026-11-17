@@ -163,7 +163,7 @@ def write_view(path,data):
 
 
 def verify_generated_mask(mask, provenance):
-    from tissue_masks import pixel_summary
+    from mask_pixels import pixel_summary
     if tuple(provenance['analysis_size']) != mask.shape[::-1]:
         raise ViewFileError('The shared generated mask has different dimensions. Locate the original mask.')
     digest, _ = pixel_summary(mask)

@@ -61,87 +61,60 @@ shows **No WSI Tabs Open** with how to open one.
 - A teal arrow into a tray marks a view opened from a shared file; see
   [Share a view](#share-a-view).
 
-## Open a slide from the library
+## Open a slide from the collection
 
-The slide library is the usual way to open a WSI. It finds the slide's SVS/NDPI
-file, generates its tissue mask and loads its mapping CSV in one step.
+In **Slide Collection (Shared Across Tabs)**, select:
 
-### Set up the library
+1. **Select Slide Sources** → **PNG / Base Images Folder** and/or **WSI Path List (.txt)**.
+   A WSI TXT contains one SVS/NDPI path per line; quotes, comments and relative
+   paths are supported. Folder scans use immediate entries, not subfolders.
+2. **Select Mask Folder** containing the supplied final tissue masks.
+3. **Select Mapping Folder** containing the inference CSVs.
 
-In the sidebar's **Slide Library (Shared Across Tabs)**:
+A folder can hold both base images and masks and be selected for both purposes.
+RGB/RGBA headers identify base images; grayscale/1-bit headers identify masks.
+Filename IDs pair the files: `slide.svs.png`, `slide.svs_mask.png` and `slide.csv`
+match. A grayscale `slide.png` can also match a base `slide.jpg`. Multiple matches
+are reported as ambiguous, never selected arbitrarily. Mask pixels must be black
+or white (0/255 after reading), and dimensions must match the analysis image.
+Provide a final mask incorporating any organ-specific ignore regions; separate
+ignore masks are not automatically subtracted.
 
-1. **Select WSI Path List (.txt)**: a text file with one SVS or NDPI path per
-   line. Quoted paths, blank lines and `#` comment lines are allowed; relative
-   paths resolve from the TXT's folder.
-2. **Select Mapping Folder**: the folder holding the mapping CSVs. A CSV matches
-   a slide when its filename, without extensions, equals the slide's filename,
-   ignoring case. Only that folder is searched, not its subfolders.
+Search enables after all selections are indexed. The status reports how many
+views are ready, for example **34/36 views ready to open**. **View Issues**
+shows affected slides; ready slides remain usable. Reload Collection refreshes
+filenames and image headers without decoding full images or opening WSIs.
+Setup is session-only and never changes already loaded slides.
 
-Either can be selected first. A loaded list or folder turns green with a tick.
-Once both are indexed, the sidebar reports coverage, for example **95/100 WSIs
-matched · 5 missing**, and the folder indicator turns to a warning when CSVs are
-missing or ambiguous. **View Missing** lists the affected slides; names and
-paths can be selected and copied, and Close, Enter, Escape or clicking outside
-closes the list. Coverage is based on filenames only; CSV contents and WSI
-availability are checked when a slide opens.
+### Search and opening
 
-**Reload Library** picks up changes to the TXT or the mapping filenames.
-Indexing runs in the background and does not open any WSI. The library is shared
-by all tabs and is **session only**: closing the app clears both selections.
-Changing or reloading it never changes slides that are already open.
+Use the top search or Ctrl+F. Matches show a pastel **PNG** or **WSI** badge
+before mask and CSV availability. Selecting an image folder and a WSI TXT keeps
+both indexed: 20 slides available in both forms give 40 selectable views. Each
+representation uses the matching supplied mask and CSV. Selecting one leaves
+already loaded tabs unchanged. The source menu can remove either selection from
+the collection without deleting files or closing tabs. PNG is the base-image
+badge; other supported raster formats still work.
+Choose by mouse or arrows/Enter; an unselected Enter opens only a unique match.
+Missing or ambiguous inputs block only that slide. Search reads its memory index,
+not the shared drive on every key. Long names are elided and shown fully on hover.
 
-### Search
+Selection uses a truly empty tab or creates a new Single tab. It reads the
+supplied mask and source, validates the CSV, reconstructs and checks input
+freshness before publishing. No mask is generated, guessed or resized.
+Repeated selection focuses a matching source/mask/CSV view or pending request.
+Failure/cancellation retains the search query; success clears it unless you have
+already typed a newer query. Retry keeps the original input snapshot.
+New search loads start with empty LT/UT; enter both to generate the heatmap.
 
-Click the search field in the top bar or press **Ctrl+F**, then type any part of
-a slide's name or ID. The search is disabled, showing **Select WSI TXT and Mapping
-Folder**, until both selections are indexed; slides with missing CSVs stay
-searchable but cannot open.
+## Supplied tissue masks
 
-- Up to six ranked matches appear, with the matching text highlighted and the
-  mapping status on the right: green **CSV found**, amber **CSV missing** or
-  **CSV ambiguous**. Slides that share a filename show their folder underneath.
-  Long names are shortened in the middle; hover for the full name and path.
-- Choose a match with the mouse, or with the arrow keys and Enter. Enter without
-  a selection opens only a unique match; when several slides match, the list
-  stays open. Escape closes the list.
-- Searching uses the in-memory index and does not read any files.
-
-### What opening does
-
-Choosing a slide whose CSV is missing or ambiguous explains the problem and
-opens nothing. Otherwise the slide opens in the current tab if that tab is
-completely empty, or in a new tab:
-
-1. The WSI's analysis level is read.
-2. A tissue mask is generated, or reused if this session already generated it
-   (see [Automatic tissue masks](#automatic-tissue-masks)).
-3. The mapping CSV is checked and the distance map is built.
-
-Choosing a slide that is already open or still loading switches to that tab
-instead of opening it twice. A tab with a different CSV or a manually supplied
-mask counts as a different view. A request keeps the files it started with even
-if the library changes while it loads. The search clears once the slide opens;
-a failed or cancelled load keeps the query, and text typed during loading is
-kept.
-
-New slides start with empty lower and upper thresholds, so a heatmap appears
-only after you enter both; thresholds are never copied from another slide.
-Opacity and overlay visibility are taken from the current tab.
-
-## Automatic tissue masks
-
-When a WSI opens without a supplied mask, the app generates its tissue mask in
-the background from the stored analysis level. No reference mask or CSV value is
-used to generate it.
-
-- The sidebar's mask button reads **Generated Mask — Replace…** and the Compare
-  chip reads **Generated Mask**. Click either to replace it with a mask file.
-- A generated mask that is empty or covers the whole image is shown for review
-  (**Review Generated Mask**) and is used only if you accept it.
-- Generated masks are kept for the session: unused ones stay in a 128 MiB cache,
-  so reopening the slide does not generate it again. The cache clears when the app
-  closes.
-- One slide is prepared at a time; other tabs stay usable meanwhile.
+Every slide needs a user-supplied tissue mask. Opening a WSI manually before its
+mask is allowed, but it remains incomplete until its mask and CSV are supplied.
+There is no automatic generation, organ-specific segmentation or reference-mask
+comparison in this release. Older schema-2 shared views can still open their
+exact stored mask assets after pixel-hash verification; missing assets require
+Locate/Cancel and are never regenerated.
 
 ### WSI requirements
 
@@ -152,9 +125,8 @@ that level's dimensions; masks are never resized or cropped to force a match.
 Matching filenames and dimensions alone do not prove alignment, so use masks
 made for the uncropped, unrotated slide.
 
-The installer includes the slide reader (OpenSlide) and the mask libraries. From
-source, `requirements.txt` installs them. Large analysis images and mask
-generation need memory beyond the caches described here.
+The installer includes OpenSlide. From source, install requirements.txt. Large
+analysis images and reconstruction arrays need memory beyond tile caches.
 
 ## Loading progress
 
@@ -172,30 +144,15 @@ card.
 
 ## Manual Inputs
 
-Expand **Manual Inputs** under **Current Slide Inputs** to load raster files
-yourself, or to replace one input of a loaded slide. It contains **Load Base
-Image**, **Load Tissue Mask** and **Load Mapping CSV**; thresholds, opacity and
-results stay outside it. In Compare, the sidebar names the selected side (LEFT or
-RIGHT) and its buttons act on that side. Click an image to select its side.
-
-| Input | Format |
-| --- | --- |
-| Base image | PNG, JPEG or TIFF (use the slide library for SVS/NDPI) |
-| Tissue mask | Grayscale image with the same dimensions as the base image |
-| Mapping CSV | The inference CSV for the same WSI |
-
-- The files can be in separate folders, but their WSI names must match. The
-  check ignores case, known image and slide extensions, the CSV extension and
-  the tissue mask suffix `_mask`, so `slide.svs.png`, `slide.svs_mask.png` and
-  `slide.csv` match. It checks filenames, not the image contents.
-- A tissue mask or mapping CSV from another WSI is rejected before it replaces
-  anything. A base image from another WSI starts the tab over: the tab clears
-  its tissue mask and mapping CSV and keeps the thresholds. Use this to switch
-  WSI without opening a new tab.
-- Images load in the background. A small popup at the bottom confirms each
-  loaded file, and loaded buttons show a green tick and their full path on hover.
-- Loading all three inputs builds the distance map automatically. **Build
-  Heatmap** stays available to build again.
+Expand **Manual Inputs** under Current Slide Inputs in Single mode. Choose
+**Load Base Image / WSI**, **Load Tissue Mask** and **Load Mapping CSV**. PNG,
+JPEG, TIFF, SVS and NDPI sources are accepted; WSI geometry remains subject to the
+requirements above. Mask and CSV filenames must identify the same slide.
+The supplied mask is never generated or resized. Inputs can be loaded in either
+order; all three are required for reconstruction. Replacing a source with a new
+slide clears incompatible old inputs. In Compare, the sidebar's duplicate manual
+section is hidden: each empty pane has its own Manual Inputs and loaded panes
+have replacement chips under the image name.
 
 All studies use fixed settings: patch size 224, stride 112, analysis
 magnification 40 and mask magnification 2.5. They have no editable controls or
@@ -300,12 +257,12 @@ the left.
 Each empty side shows a card, centred in its pane, with three parts. Opening or
 closing Manual Inputs slides the card so it stays centred, and both sides line up:
 
-- **Slide Library**: type a WSI name or ID. Every match is listed with its CSV
-  status; up to seven rows show at once in a floating list that scrolls for the
+- **Slide Collection**: type a WSI name or ID. Every match is listed with its CSV
+  and mask status; up to seven rows show at once in a floating list that scrolls for the
   rest and does not move the controls below. A line under the field gives the
   number of matches. Arrow Down moves into the list and Enter confirms a selected
   or unique match. Escape closes the list, clears the query and leaves the field.
-  The search is disabled, with an explanation, until the library is set up.
+  The search is disabled, with an explanation, until the collection is set up.
   **Ctrl+F** always goes to the top search, not to this field.
 - **Open Tabs**: the **Use Slide from Tab** dropdown lists loaded Single-mode tabs
   (**No Open Tabs Available** when there are none). Choosing one copies its
@@ -315,9 +272,9 @@ closing Manual Inputs slides the card so it stays centred, and both sides line u
   side has a slide; see below.
 - **Manual Inputs**: load a base image, tissue mask and mapping CSV for that side.
 
-A library slide loads into that side only, without opening a tab. The other side
+A collection slide loads into that side only, without opening a tab. The other side
 keeps its inputs, thresholds, navigation and overlay setting, and the tab's
-opacity is kept. Cancelling, a failure or a rejected mask review leaves both
+opacity is kept. Cancelling, a failure or an input-validation rejection leaves both
 sides as they were; **Retry WSI Loading** keeps the same side and CSV. A copied
 slide is independent: changing either tab does not change the other.
 
@@ -330,15 +287,15 @@ slide is independent: changing either tab does not change the other.
   thresholds. Loading the left WSI's own three files on the right works the same
   way: both sides share one WSI and its distance map is not built twice.
 - **Files.** Each image shows chips under its name. Raster inputs show **Base
-  Image**, **Tissue Mask** and **Mapping CSV**; a slide from the library shows
-  **WSI Loaded** (an indicator only) and **Generated Mask**. A green tick marks a
-  loaded file; click a chip to load or replace that input. **Current Slide
-  Inputs** in the sidebar acts on the selected side.
+  Image**, **Tissue Mask** and **Mapping CSV**; WSI sources show **WSI Loaded**,
+  **Tissue Mask** and **Mapping CSV**. Click chips to replace inputs for that
+  pane. Green ticks indicate loaded inputs.
 - **Clearing.** The × beside an image's chips clears that side so another WSI can
   be loaded there. The other side stays loaded, including when both sides show
   the same WSI.
 - **Thresholds.** The sidebar holds both images' thresholds under **LEFT** and
-  **RIGHT**. The right image starts with empty thresholds and asks for them. For
+  **RIGHT**, appearing only when the pane has an image. With both empty, the
+  entire Heatmap section is hidden. Shared settings are labelled LEFT & RIGHT. For
   another WSI, **Same Thresholds for Both** judges both slides by the left
   thresholds. Each side is evaluated separately: a side with valid thresholds
   renders while the other still waits, and the Results message names the side
@@ -350,7 +307,8 @@ slide is independent: changing either tab does not change the other.
 - **Navigation.** **Link Zoom and Pan** starts on for the same WSI and can be
   switched off. For different WSIs or an empty side, it is off and disabled,
   including when opening a shared view. Click a place in either image before
-  typing a zoom percentage; **Fit (F)** fits both. The L / U shortcuts act on the
+  typing a zoom percentage; **Fit (F)** requires valid thresholds for the active
+  pane and skips panes without them. The L / U shortcuts act on the
   selected image's thresholds, and Enter in a threshold field returns focus to
   its image.
 - **Keeping work.** The right image keeps its WSI and thresholds when Compare is
@@ -429,8 +387,9 @@ mask file on the share like any other input.
 inputs, a built distance map and valid thresholds (in Compare, on both sides);
 typed values are applied first, and a message says what is still missing.
 
-- The suggested name is `SlideName_YourName_YYYY-MM-DD.wsiview`, or
-  `SlideA_vs_SlideB_YourName_YYYY-MM-DD.wsiview`. The dialog opens in the folder of
+- The suggested name is `SlideName_LT500_UT580.wsiview`. Comparisons with different settings use
+  `SlideA_vs_SlideB_A_LT500_UT580_B_LT510_UT590.wsiview`. Owner and export time
+  remain inside the file. The dialog opens in the folder of
   your last view, and an existing file is never replaced (`_1`, `_2`, … are added).
 - Each file is recorded by its network share and its place inside it, so a
   colleague who maps the same share as another drive letter (`Z:` instead of `Y:`)

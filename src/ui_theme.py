@@ -143,7 +143,7 @@ QListView#paneLibraryResults QScrollBar:vertical { background: transparent; widt
 QListView#paneLibraryResults QScrollBar::handle:vertical { background: #cbd5e1; border-radius: 2px; min-height: 24px; }
 QListView#paneLibraryResults QScrollBar::handle:vertical:hover { background: #94a3b8; }
 QLabel#panePickerSection { color: #64748b; font-size: 11px; font-weight: 600; background: transparent; }
-QFrame#paneSlideCard { background: #ffffff; border: 1px solid #dce2ea; border-radius: 10px; }
+QFrame#paneSlideCard { background: #f8fafc; border: 1px solid #dce2ea; border-radius: 10px; }
 QLabel#paneCardTitle { color: #1d2939; font-size: 18px; font-weight: 600; background: transparent; }
 QLabel#paneCardHint { color: #64748b; font-size: 13px; background: transparent; }
 QFrame#paneCardDivider { background: #e2e8f0; border: none; }

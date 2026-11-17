@@ -47,6 +47,9 @@ def search_icon():
     return G.QIcon(pixmap)
 
 
+SOURCE_BADGES = {'PNG':('#e7f1fb','#315f86'), 'WSI':('#eee8fa','#6b4a8f')}
+
+
 class SuggestionRow(W.QFrame):
     def __init__(self, popup, index):
         super().__init__(popup)
@@ -63,6 +66,11 @@ class SuggestionRow(W.QFrame):
         self.hint.setWordWrap(False)
         self.text.setObjectName('suggestionText')
         self.hint.setObjectName('suggestionHint')
+        self.source_badge = W.QLabel(self)
+        self.source_badge.setObjectName('sourceBadge')
+        self.source_badge.setAlignment(C.Qt.AlignCenter)
+        self.source_badge.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+        self.source_badge.hide()
         self.status = W.QLabel(self)
         self.status.setObjectName('suggestionCount')
         for label in (self.text, self.hint, self.status):
@@ -81,12 +89,19 @@ class SuggestionRow(W.QFrame):
         # Explicit geometry keeps the status out of the rich-text name column,
         # including during popup height animation and stylesheet repolishing.
         metrics = self.status.fontMetrics()
-        width = max(metrics.horizontalAdvance(text) for text in self.status_names)+4
+        width = metrics.horizontalAdvance(self.status.text())+4
         height = metrics.height()+4
         self.status.setFixedSize(width,height)
         right = max(10,self.width()-10-width)
         self.status.move(right,max(0,(self.height()-height)//2))
-        available = max(0,right-16-10)
+        name_right = right-12
+        if self.source_badge.isVisible() or (self.slide is not None and hasattr(self.slide,'source_type')):
+            metrics = self.source_badge.fontMetrics()
+            badge_width = max(metrics.horizontalAdvance(kind) for kind in SOURCE_BADGES)+14
+            badge_height = max(20,metrics.height()+4)
+            name_right = right-8-badge_width-12
+            self.source_badge.setGeometry(right-8-badge_width,max(0,(self.height()-badge_height)//2),badge_width,badge_height)
+        available = max(0,name_right-10)
         title_height = self.text.fontMetrics().height()+4
         if self.slide is not None and self.slide.folder_hint:
             self.text.setGeometry(10,3,available,title_height)
@@ -97,16 +112,23 @@ class SuggestionRow(W.QFrame):
 
     def set_slide(self,slide,query):
         self.slide,self.query = slide,query
+        kind = getattr(slide,'source_type',None)
+        self.source_badge.setVisible(kind is not None)
+        if kind is not None:
+            background,foreground = SOURCE_BADGES[kind]
+            self.source_badge.setText(kind)
+            self.source_badge.setStyleSheet(f'background: {background}; color: {foreground}; border: none; border-radius: 4px; font-size: 11px;')
         self.hint.setVisible(bool(slide.folder_hint))
         state = ('found' if slide.csv_path is not None else
                  'ambiguous' if len(slide.csv_paths) > 1 else
                  'missing' if slide.mappings_available else 'unchecked')
-        self.status.setText(slide.mapping_status if slide.mappings_available else 'CSV unchecked')
+        state = getattr(slide,'collection_state',state)
+        self.status.setText(getattr(slide,'collection_status',slide.mapping_status if slide.mappings_available else 'CSV unchecked'))
         self.status.show()
         self.status.setProperty('mappingState',state)
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)
-        self.setToolTip(slide.name+'\n'+slide.path+'\n'+self.status.text())
+        self.setToolTip(slide.name+'\n'+slide.path+'\n'+((kind+' · ') if kind else '')+self.status.text())
         self.layout_labels()
 
     def update_labels(self):
@@ -270,12 +292,12 @@ class SuggestionPopup(W.QWidget):
 class SearchBox(W.QLineEdit):
     chosen = C.Signal(object)
     focus_released = C.Signal()
-    PREFERRED_WIDTH = 520
+    PREFERRED_WIDTH = 480
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('searchBox')
-        self.setAccessibleName('Search slide library')
+        self.setAccessibleName('Search slide collection')
         self.setAttribute(C.Qt.WA_AlwaysShowToolTips)
         self.setMinimumWidth(220)
         self.setMaximumWidth(self.PREFERRED_WIDTH)
@@ -295,12 +317,12 @@ class SearchBox(W.QLineEdit):
     def set_snapshot(self, snapshot, loading=False):
         self.snapshot = snapshot
         self.setEnabled(snapshot.search_ready and not loading)
-        self.setPlaceholderText('Indexing slide library…' if loading else
+        self.setPlaceholderText('Indexing slide collection…' if loading else
                                'Search WSI by name or ID… (Ctrl+F)' if snapshot.search_ready
-                               else 'Select WSI TXT and Mapping Folder')
-        self.setToolTip('Indexing slide library. Please wait…' if loading else
+                               else 'Select Sources, Mask and Mapping Folders')
+        self.setToolTip('Indexing slide collection. Please wait…' if loading else
                         'Search by WSI name or ID (Ctrl+F).' if snapshot.search_ready else
-                        'Select a WSI Path List (.txt) and Mapping Folder to enable search.')
+                        'Select slide sources, a Mask Folder and a Mapping Folder to enable search.')
         if self.popup is not None:
             self.popup.dismiss()
 
