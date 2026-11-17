@@ -86,6 +86,7 @@ write `wsi_viewer-dev.log` and also print the log lines in the launcher window.
 | [preview_defaults.py](../src/preview_defaults.py) | Dev preview sample from `local_paths.json` |
 | [app_logging.py](../src/app_logging.py) | Rolling per-user log file and crash logging |
 | [ui_theme.py](../src/ui_theme.py) | Stylesheet: every colour and shape |
+| [title_bar.py](../src/title_bar.py) | White window and dialog title bars on Windows 11 (ignored elsewhere) |
 | [packaging/](../packaging) | Installer build scripts, PyInstaller spec, Inno Setup script |
 | [assets/](../assets) | App icon |
 
