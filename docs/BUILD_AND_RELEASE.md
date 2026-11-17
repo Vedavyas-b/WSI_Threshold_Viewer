@@ -4,26 +4,26 @@
 
 ## Current supplied-mask release
 
-Stable **1.4.1** is prepared on `main`, promoted from the accepted
-`v1.4.1-rc.2` candidate on `release/1.4.1`. The user confirmed installed RC.2
-functionality and visual checks. Automatic-mask development remains on `dev`.
-Build the stable release from tag `v1.4.1` on Windows:
+Stable **1.4.1** is on `main` (tag `v1.4.1`). Candidate **1.4.2-rc.1** is on
+`release/1.4.2`, cut from `dev` after 1.4.1 was merged back. It adds one
+threshold naming rule for PNGs and shared views, white title bars on Windows 11
+and a single "Processing Is Still Running" message. Build the candidate on
+Windows from `release/1.4.2`:
 
 ```cmd
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_installer.ps1
 ```
 
-The stable installer is named
-`WSI_Anomaly_Heatmap_Visualizer_Setup_1.4.1.exe`. The script checks dependency
+The candidate installer is named
+`WSI_Anomaly_Heatmap_Visualizer_Setup_1.4.2-rc.1.exe`. The script checks dependency
 imports, frozen modules, OpenSlide files, version metadata and artifact hashes,
 then writes a unique report under `build`. Source selection is session-only;
 final supplied masks are required for both PNG and WSI sources.
 
 Local analysis PNG/TXT files are excluded by the explicit packaging inputs.
-Installer AppId and user settings location remain unchanged. Install the stable
-build, confirm About shows **1.4.1**, and perform final installation/upgrade smoke
-checks. Stable installer build/verification is still pending; candidate acceptance
-does not verify a newly built stable binary. Nothing is published by these scripts.
+Installer AppId and user settings location remain unchanged. Install the
+candidate, confirm About shows **1.4.2-rc.1**, and run the acceptance checks
+below. Nothing is published by these scripts.
 
 ## Packaging model
 
@@ -132,34 +132,30 @@ digitally sign the installer; no signing certificate is configured.
 
 ## Release workflow
 
-For the supplied-mask **1.4.1** release:
+For a release such as **1.4.2**:
 
-1. Commit tested changes on `release/1.4.1` and tag the synchronized candidate
-   version. Build the candidate directly with `packaging/build_installer.ps1`.
+1. Cut `release/X.Y.Z` from `dev`, set the candidate version `X.Y.Z-rc.N` in
+   app.py, the Inno script and EXE version metadata, and tag it `vX.Y.Z-rc.N`.
+   Build the candidate directly with `packaging/build_installer.ps1`.
 2. Verify the new build report and install that candidate on Windows. Confirm
    both PNG and WSI choices, supplied masks, Compare, cancellation/Retry,
-   imports/exports and file associations in the installed application.
-3. After explicit approval, merge `release/1.4.1` into `main`, resolving any
-   overlap while retaining the supplied-mask workflow. Do not merge `dev` into
-   this release: automatic-mask work remains separate.
-4. Set the stable version `1.4.1` in app.py, the Inno script and EXE version
-   metadata as part of the release promotion commit. Annotate that exact commit
-   with `v1.4.1` and build the final installer from it.
-5. Verify final installer artifacts and repeat installation/upgrade smoke checks.
+   imports/exports and file associations in the installed application. Fixes go
+   on the release branch as `-rc.N+1`.
+3. After explicit approval, merge the release branch into `main` with `--no-ff`
+   and set the stable version `X.Y.Z` in the same promotion commit. Annotate that
+   exact commit with `vX.Y.Z` and build the final installer from it.
+4. Verify final installer artifacts and repeat installation/upgrade smoke checks.
    The candidate EXE is not the final stable installer.
+5. Merge `main` back into `dev` in a merge commit that sets the next
+   `X.Y.(Z+1)-dev.1`, tagged. The Inno script on `dev` keeps the released version.
 6. Push/publish only when explicitly authorized. Publish the stable setup EXE,
    its SHA-256 checksum and release notes. Keep released tags fixed.
-7. Backport generally useful fixes to `dev` selectively. Do not automatically
-   merge the supplied-mask release workflow back into the automatic-mask branch.
 
-For future releases, choose the intended integration branch explicitly rather
-than applying a blanket dev-to-main or main-to-dev merge.
-
-For example, after stable 1.4.1 acceptance and authorization:
+For example, after stable 1.4.2 acceptance and authorization:
 
 ```powershell
-git push origin main
-git push origin v1.4.1
+git push origin main dev release/1.4.2
+git push origin v1.4.2
 ```
 
 Pushes and publication are done by the repository owner. The build scripts do
