@@ -5,6 +5,7 @@ import shiboken6
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from icons import WARNING_COLOR, ring_pixmap
+from title_bar import PaintedTitleBar
 from view_file import MAX_NAME_LENGTH, clean_name
 
 LOG = logging.getLogger('app')
@@ -78,7 +79,7 @@ def show_closing_on_outside_click(dialog,closed):
     closer.start()   # only once the dialog is open
 
 
-class MessageDialog(W.QDialog):
+class MessageDialog(PaintedTitleBar,W.QDialog):
     """A notice in the app's style, used instead of the system message box.
 
     A ring icon in the notice's colour sits on one line with a short heading; the
@@ -270,7 +271,7 @@ class ErrorDialog(MessageDialog):
                          details or None,'FILES TO CHECK' if mismatch else details_heading)
 
 
-class MissingMappingsDialog(W.QDialog):
+class MissingMappingsDialog(PaintedTitleBar,W.QDialog):
     """Readable, wrapped mapping issues in the same light card style as the app."""
     def __init__(self,parent,missing,ambiguous):
         super().__init__(parent)
@@ -355,7 +356,7 @@ class MissingMappingsDialog(W.QDialog):
         open_without_button_focus(self)
 
 
-class KeyboardHelpDialog(W.QDialog):
+class KeyboardHelpDialog(PaintedTitleBar,W.QDialog):
     """dev=True adds the Dev Preview section."""
     def __init__(self,parent,dev=False):
         super().__init__(parent)
@@ -458,7 +459,7 @@ class KeyboardHelpDialog(W.QDialog):
         open_without_button_focus(self)
 
 
-class AboutDialog(W.QDialog):
+class AboutDialog(PaintedTitleBar,W.QDialog):
     """The app's name, version and inputs, with optional credit lines beside the buttons.
 
     log_file is None when logging is unavailable. edit_name, when given, is called

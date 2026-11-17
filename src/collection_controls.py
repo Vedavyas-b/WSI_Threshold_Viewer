@@ -2,13 +2,19 @@
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from library_controls import LibraryControls
 from icons import ring_pixmap
+from native_controls import paint_panel_shadow
 from native_dialogs import MissingMappingsDialog, show_closing_on_outside_click
 
 
 class SourceDropdown(W.QFrame):
-    """Live child panel: a modal file picker disables it without dismissing it."""
+    """Live child panel: a modal file picker disables it without dismissing it.
+    It fades and slides in below its button, and fades out the same way. Like
+    Menu ▾ it has a soft shadow, arrow keys and Enter, and it closes when its
+    button moves or disappears (sidebar scrolled or closed, another tab shown)."""
     aboutToShow = C.Signal()
     aboutToHide = C.Signal()
+    OPEN_MS,CLOSE_MS = 160,120
+    SLIDE = 6   # pixels travelled while opening; closing lifts by part of it
 
     def __init__(self,anchor,parent):
         super().__init__(parent)
@@ -16,6 +22,7 @@ class SourceDropdown(W.QFrame):
         self.picking = False
         self.picker_actions = ()
         self.active_action = None
+        self.opened_at = None   # the button's place when opened
         self.setFocusPolicy(C.Qt.StrongFocus)
         self.buttons = {}
         outer = W.QVBoxLayout(self)
@@ -30,7 +37,7 @@ class SourceDropdown(W.QFrame):
             SourceDropdown { background: transparent; border: none; }
             QFrame#sourceDropdownPanel { background: #ffffff; border: 1px solid #dce2ea; border-radius: 8px; }
             QPushButton { text-align: left; color: #1d2939; background: transparent;
-                          border: none; border-radius: 6px; padding: 8px 12px; }
+                          border: none; border-radius: 6px; padding: 8px 24px 8px 14px; margin: 1px 0; }
             QPushButton:hover, QPushButton:focus { background: #eef6f7; color: #0b5f66; }
             QPushButton:disabled { color: #94a3b8; background: transparent; }
             QPushButton[pickerSelected="true"], QPushButton[pickerSelected="true"]:disabled {
@@ -39,10 +46,36 @@ class SourceDropdown(W.QFrame):
         """)
         self.effect = W.QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self.effect)
+        self.closing = False
         self.fade = C.QPropertyAnimation(self.effect,b'opacity',self)
-        self.fade.setDuration(140)
-        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.slide = C.QPropertyAnimation(self,b'pos',self)
+        self.motion = C.QParallelAnimationGroup(self)
+        self.motion.addAnimation(self.fade)
+        self.motion.addAnimation(self.slide)
+        self.motion.finished.connect(self.motion_finished)
         self.hide()
+
+    def animate(self,opacity,position,duration,curve):
+        self.motion.stop()
+        for animation,start,end in ((self.fade,self.effect.opacity(),opacity),(self.slide,self.pos(),position)):
+            animation.setDuration(duration)
+            animation.setEasingCurve(curve)
+            animation.setStartValue(start)
+            animation.setEndValue(end)
+        self.motion.start()
+
+    def motion_finished(self):
+        if self.closing:
+            self.closing = False
+            self.hide()
+
+    def close_smoothly(self):
+        """Fade out with a slight lift, then hide. Input is released at once."""
+        if not self.isVisible() or self.closing:
+            return
+        self.closing = True
+        W.QApplication.instance().removeEventFilter(self)
+        self.animate(0.,self.pos()-C.QPoint(0,self.SLIDE//2),self.CLOSE_MS,C.QEasingCurve.InCubic)
 
     def addAction(self,text):
         action = G.QAction(text,self)
@@ -74,15 +107,23 @@ class SourceDropdown(W.QFrame):
             return
         action.trigger()
         if action not in self.picker_actions:
-            self.hide()
+            self.close_smoothly()
 
-    def actionGeometry(self,action):
-        button = self.buttons[action]
-        return C.QRect(button.mapTo(self,C.QPoint()),button.size())
+    def paintEvent(self,event):
+        paint_panel_shadow(self)
+        super().paintEvent(event)
 
-    def popup(self,position=None):
+    def anchor_place(self):
+        """Where the button sits in the window, or None while it is not shown."""
+        if not self.anchor.isVisible():
+            return None
+        return self.anchor.mapTo(self.anchor.window(),C.QPoint())
+
+    def popup(self):
         if self.picking:
             return
+        self.motion.stop()
+        self.closing = False
         host = self.anchor.window()
         if self.parentWidget() is not host:
             self.setParent(host)
@@ -93,14 +134,13 @@ class SourceDropdown(W.QFrame):
         point.setX(max(0,min(point.x(),host.width()-self.width())))
         if point.y()+self.height() > host.height():
             point.setY(max(0,self.anchor.mapTo(host,C.QPoint(0,-self.height()+2)).y()))
-        self.move(point)
+        self.move(point-C.QPoint(0,self.SLIDE))
         self.effect.setOpacity(0.)
         self.show()
         self.raise_()
+        self.opened_at = self.anchor_place()
         W.QApplication.instance().installEventFilter(self)
-        self.fade.setStartValue(0.)
-        self.fade.setEndValue(1.)
-        self.fade.start()
+        self.animate(1.,point,self.OPEN_MS,C.QEasingCurve.OutCubic)
         self.set_selected_action(None)
         self.setFocus(C.Qt.PopupFocusReason)
 
@@ -108,20 +148,48 @@ class SourceDropdown(W.QFrame):
         self.set_selected_action(None)
         for button in self.buttons.values():
             button.clearFocus()
-        self.fade.stop()
+        self.motion.stop()
+        self.closing = False
         W.QApplication.instance().removeEventFilter(self)
         self.aboutToHide.emit()
         super().hideEvent(event)
 
+    def move_focus(self,step):
+        """Arrow keys move through the enabled options, wrapping at either end."""
+        options = [button for button in self.buttons.values() if button.isEnabled()]
+        if not options:
+            return
+        current = W.QApplication.focusWidget()
+        index = options.index(current)+step if current in options else (0 if step > 0 else -1)
+        options[index%len(options)].setFocus(C.Qt.TabFocusReason)
+
     def eventFilter(self,watched,event):
-        if self.isVisible() and not self.picking:
-            if event.type() == C.QEvent.KeyPress and event.key() == C.Qt.Key_Escape:
-                self.hide()
-                return True
-            if event.type() == C.QEvent.MouseButtonPress:
+        if self.isVisible() and not self.picking and not self.closing:
+            kind = event.type()
+            if kind == C.QEvent.KeyPress:
+                key = event.key()
+                if key == C.Qt.Key_Escape:
+                    self.close_smoothly()
+                    return True
+                focus = W.QApplication.focusWidget()
+                if focus is self or self.isAncestorOf(focus):
+                    if key in (C.Qt.Key_Down,C.Qt.Key_Up):
+                        self.move_focus(1 if key == C.Qt.Key_Down else -1)
+                        return True
+                    if key in (C.Qt.Key_Return,C.Qt.Key_Enter) and focus in self.buttons.values():
+                        # Queued: a picker opens a modal dialog, which must not run inside this filter.
+                        C.QTimer.singleShot(0,focus,focus.click)
+                        return True
+            # Follow the button: close once it moves or disappears.
+            if (kind in (C.QEvent.Move,C.QEvent.Resize,C.QEvent.Hide)
+                    and isinstance(watched,W.QWidget)
+                    and (watched is self.anchor or watched.isAncestorOf(self.anchor))
+                    and self.anchor_place() != self.opened_at):
+                self.close_smoothly()
+            if kind == C.QEvent.MouseButtonPress:
                 point = event.globalPosition().toPoint()
                 if not self.rect().contains(self.mapFromGlobal(point)):
-                    self.hide()
+                    self.close_smoothly()
                     return self.anchor.rect().contains(self.anchor.mapFromGlobal(point))
         return super().eventFilter(watched,event)
 
@@ -198,8 +266,8 @@ class CollectionControls(W.QWidget):
         self.source_menu.setFixedWidth(self.list_button.width()+12)
 
     def toggle_source_menu(self):
-        if self.source_menu.isVisible():
-            self.source_menu.hide()
+        if self.source_menu.isVisible() and not self.source_menu.closing:
+            self.source_menu.close_smoothly()
         else:
             self.source_menu.popup()
 
@@ -217,7 +285,7 @@ class CollectionControls(W.QWidget):
                     self.library.configure(list_file=value)
         finally:
             self.source_menu.picking = False
-            self.source_menu.hide()
+            self.source_menu.close_smoothly()
             self.list_button.clearFocus()
             self.refresh()
             self.selection_finished.emit()

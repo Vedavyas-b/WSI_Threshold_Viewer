@@ -220,7 +220,7 @@ Controls are available only when they can be used:
 | **Show Overlay**, **Overlay Opacity**, **Save Visualization PNG…**, **Export → All Tabs as CSV…** | A heatmap |
 | **Build Heatmap** | All three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing) |
 | Typed zoom and Ctrl+wheel zoom | Both thresholds committed for that image, with upper ≥ lower |
-| **Fit (F)** | A base image |
+| **Fit (F)** | The same as zoom: both thresholds committed for the selected image, with upper ≥ lower |
 
 Keyboard shortcuts follow the same rules. Clearing a threshold locks zoom again;
 automatic fitting and restoring a shared view still position the image.
@@ -344,7 +344,8 @@ composite at analysis resolution, with the current overlay opacity.
 - The suggested name records the same, for example `slide_LT500_UT580.png`. A
   comparison places the left image beside the right one, each under its own
   caption, and names both: `slide_A_LT500_UT580_B_LT510_UT590.png` or
-  `slideA_vs_slideB_LT500_UT580.png`.
+  `slideA_vs_slideB_A_LT500_UT580_B_LT510_UT590.png`. Equal thresholds are named
+  once (`slideA_vs_slideB_LT500_UT580.png`), the same rule shared views use.
 - The PNG carries no metadata, and no other files are written.
 - The save dialog opens in the folder you last saved to (the Pictures folder the
   first time), not the WSI's folder. An existing file is never replaced: saving
@@ -388,7 +389,8 @@ inputs, a built distance map and valid thresholds (in Compare, on both sides);
 typed values are applied first, and a message says what is still missing.
 
 - The suggested name is `SlideName_LT500_UT580.wsiview`. Comparisons with different settings use
-  `SlideA_vs_SlideB_A_LT500_UT580_B_LT510_UT590.wsiview`. Owner and export time
+  `SlideA_vs_SlideB_A_LT500_UT580_B_LT510_UT590.wsiview`; equal settings are named
+  once, as for PNGs. Owner and export time
   remain inside the file. The dialog opens in the folder of
   your last view, and an existing file is never replaced (`_1`, `_2`, … are added).
 - Each file is recorded by its network share and its place inside it, so a

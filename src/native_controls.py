@@ -39,6 +39,19 @@ class MenuClosingFade(W.QWidget):
         painter.end()
 
 
+def paint_panel_shadow(widget):
+    """The soft shadow every dropdown draws in the six transparent pixels around
+    its rounded panel, so all dropdowns look alike."""
+    painter = G.QPainter(widget)
+    painter.setRenderHint(G.QPainter.Antialiasing)
+    painter.setPen(C.Qt.NoPen)
+    panel = C.QRectF(widget.rect()).adjusted(6,6,-6,-6)
+    for layer in range(4,0,-1):
+        painter.setBrush(G.QColor(15,23,42,4+(4-layer)*2))
+        painter.drawRoundedRect(panel.adjusted(-layer,-layer+1,layer,layer+2),8+layer,8+layer)
+    painter.end()
+
+
 class ToolbarMenu(W.QMenu):
     """Softly opening menu; root menus align below a button, submenus keep Qt's placement."""
     def __init__(self,button,parent=None):
@@ -82,14 +95,7 @@ class ToolbarMenu(W.QMenu):
         self.fade.start()
 
     def paintEvent(self,event):
-        painter = G.QPainter(self)
-        painter.setRenderHint(G.QPainter.Antialiasing)
-        painter.setPen(C.Qt.NoPen)
-        panel = C.QRectF(self.rect()).adjusted(6,6,-6,-6)
-        for layer in range(4,0,-1):
-            painter.setBrush(G.QColor(15,23,42,4+(4-layer)*2))
-            painter.drawRoundedRect(panel.adjusted(-layer,-layer+1,layer,layer+2),8+layer,8+layer)
-        painter.end()
+        paint_panel_shadow(self)
         super().paintEvent(event)
 
     def hideEvent(self,event):

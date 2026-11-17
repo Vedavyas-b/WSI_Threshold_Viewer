@@ -26,6 +26,7 @@ from native_dialogs import (AboutDialog, ErrorDialog, KeyboardHelpDialog, NameDi
                             show_closing_on_outside_click, show_message)
 from preview_defaults import configured_study, find_study, local_setting
 from single_instance import SingleInstance, channel_name, send_to_running
+from title_bar import PaintedTitleBar
 from ui_theme import STYLE, use_button_pointer
 from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, analysis_settings, check,
                        clean_name, described, file_entry, filename_part, locate_inputs, read_view, suggested_name,
@@ -40,7 +41,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.4.1'
+APP_VERSION = '1.4.2'
 APP_AUTHOR = 'Vedavyas'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -92,7 +93,7 @@ def show_preview_window(window,geometry=None):
         window.show()
 
 
-class Window(W.QMainWindow):
+class Window(PaintedTitleBar,W.QMainWindow):
     def __init__(self):
         super().__init__()
         self.analysis_pool = C.QThreadPool(self)
@@ -813,7 +814,7 @@ class Window(W.QMainWindow):
             return
         if (self.view_job is not None or self.library.job is not None
                 or any(self.tabs.widget(i).busy for i in range(self.tabs.count()))):
-            show_message(self,'info','Please Wait','Image Processing Is Still Running',
+            show_message(self,'info','Please Wait','Processing Is Still Running',
                          'Refresh the preview once it finishes, so its work is not lost.')
             return
         tabs = [self.tabs.widget(i) for i in range(self.tabs.count())]
