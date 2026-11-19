@@ -4,7 +4,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 class MenuClosingFade(W.QWidget):
     """Noninteractive snapshot: let the native menu release focus immediately."""
-    def __init__(self,parent):
+    def __init__(self,parent,duration,curve):
         super().__init__(parent,C.Qt.ToolTip | C.Qt.FramelessWindowHint
                          | C.Qt.NoDropShadowWindowHint | C.Qt.WindowTransparentForInput
                          | C.Qt.WindowDoesNotAcceptFocus)
@@ -14,8 +14,8 @@ class MenuClosingFade(W.QWidget):
         self.setFocusPolicy(C.Qt.NoFocus)
         self.snapshot = G.QPixmap()
         self.fade = C.QPropertyAnimation(self,b'windowOpacity',self)
-        self.fade.setDuration(110)
-        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.setDuration(duration)
+        self.fade.setEasingCurve(curve)
         self.fade.finished.connect(self.stop)
 
     def start(self,snapshot,geometry,opacity):
@@ -53,17 +53,24 @@ def paint_panel_shadow(widget):
 
 
 class ToolbarMenu(W.QMenu):
-    """Softly opening menu; root menus align below a button, submenus keep Qt's placement."""
+    """Softly opening menu; root menus align below a button, submenus have a panel gap."""
+    BUTTON_TRANSITION_MS = 360
+    BUTTON_TRANSITION_CURVE = C.QEasingCurve.InOutCubic
+    OPEN_MS = CLOSE_MS = BUTTON_TRANSITION_MS
+    OPEN_CURVE = CLOSE_CURVE = BUTTON_TRANSITION_CURVE
+    PANEL_MARGIN = 6
+    PANEL_GAP = 4
+
     def __init__(self,button,parent=None):
         super().__init__(parent)
         self.anchor_button = button
         self.setProperty('toolbarPopup',True)
         self.closing_fade = None
         self.fade = C.QPropertyAnimation(self,b'windowOpacity',self)
-        self.fade.setDuration(140)
+        self.fade.setDuration(self.OPEN_MS)
         self.fade.setStartValue(0.)
         self.fade.setEndValue(1.)
-        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.setEasingCurve(self.OPEN_CURVE)
 
     def showEvent(self,event):
         if self.closing_fade is not None:
@@ -75,12 +82,25 @@ class ToolbarMenu(W.QMenu):
         super().showEvent(event)
         button = self.anchor_button
         if button is None:
+            parent_menu = self.parentWidget()
+            if isinstance(parent_menu,W.QMenu) and self.screen() is not None:
+                # Both windows include 6 px of transparent shadow margin.
+                # Space the visible panels while retaining Qt's vertical placement.
+                panel_margin,gap = self.PANEL_MARGIN,self.PANEL_GAP
+                bounds = parent_menu.geometry()
+                available = self.screen().availableGeometry().adjusted(8,8,-8,-8)
+                right = bounds.right()+1-2*panel_margin+gap
+                left = bounds.left()-self.width()+2*panel_margin-gap
+                x = right if right+self.width() <= available.right()+1 else left
+                x = max(available.left(),min(x,available.right()-self.width()+1))
+                self.move(x,self.y())
             self.fade.start()
             return
         # Six transparent pixels around the rounded panel hold the soft shadow.
         # Align the panel, rather than the shadow's outer edge, with the button.
-        panel_margin = 6
-        position = button.mapToGlobal(C.QPoint(-panel_margin,button.height()-2))
+        panel_margin = self.PANEL_MARGIN
+        position = button.mapToGlobal(C.QPoint(-panel_margin,
+                                               button.height()+self.PANEL_GAP-panel_margin))
         screen = button.screen()
         if screen is not None:
             available = screen.availableGeometry().adjusted(8,8,-8,-8)
@@ -89,13 +109,15 @@ class ToolbarMenu(W.QMenu):
             available = available.intersected(host_bounds)
             position.setX(max(available.left(),min(position.x(),available.right()-self.width()+1)))
             if position.y()+self.height() > available.bottom()+1:
-                position.setY(button.mapToGlobal(C.QPoint(0,-self.height()+2)).y())
+                position.setY(button.mapToGlobal(C.QPoint(0,
+                    -self.height()+panel_margin-self.PANEL_GAP)).y())
             position.setY(max(available.top(),position.y()))
         self.move(position)
         self.fade.start()
 
     def paintEvent(self,event):
-        paint_panel_shadow(self)
+        if self.objectName() != 'exportMenu':
+            paint_panel_shadow(self)
         super().paintEvent(event)
 
     def hideEvent(self,event):
@@ -106,10 +128,115 @@ class ToolbarMenu(W.QMenu):
         if (host is not None and host.isVisible() and host.isActiveWindow()
                 and not C.QCoreApplication.closingDown() and self.windowOpacity() > 0):
             if self.closing_fade is None:
-                self.closing_fade = MenuClosingFade(host)
+                self.closing_fade = MenuClosingFade(host,self.CLOSE_MS,self.CLOSE_CURVE)
             self.closing_fade.start(self.grab(),self.geometry(),self.windowOpacity())
         super().hideEvent(event)
         self.setWindowOpacity(1.)
+
+
+class DropdownArrow(C.QObject):
+    """A small chevron (⌄) that turns to ⌃ while its dropdown is open, and back.
+    By default it turns for SLOWER times the dropdown duration with a soft stop.
+    Buttons can override the duration and easing without changing the dropdown."""
+    SLOWER = 2.
+
+    def __init__(self,widget,*,duration_ms=None,easing=C.QEasingCurve.OutCubic):
+        super().__init__(widget)
+        self.widget = widget
+        self.duration_ms = duration_ms
+        self.easing = easing
+        self.angle = 0.
+        self.timing = {True:140,False:110}   # replaced by follow() with the dropdown's own
+        self.turn = C.QVariantAnimation(self)
+        self.turn.valueChanged.connect(self.set_angle)
+
+    def set_angle(self,angle):
+        self.angle = float(angle)
+        self.widget.update()
+
+    def set_open(self,opened):
+        target = 180. if opened else 0.
+        # A popup can report closing twice (fade start, then hidden): never restart a turn.
+        running = self.turn.state() == C.QAbstractAnimation.Running
+        if (running and self.turn.endValue() == target) or (not running and self.angle == target):
+            return
+        self.turn.stop()
+        self.turn.setDuration(self.duration_ms if self.duration_ms is not None
+                              else round(self.timing[opened]*self.SLOWER))
+        self.turn.setEasingCurve(self.easing)
+        self.turn.setStartValue(self.angle)
+        self.turn.setEndValue(target)
+        self.turn.start()
+
+    def follow(self,popup):
+        """Turn with a popup that has aboutToShow and aboutToHide signals, timed by its own."""
+        self.timing = {True:popup.OPEN_MS,False:popup.CLOSE_MS}
+        popup.aboutToShow.connect(lambda:self.set_open(True))
+        popup.aboutToHide.connect(lambda:self.set_open(False))
+        if hasattr(popup,'closingStarted'):   # a fading popup: turn back as the fade starts
+            popup.closingStarted.connect(lambda:self.set_open(False))
+
+    def paint(self,painter,center,width,color):
+        """An outline chevron width wide, centred on center, turned by the current angle."""
+        height = width*.5
+        painter.save()
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.translate(center)
+        painter.rotate(self.angle)
+        pen = G.QPen(G.QColor(color),1.5)
+        pen.setCapStyle(C.Qt.RoundCap)
+        pen.setJoinStyle(C.Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(C.Qt.NoBrush)
+        painter.drawPolyline(G.QPolygonF([C.QPointF(-width/2,-height/2),C.QPointF(0,height/2),
+                                          C.QPointF(width/2,-height/2)]))
+        painter.restore()
+
+
+class DropdownToolButton(W.QToolButton):
+    """A toolbar button whose ▾ follows its text and turns while its menu is open.
+    The text and arrow are centred together."""
+    GAP = 6
+    ARROW_COLOR = '#1d2939'   # the toolbar buttons' text colour
+
+    def __init__(self,text,parent=None):
+        super().__init__(parent)
+        self.setText(text)
+        # Fade the menu and turn its arrow with the same timing and easing.
+        self.arrow = DropdownArrow(self,duration_ms=ToolbarMenu.BUTTON_TRANSITION_MS,
+                                   easing=ToolbarMenu.BUTTON_TRANSITION_CURVE)
+
+    def setMenu(self,menu):
+        super().setMenu(menu)
+        self.arrow.follow(menu)
+
+    def arrow_width(self):
+        return max(8.,self.fontMetrics().capHeight()*.9)
+
+    def sizeHint(self):
+        return super().sizeHint()+C.QSize(round(self.arrow_width())+self.GAP,0)
+
+    def minimumSizeHint(self):
+        return super().minimumSizeHint()+C.QSize(round(self.arrow_width())+self.GAP,0)
+
+    def paintEvent(self,event):
+        option = W.QStyleOptionToolButton()
+        self.initStyleOption(option)
+        text,option.text = option.text,''
+        painter = W.QStylePainter(self)
+        painter.drawComplexControl(W.QStyle.CC_ToolButton,option)
+        width = self.arrow_width()
+        shift = (width+self.GAP)/2
+        label = W.QStyleOptionToolButton(option)
+        label.text = text
+        label.rect = option.rect.translated(-round(shift),0)
+        painter.drawControl(W.QStyle.CE_ToolButtonLabel,label)
+        metrics = self.fontMetrics()
+        right = (self.width()+metrics.horizontalAdvance(text))/2-round(shift)
+        # On the middle of the letters, like the symbol on Reload Collection.
+        baseline = self.height()/2+(metrics.ascent()-metrics.descent())/2
+        self.arrow.paint(painter,C.QPointF(right+self.GAP+width/2,baseline-metrics.capHeight()/2),
+                         width,self.ARROW_COLOR)
 
 
 class TabAddButton(W.QToolButton):

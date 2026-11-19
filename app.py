@@ -21,7 +21,7 @@ from collection_controller import CollectionController as LibraryController
 from library_search import SearchBox
 from slide_library import path_identity
 from heatmap_export import settings_row, unique_path, write_settings_csv
-from native_controls import CopyNotice, ToolbarMenu, TabAddButton
+from native_controls import CopyNotice, DropdownToolButton, ToolbarMenu, TabAddButton
 from native_dialogs import (AboutDialog, ErrorDialog, KeyboardHelpDialog, NameDialog, ask,
                             show_closing_on_outside_click, show_message)
 from preview_defaults import configured_study, find_study, local_setting
@@ -228,9 +228,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         return action
 
     def add_main_menus(self,bar):
-        self.menu_button = W.QToolButton()
+        self.menu_button = DropdownToolButton('Menu')   # its ▾ turns while the menu is open
         self.menu_button.setObjectName('mainMenuButton')
-        self.menu_button.setText('Menu ▾')
         self.menu_button.setFixedHeight(40)
         self.main_menu = self.styled_menu(self.menu_button)
         self.main_menu.setObjectName('mainMenu')
@@ -252,9 +251,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         self.menu_button.setMenu(self.main_menu)
         self.menu_button.setPopupMode(W.QToolButton.InstantPopup)
         bar.addWidget(self.menu_button)
-        self.help_button = W.QToolButton()
+        self.help_button = DropdownToolButton('Help')   # its ▾ turns while the menu is open
         self.help_button.setObjectName('helpMenuButton')
-        self.help_button.setText('Help ▾')
         self.help_button.setFixedHeight(40)
         self.help_menu = self.styled_menu(self.help_button)
         self.help_menu.setObjectName('helpMenu')

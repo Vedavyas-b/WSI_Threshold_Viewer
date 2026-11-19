@@ -120,7 +120,7 @@ QMenu::item:selected { background: #eef6f7; color: #0b5f66; }
 QMenu::item:disabled { color: #94a3b8; background: transparent; }
 QMenu::separator { height: 1px; background: #e2e8f0; margin: 5px 8px; }
 QMenu#exportMenu { padding: 6px; }
-QMenu#exportMenu::item { padding: 8px 20px 8px 14px; min-width: 190px; margin: 1px 0; }
+QMenu#exportMenu::item { padding: 8px 20px 8px 14px; min-width: 130px; margin: 1px 0; }
 QMenu[toolbarPopup="true"] { margin: 6px; border: 1px solid #dce2ea; border-radius: 8px; padding: 6px; }
 QMenu#mainMenu::item, QMenu#helpMenu::item { padding: 8px 24px 8px 14px; margin: 1px 0; }
 QWidget#sidebar { background: #ffffff; border-radius: 10px; }
