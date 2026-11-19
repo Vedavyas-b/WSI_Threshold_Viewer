@@ -4,22 +4,22 @@
 
 ## Current supplied-mask release
 
-Stable **1.4.2** is on `main` (tag `v1.4.2`), promoted from `release/1.4.2`.
-It adds one threshold naming rule for PNGs and shared views, white title bars on
-Windows 11, a single "Processing Is Still Running" message, and an animated
-Select Slide Sources dropdown that matches the app's menus. The candidate
-`v1.4.2-rc.1` was tested from source; the stable installer is built directly
-from `main` with **build_windows.bat** (see [Build](#build)).
+Stable **1.4.3** is on `main` (tag `v1.4.3`), merged from `dev`. The mouse
+wheel now zooms the slide, while touchpad scrolling pans and Ctrl+touchpad
+scroll zooms. 1.4.2 added one threshold naming rule for PNGs and shared views,
+white title bars on Windows 11 and an animated Select Slide Sources dropdown.
+The stable installer is built directly from `main` with **build_windows.bat**
+(see [Build](#build)).
 
 The stable installer is named
-`WSI_Anomaly_Heatmap_Visualizer_Setup_1.4.2.exe`. The script checks dependency
+`WSI_Anomaly_Heatmap_Visualizer_Setup_1.4.3.exe`. The script checks dependency
 imports, frozen modules, OpenSlide files, version metadata and artifact hashes,
 then writes a unique report under `build`. Source selection is session-only;
 final supplied masks are required for both PNG and WSI sources.
 
 Local analysis PNG/TXT files are excluded by the explicit packaging inputs.
 Installer AppId and user settings location remain unchanged. Install the stable
-build, confirm About shows **1.4.2**, and perform installation/upgrade smoke
+build, confirm About shows **1.4.3**, and perform installation/upgrade smoke
 checks. Nothing is published by these scripts.
 
 ## Packaging model

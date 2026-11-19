@@ -408,8 +408,9 @@ class KeyboardHelpDialog(PaintedTitleBar,W.QDialog):
                 ('Ctrl+B','Show / hide sidebar'),
             ]),
             ('Image Navigation',[
-                ('Ctrl+Scroll','Zoom in / out'),
-                ('Scroll / Drag','Pan without changing zoom'),
+                ('Mouse wheel','Zoom in / out'),
+                ('Touchpad scroll / Drag','Pan without changing zoom'),
+                ('Ctrl+Touchpad scroll','Zoom in / out'),
                 ('Shift+Scroll','Pan horizontally'),
                 ('F','Fit image to workspace'),
             ]),

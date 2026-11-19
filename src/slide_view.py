@@ -1,4 +1,5 @@
 """The slide image view: base image and heatmap layers, zoom, fit, pan and the notice card."""
+import time
 import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from uuid import uuid4
@@ -8,6 +9,10 @@ class SlideView(W.QGraphicsView):
     zoom_changed = C.Signal(float)
     navigation_changed = C.Signal()
     activated = C.Signal()
+    # A wheel step shortly after a touchpad step still counts as touchpad, so a
+    # fast two-finger flick that happens to send a whole notch keeps panning.
+    TOUCHPAD_MEMORY = .3   # seconds
+    last_touchpad_scroll = float('-inf')
 
     def __init__(self):
         super().__init__()
@@ -400,9 +405,27 @@ class SlideView(W.QGraphicsView):
         self.zoom_changed.emit(self.transform().m11()*100)
         self.navigation_changed.emit()
 
+    def from_touchpad(self,event):
+        """Whether a wheel event comes from a touchpad rather than a mouse wheel.
+        Windows reports both as wheel events: a mouse wheel moves in whole
+        120-unit notches, while touchpads send small or pixel-precise steps."""
+        device = event.device()
+        angle = event.angleDelta()
+        touchpad = ((device is not None and device.type() == G.QInputDevice.DeviceType.TouchPad)
+                    or not event.pixelDelta().isNull() or event.phase() != C.Qt.NoScrollPhase
+                    or angle.x() != 0 or angle.y() % 120 != 0)
+        now = time.monotonic()
+        if touchpad:
+            self.last_touchpad_scroll = now
+        return touchpad or now-self.last_touchpad_scroll < self.TOUCHPAD_MEMORY
+
     def wheelEvent(self,event):
+        """Mouse wheel zooms; touchpad scrolling pans and zooms with Ctrl.
+        Shift pans horizontally with either."""
         self.activated.emit()
-        if not (event.modifiers() & C.Qt.ControlModifier):
+        modifiers = event.modifiers()
+        touchpad = self.from_touchpad(event)
+        if not modifiers & C.Qt.ControlModifier and (touchpad or modifiers & C.Qt.ShiftModifier):
             # Touchpads can provide precise pixel deltas in both directions.
             # Fall back to wheel steps on devices that supply angle deltas.
             delta = event.pixelDelta()
@@ -410,7 +433,7 @@ class SlideView(W.QGraphicsView):
                 angle = event.angleDelta()
                 delta = C.QPoint(round(angle.x()/120*self.horizontalScrollBar().singleStep()*3),
                                  round(angle.y()/120*self.verticalScrollBar().singleStep()*3))
-            if event.modifiers() & C.Qt.ShiftModifier and delta.x() == 0:
+            if modifiers & C.Qt.ShiftModifier and delta.x() == 0:
                 delta = C.QPoint(delta.y(),0)
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value()-delta.x())
             self.verticalScrollBar().setValue(self.verticalScrollBar().value()-delta.y())
@@ -419,7 +442,8 @@ class SlideView(W.QGraphicsView):
         if not self.zoom_enabled or event.angleDelta().y() == 0:
             event.accept()
             return
-        factor = 1.2 if event.angleDelta().y()>0 else 1/1.2
+        # One mouse notch zooms by 1.2; touchpad steps zoom in proportion to their size.
+        factor = 1.2**(event.angleDelta().y()/120)
         if .001 < self.transform().m11()*factor < 100:
             self.auto_fit = False
             self.fit_timer.stop()

@@ -219,7 +219,7 @@ Controls are available only when they can be used:
 | Threshold fields | The distance map |
 | **Show Overlay**, **Overlay Opacity**, **Save Visualization PNG…**, **Export → All Tabs as CSV…** | A heatmap |
 | **Build Heatmap** | All three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing) |
-| Typed zoom and Ctrl+wheel zoom | Both thresholds committed for that image, with upper ≥ lower |
+| Typed zoom and wheel zoom | Both thresholds committed for that image, with upper ≥ lower |
 | **Fit (F)** | The same as zoom: both thresholds committed for the selected image, with upper ≥ lower |
 
 Keyboard shortcuts follow the same rules. Clearing a threshold locks zoom again;
@@ -244,7 +244,7 @@ Pan** (in Compare), then the zoom percentage and **Fit (F)**.
 - The zoom field shows a plain number while you edit it and adds **%** again
   after Enter or when you leave it. Leaving it without changing the value keeps
   Fit active. Scrolling over the field changes neither zoom nor the sidebar.
-- The percentage also updates on Ctrl+wheel zoom and on Fit. 100% is the base
+- The percentage also updates on wheel zoom and on Fit. 100% is the base
   image's native pixel scale, not the slide's microscope magnification.
 
 ## Compare
@@ -477,9 +477,10 @@ shortcuts.
 | C | Turn Compare on / off |
 | Shift+< / Shift+> | Decrease / increase opacity by 5 percentage points (Shift+comma / Shift+period) |
 | F | Fit the image to the workspace |
-| Ctrl+wheel | Zoom |
-| Touchpad scroll / wheel / drag | Pan without changing zoom |
-| Shift+wheel | Pan horizontally |
+| Mouse wheel | Zoom (with or without Ctrl) |
+| Touchpad two-finger scroll / drag | Pan without changing zoom |
+| Ctrl+touchpad scroll | Zoom |
+| Shift+wheel or Shift+touchpad scroll | Pan horizontally |
 | Ctrl+F | Search the slide library |
 | Ctrl+T / Ctrl+W | New / close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
