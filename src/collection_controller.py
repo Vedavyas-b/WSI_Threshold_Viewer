@@ -1,22 +1,63 @@
-"""Session-only supplied-mask collection configuration and background indexing."""
-from PySide6 import QtCore as C
+"""Session-only supplied-mask collection configuration and background indexing.
+
+The loaded collection changes only when it is reloaded. Until the collection is
+complete (search ready), each chosen input loads at once; after that a changed
+input waits for Reload Collection and is only marked as changed. A light check
+in the background notices files added, removed or updated in the loaded inputs.
+"""
+import time
+from PySide6 import QtCore as C, QtWidgets as W
 from file_tasks import Job
-from slide_collection import CollectionSnapshot, build_collection
+from slide_collection import WATCHED, CollectionSnapshot, build_collection, disk_changes, file_digest
+from slide_library import path_identity
+
+INPUTS = ('image_folder','list_file','mask_folder','mapping_folder')
+CHECK_EVERY_MS = 5*60_000   # light on the shared drive; returning to the app also checks
+CHECK_AT_MOST_EVERY = 5   # seconds: switching windows back and forth checks once
+
+
+def same_path(first,second):
+    return first == second or bool(first and second) and path_identity(first) == path_identity(second)
 
 
 class CollectionController(C.QObject):
-    changed = C.Signal()
+    changed = C.Signal()         # the loaded collection, or its loading state, changed
+    hints_changed = C.Signal()   # only the changed-input or changed-on-disk marks changed
 
     def __init__(self,parent=None):
         super().__init__(parent)
         self.source_mode = 'images'
         self.image_folder = self.list_file = self.mask_folder = self.mapping_folder = ''
+        self.applied = dict.fromkeys(INPUTS,'')   # the inputs of the loaded (or loading) collection
         self.snapshot = CollectionSnapshot()
         self.loading = False
         self.revision = 0
         self.job = None
         self.pool = C.QThreadPool(self)
         self.pool.setMaxThreadCount(1)
+        # Files changed on disk since the collection was loaded: {input: description}.
+        self.disk_changes = {}
+        self.check_job = None
+        self.checked_at = 0.
+        self.check_pool = C.QThreadPool(self)
+        self.check_pool.setMaxThreadCount(1)
+        # Contents hashes of the masks and CSVs that views use: {(identity, (size, time)): hash}.
+        # A file whose time changed but whose contents did not (an undone edit) is unchanged.
+        self.digests = {}
+        self.digest_jobs = {}
+        self.check_timer = C.QTimer(self)
+        self.check_timer.setInterval(CHECK_EVERY_MS)
+        self.check_timer.timeout.connect(self.check_disk)
+        self.check_timer.start()
+        app = W.QApplication.instance()
+        if app is not None:
+            # A bound method, so the connection ends with this object.
+            app.applicationStateChanged.connect(self.application_state)
+
+    def application_state(self,state):
+        """Coming back to the app (after copying files in Explorer, say) checks the disk."""
+        if state == C.Qt.ApplicationActive:
+            self.check_disk()
 
     def configure(self,*,source_mode=None,image_folder=None,list_file=None,mask_folder=None,mapping_folder=None):
         if source_mode is not None and source_mode not in ('images','wsi','both'):
@@ -26,9 +67,34 @@ class CollectionController(C.QObject):
             if value is not None:
                 setattr(self,name,str(value))
         self.source_mode = 'both' if self.image_folder and self.list_file else 'wsi' if self.list_file else 'images'
-        self.reload()
+        if self.snapshot.search_ready:
+            # A complete collection stays as loaded until Reload Collection.
+            self.hints_changed.emit()
+        else:
+            self.reload()
+
+    def pending_inputs(self):
+        """The inputs changed since the collection was loaded, in display order."""
+        return tuple(name for name in INPUTS if not same_path(getattr(self,name),self.applied[name]))
+
+    def remove(self,name):
+        """Remove the PNG folder or WSI list at once: an explicit removal needs no
+        Reload. Other changed inputs stay pending."""
+        setattr(self,name,'')
+        self.source_mode = 'both' if self.image_folder and self.list_file else 'wsi' if self.list_file else 'images'
+        if not self.applied[name]:
+            self.hints_changed.emit()   # it was never loaded: only its ⓘ goes away
+            return
+        self.applied[name] = ''
+        self._index()
 
     def reload(self):
+        self.applied = {name:getattr(self,name) for name in INPUTS}
+        self._index()
+
+    def _index(self):
+        """Index the applied inputs in the background."""
+        self.disk_changes = {}
         self.revision += 1
         self.loading = True
         self.changed.emit()
@@ -37,8 +103,9 @@ class CollectionController(C.QObject):
 
     def _start(self):
         revision = self.revision
-        config = {name:getattr(self,name) for name in
-                  ('source_mode','image_folder','list_file','mask_folder','mapping_folder')}
+        config = {name:self.applied[name] for name in INPUTS}
+        config['source_mode'] = ('both' if config['image_folder'] and config['list_file']
+                                 else 'wsi' if config['list_file'] else 'images')
         self.job = Job(lambda:build_collection(**config))
         self.job.signals.done.connect(lambda result:self._finish(revision,result),C.Qt.QueuedConnection)
         self.job.signals.error.connect(lambda message,details:self._finish(revision,
@@ -52,7 +119,62 @@ class CollectionController(C.QObject):
             return
         self.snapshot = snapshot
         self.loading = False
+        self.checked_at = time.monotonic()
         self.changed.emit()
+
+    # ----- files changed on disk
+
+    def check_disk(self):
+        """Compare the loaded inputs with the disk, in the background."""
+        if (self.loading or self.check_job is not None or not self.snapshot.files
+                or time.monotonic()-self.checked_at < CHECK_AT_MOST_EVERY):
+            return
+        self.checked_at = time.monotonic()
+        snapshot,revision = self.snapshot,self.revision
+        self.check_job = Job(lambda:disk_changes(snapshot))
+        self.check_job.signals.done.connect(lambda result:self._checked(revision,result),C.Qt.QueuedConnection)
+        self.check_job.signals.error.connect(lambda message,details:self._checked(revision,None),
+                                             C.Qt.QueuedConnection)
+        self.check_pool.start(self.check_job)
+
+    def _checked(self,revision,changes):
+        self.check_job = None
+        if changes is None or revision != self.revision or self.loading or changes == self.disk_changes:
+            return
+        self.disk_changes = changes
+        self.hints_changed.emit()
+
+    def remember_digest(self,path,state,digest):
+        self.digests[(path_identity(path),state)] = digest
+
+    def digest(self,path,state):
+        """The contents hash of path as it is with this (size, time), or None while it
+        is being worked out in the background (hints_changed follows)."""
+        key = (path_identity(path),state)
+        if key in self.digests:
+            return self.digests[key]
+        if key not in self.digest_jobs:
+            job = Job(lambda:file_digest(path))
+            job.signals.done.connect(lambda digest:self._digested(key,digest),C.Qt.QueuedConnection)
+            # Unreadable: counts as changed, so Reload is still offered.
+            job.signals.error.connect(lambda message,details:self._digested(key,''),C.Qt.QueuedConnection)
+            self.digest_jobs[key] = job
+            self.check_pool.start(job)
+        return None
+
+    def _digested(self,key,digest):
+        self.digest_jobs.pop(key,None)
+        self.digests[key] = digest
+        self.hints_changed.emit()
+
+    def disk_text(self):
+        """The tooltip lines for files changed on disk, or ''."""
+        if not self.disk_changes:
+            return ''
+        lines = [f'{WATCHED[name][0]}: {text}' for name,text in self.disk_changes.items()]
+        return 'Files changed on disk since the collection was loaded:\n'+'\n'.join(lines)
+
+    # ----- text
 
     def status(self):
         if self.loading:

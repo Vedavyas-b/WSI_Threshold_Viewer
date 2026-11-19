@@ -9,7 +9,34 @@ SUCCESS_COLOR = "#1a8f4a"
 WARNING_COLOR = "#b7791f"
 
 
+def _draw_alert_icon(painter, side, color):
+    """⚠: a rounded triangle with "!", in the same line widths as the ring icons."""
+    painter.setRenderHint(G.QPainter.RenderHint.Antialiasing)
+    line = max(1.5, side * .09)
+    outline = G.QPen(G.QColor(color), line)
+    outline.setJoinStyle(C.Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(outline)
+    painter.setBrush(C.Qt.BrushStyle.NoBrush)
+    inset = line / 2 + side * .02
+    # Equal space above and below, so the triangle is centred in its box like a ring.
+    top, bottom = inset + side * .05, side - inset - side * .05
+    painter.drawPolygon(G.QPolygonF([C.QPointF(side * .5, top),
+                                     C.QPointF(side - inset, bottom),
+                                     C.QPointF(inset, bottom)]))
+    pen = G.QPen(G.QColor(color), max(1.8, side * .13))
+    pen.setCapStyle(C.Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    painter.drawLine(C.QPointF(side * .5, side * .40), C.QPointF(side * .5, side * .60))
+    dot = pen.widthF() * .62
+    painter.setPen(C.Qt.PenStyle.NoPen)
+    painter.setBrush(G.QColor(color))
+    painter.drawEllipse(C.QPointF(side * .5, side * .75), dot, dot)
+
+
 def _draw_ring_icon(painter, side, kind, color):
+    if kind == "alert":
+        _draw_alert_icon(painter, side, color)
+        return
     painter.setRenderHint(G.QPainter.RenderHint.Antialiasing)
     ring = max(1.5, side * .09)                 # ring line never thinner than 1.5 px
     inset = ring / 2 + side * .02
@@ -68,7 +95,8 @@ class _RingIconEngine(G.QIconEngine):
 
 
 def ring_icon(kind, color=None):
-    """QIcon: "success" (green tick), "warning" (amber !) or "info" (an i; give its color)."""
+    """QIcon: "success" (green tick), "warning" (amber !), "alert" (amber ⚠ triangle)
+    or "info" (an i; give its color)."""
     return G.QIcon(_RingIconEngine(kind, color or (SUCCESS_COLOR if kind == "success" else WARNING_COLOR)))
 
 

@@ -85,7 +85,34 @@ views are ready, for example **34/36 views ready to open**. **View Issues**
 shows affected slides; ready slides remain usable. Reload Collection refreshes
 filenames and image headers without decoding full images or opening WSIs; a
 short notice confirms when it finishes, with the number of views ready.
-Setup is session-only and never changes already loaded slides.
+Setup is session-only.
+
+### Changes and Reload Collection
+
+While you are still setting up, each selection loads at once. Once the collection
+is complete, it stays as loaded until you click **Reload Collection**:
+
+- **ⓘ on a folder or source button**: you chose a different folder or list, but it
+  is not applied yet. Search and the open views keep using the loaded collection.
+  Hover over it to see the new and the loaded paths. **Remove PNG Folder** and
+  **Remove WSI List** in the source menu apply at once, without Reload.
+- **⚠ (amber triangle) on Reload Collection**: files were added, removed or updated in
+  the loaded folders or WSI list since they were loaded. Hover over it to see how
+  many, then reload to use them. The app checks when you switch back to it and
+  every five minutes; it compares file names, sizes and times (and the WSI list's
+  contents, so an edit that is undone no longer counts).
+- **ⓘ on Reload Collection**: this tab's view uses an older mask or mapping CSV
+  than the collection, for example after a reload in another tab. Each view
+  remembers the contents of its mask and CSV, so if a changed file is put back
+  as it was, the ⓘ clears in every tab that still shows the original.
+
+Reload Collection updates the view of the tab where you click it: a changed
+mask or mapping CSV is swapped in and the distance map rebuilt, keeping the
+image, thresholds and zoom (no WSI is read again). Other tabs keep their views
+unchanged, with the ⓘ, so you can compare the old and new results side by side;
+click Reload Collection in such a tab to update it too. A slide that the reloaded
+collection can no longer open (for example, its CSV is missing in the new mapping
+folder) keeps its current files, and the notice says so.
 
 ### Search and opening
 

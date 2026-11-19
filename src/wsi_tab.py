@@ -31,6 +31,8 @@ from native_controls import AdvancedInputs, ZoomField, NumberField, SidebarCard,
 from native_dialogs import ErrorDialog, ask
 from supplied_loading import load_manual_base as load_base, load_supplied_study
 from view_file import verify_generated_mask
+from slide_collection import file_digest
+from slide_library import path_identity
 from slide_view import SlideView
 from workspace_loading import WorkspaceLoading
 from wsi_data import (BASE_FILTER, IMAGE_EXTENSIONS, WSI_EXTENSIONS, MASK_FILTER, INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id,
@@ -73,6 +75,18 @@ def same_file(first,second):
         return False
 
 
+def collection_digests(record,keys=('mask','csv')):
+    """Contents hashes of a collection slide's mask and CSV (run in a worker). A file
+    that cannot be read is left out, so it later counts as changed."""
+    digests = {}
+    for key in keys:
+        try:
+            digests[key] = file_digest(record.mask_path if key == 'mask' else record.csv_path)
+        except OSError:
+            pass
+    return digests
+
+
 def app_settings():
     # Uses the default format, so tests can point it at a temporary folder.
     return C.QSettings(C.QSettings.defaultFormat(),C.QSettings.UserScope,*SETTINGS_NAME)
@@ -101,6 +115,10 @@ class Slide:
         self.input_revision = 0
         self.mask_lease = None
         self.mask_provenance = None
+        # Opened from the collection: which files it named then (CollectionSnapshot.stamp),
+        # and the contents hashes of its mask and CSV ({'mask': hash, 'csv': hash}).
+        self.collection_stamp = None
+        self.collection_digests = {}
 
     def name(self):
         return slide_name(self.paths['base']) if self.paths.get('base') else None
@@ -140,7 +158,20 @@ class Slide:
         copy.base,copy.mask = self.base,self.mask
         copy.mask_provenance = deepcopy(self.mask_provenance)
         copy.mask_lease = self.mask_lease.clone() if self.mask_lease is not None else None
+        copy.collection_stamp = self.collection_stamp
+        copy.collection_digests = dict(self.collection_digests)
         return copy
+
+    def collection_files(self):
+        """The stamp's (base, mask, csv) identities while this Slide still uses the
+        files it was opened with from the collection, else None (never opened from
+        it, or an input was replaced by hand since)."""
+        stamp = self.collection_stamp
+        if stamp is None or self.mask_provenance is not None:
+            return None
+        files = (stamp[0],stamp[1][0],stamp[2][0])
+        current = tuple(path_identity(self.paths.get(key,'')) for key in ('base','mask','csv'))
+        return files if current == files else None
 
     def copy_loaded(self):
         """Independent input state, sharing arrays that the viewer only reads.
@@ -284,6 +315,8 @@ class WsiTab(W.QWidget):
         self.section('Slide Collection',scope='Shared Across Tabs')
         self.library_controls = LibraryControls(window.library)
         self.library_controls.selection_finished.connect(self.restore_library_focus,C.Qt.QueuedConnection)
+        self.library_controls.stale_view = self.stale_collection_text
+        self.library_controls.update_view = self.update_from_collection
         self.form.addWidget(self.library_controls)
         self.add_view_section()
         # Manual replacements follow the selected pane in Compare.
@@ -777,6 +810,8 @@ class WsiTab(W.QWidget):
 
     def update_controls(self):
         self.update_sidebar_panes()
+        # The ⓘ on Reload Collection follows this tab's views (it is cheap: at most two).
+        self.library_controls.refresh_reload()
         self.compare.setEnabled(self.library_pending_key is None
                                 and not (self.busy and self.pane_library_request is not None))
         can_link = self.navigation_link_available()
@@ -1846,8 +1881,12 @@ class WsiTab(W.QWidget):
         self.load_generation += 1
         generation = self.load_generation
         cancel = self.load_cancel = threading.Event()
+        stamp = self.window.library.snapshot.stamp(record)
+        digests = {}
         def read(stage,progress):
-            return load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
+            result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
+            digests.update(collection_digests(record))
+            return result
         def current():
             return (not cancel.is_set() and generation == self.load_generation and self.comparing()
                     and self.slides[pane] is original
@@ -1865,6 +1904,7 @@ class WsiTab(W.QWidget):
             candidate = Slide()
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
+            self.adopt_collection_files(candidate,stamp,digests)
             self.slides[pane] = candidate
             if original is not None and original not in self.slides:
                 original.release_mask()
@@ -1925,8 +1965,12 @@ class WsiTab(W.QWidget):
         self.pane_overlays[0] = defaults.get('overlay',True)
         self.show_overlay.setChecked(self.pane_overlays[0])
         del blocker
+        stamp = self.window.library.snapshot.stamp(record)
+        digests = {}
         def read(stage,progress):
-            return load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
+            result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
+            digests.update(collection_digests(record))
+            return result
         def loaded(result):
             self.finish_processing()
             self.busy = False
@@ -1941,6 +1985,7 @@ class WsiTab(W.QWidget):
             candidate = Slide()
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
+            self.adopt_collection_files(candidate,stamp,digests)
             original.release_mask()
             self.slides[0] = candidate
             self.invalidate(candidate)
@@ -1958,6 +2003,139 @@ class WsiTab(W.QWidget):
                  progress=True,stages=True,pool=self.window.analysis_pool)
         self.update_controls()
         self.update_tab_name()
+
+    # ----- keeping a collection view up to date
+
+    def collection_updates(self,unknown_changed=False):
+        """What Reload Collection would change in this tab's views.
+
+        updates: (Slide, record, stamp, {'mask'/'csv': path}) for each shown Slide
+        opened from the collection whose mask or CSV the collection now names
+        differently, or which changed on disk since it was opened.
+        kept: (Slide, record or None) for such a Slide the collection can no longer
+        open (removed from the sources, or its mask or CSV missing).
+        unknown_changed: a file whose contents are not compared yet counts as changed
+        (Reload does not wait; it reads the file again anyway)."""
+        library = self.window.library
+        updates,kept,seen = [],[],set()
+        if library.loading:
+            return updates,kept
+        snapshot = library.snapshot
+        for _,slide in self.shown_slides():
+            if slide is None or id(slide) in seen:
+                continue
+            seen.add(id(slide))
+            files = slide.collection_files()
+            if files is None:
+                continue
+            record = snapshot.find(files[0])
+            if record is None or not record.open_ready:
+                kept.append((slide,record))
+                continue
+            stamp = snapshot.stamp(record)
+            old = slide.collection_stamp
+            changes,same = {},list(old)
+            for index,key,path in ((1,'mask',record.mask_path),(2,'csv',record.csv_path)):
+                new,before = stamp[index],old[index]
+                if new == before:
+                    continue
+                if new[0] == before[0] and key in slide.collection_digests:
+                    # Same file with a new time: compare contents (worked out in the background).
+                    digest = library.digest(path,new[1])
+                    if digest is None and not unknown_changed:
+                        continue   # not known yet; decided when it is
+                    if digest == slide.collection_digests[key]:
+                        same[index] = new   # an edit that was undone: still the same file
+                        continue
+                changes[key] = path
+            if changes:
+                updates.append((slide,record,stamp,changes))
+            elif tuple(same) != old:
+                slide.collection_stamp = tuple(same)
+        return updates,kept
+
+    def adopt_collection_files(self,slide,stamp,digests):
+        """Record which collection files slide now uses, and share their hashes."""
+        slide.collection_stamp = stamp
+        slide.collection_digests.update(digests)
+        for index,key in ((1,'mask'),(2,'csv')):
+            if key in digests and stamp[index][1] is not None:
+                self.window.library.remember_digest(slide.paths.get(key,''),stamp[index][1],digests[key])
+
+    @staticmethod
+    def collection_change_text(changes):
+        return 'new '+' and '.join(('tissue mask' if key == 'mask' else 'mapping CSV') for key in changes)
+
+    def stale_collection_text(self):
+        """For the ⓘ on Reload Collection: this tab's views that are older than the collection."""
+        if self.busy:
+            return ''
+        updates,_ = self.collection_updates()
+        if not updates:
+            return ''
+        return ('This view uses older files than the collection:\n'
+                +'\n'.join(f'{record.name}: {self.collection_change_text(changes)}'
+                           for _,record,_,changes in updates))
+
+    def update_from_collection(self):
+        """After Reload Collection in this tab: swap in the views' new mask or CSV and
+        rebuild, keeping the image (no WSI is read again), the thresholds and the zoom.
+        Returns a note for the reload notice."""
+        updates,kept = self.collection_updates(unknown_changed=True)
+        notes = [f'{record.name if record is not None else slide.name()} kept its current files: '
+                 +(record.collection_status if record is not None else 'not in the collection')
+                 for slide,record in kept]
+        if updates and (self.busy or self.importing):
+            notes.append('This view is busy. Click Reload Collection again to update it.')
+            updates = []
+        if not updates:
+            return '\n'.join(notes)
+        revisions = [(slide,slide.input_revision) for slide,*_ in updates]
+        def read():
+            masks = []
+            for slide,record,_,changes in updates:
+                if 'csv' in changes:
+                    validate_mapping_csv(changes['csv'])
+                mask = None
+                if 'mask' in changes:
+                    mask = read_image(changes['mask'],'L')
+                    if mask.ndim != 2 or mask.size == 0 or np.any((mask != 0) & (mask != 255)):
+                        raise ValueError(f'The new tissue mask of {record.name} must contain only '
+                                         'black (0) and white (255) pixels.')
+                    if slide.base is not None and slide.base.shape[:2] != mask.shape:
+                        raise ValueError(f'The new tissue mask of {record.name} does not match its image size. '
+                                         'The mask will not be resized.')
+                masks.append(mask)
+                digests.append(collection_digests(record,tuple(changes)))
+            return masks
+        digests = []
+        def loaded(masks):
+            self.finish_processing()
+            self.busy = False
+            if any(slide not in self.slides or slide.input_revision != revision for slide,revision in revisions):
+                self.set_status('Inputs changed while updating; this view was kept as it was.')
+                self.update_controls()
+                return
+            for (slide,record,stamp,changes),mask,hashes in zip(updates,masks,digests):
+                if mask is not None:
+                    slide.release_mask()
+                    slide.mask_provenance = None
+                    slide.mask = mask
+                slide.paths.update(changes)
+                self.adopt_collection_files(slide,stamp,hashes)
+                LOAD_LOG.info('Updated %s from the reloaded collection: %s\n%s',record.name,
+                              self.collection_change_text(changes),'\n'.join(changes.values()))
+                self.invalidate(slide)
+            self.drop_import_mark()
+            self.update_inputs()
+            self.update_controls()
+            self.build()
+        self.timer.stop()
+        self.run(read,loaded,'Updating this view from the reloaded collection',LOAD_LOG)
+        self.update_controls()
+        notes.insert(0,'Updating this view: '+'; '.join(f'{record.name}, {self.collection_change_text(changes)}'
+                                                         for _,record,_,changes in updates))
+        return '\n'.join(notes)
 
     def start_wsi_load(self,pane,path,stale,explicit_mask):
         self.pane_library_request = None
