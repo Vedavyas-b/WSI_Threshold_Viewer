@@ -255,7 +255,9 @@ class CollectionControls(W.QWidget):
         layout.addLayout(row)
         self.mask_button.clicked.connect(lambda:self.select_folder('mask_folder',self.mask_button))
         self.mapping_button.clicked.connect(lambda:self.select_folder('mapping_folder',self.mapping_button))
-        self.reload_button.clicked.connect(library.reload)
+        # Only the tab whose Reload was clicked reports the result.
+        self.reload_requested = False
+        self.reload_button.clicked.connect(self.reload_collection)
         self.missing_button.clicked.connect(self.show_missing)
         library.changed.connect(self.refresh)
         self.refresh()
@@ -299,6 +301,28 @@ class CollectionControls(W.QWidget):
             button.clearFocus()
             self.selection_finished.emit()
 
+    def reload_collection(self):
+        self.reload_requested = True
+        self.reload_button.clearFocus()
+        self.library.reload()
+
+    def report_reload(self):
+        """A short notice once a requested reload has finished."""
+        lib,s = self.library,self.library.snapshot
+        if not self.reload_requested or lib.loading:
+            return
+        self.reload_requested = False
+        notice = getattr(self.window(),'copy_notice',None)
+        if notice is None:
+            return
+        if s.list_error or s.mask_error or s.mapping_error:
+            notice.notify('Reload finished with errors. Hover over the buttons for details.',4000)
+        elif s.search_ready:
+            ready = sum(slide.open_ready for slide in s.slides)
+            notice.notify(f'Collection reloaded successfully: {ready:,}/{len(s.slides):,} views ready',3000)
+        else:
+            notice.notify('Collection reloaded successfully',3000)
+
     def refresh(self):
         lib,s = self.library,self.library.snapshot
         self.clear_images_action.setEnabled(bool(lib.image_folder))
@@ -333,6 +357,7 @@ class CollectionControls(W.QWidget):
         self.status.style().unpolish(self.status); self.status.style().polish(self.status)
         self.reload_button.setEnabled(bool(lib.image_folder or lib.list_file or lib.mask_folder or lib.mapping_folder) and not lib.loading)
         self.missing_button.setVisible(bool(s.missing or s.ambiguous) and not lib.loading)
+        self.report_reload()
 
     def show_missing(self):
         s = self.library.snapshot

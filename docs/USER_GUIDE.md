@@ -83,7 +83,8 @@ ignore masks are not automatically subtracted.
 Search enables after all selections are indexed. The status reports how many
 views are ready, for example **34/36 views ready to open**. **View Issues**
 shows affected slides; ready slides remain usable. Reload Collection refreshes
-filenames and image headers without decoding full images or opening WSIs.
+filenames and image headers without decoding full images or opening WSIs; a
+short notice confirms when it finishes, with the number of views ready.
 Setup is session-only and never changes already loaded slides.
 
 ### Search and opening
