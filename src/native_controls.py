@@ -24,43 +24,6 @@ def touchpad_scroll(event,owner):
     return touchpad or now-getattr(owner,'last_touchpad_scroll',float('-inf')) < TOUCHPAD_MEMORY
 
 
-class MenuClosingFade(W.QWidget):
-    """Noninteractive snapshot: let the native menu release focus immediately."""
-    def __init__(self,parent,duration,curve):
-        super().__init__(parent,C.Qt.ToolTip | C.Qt.FramelessWindowHint
-                         | C.Qt.NoDropShadowWindowHint | C.Qt.WindowTransparentForInput
-                         | C.Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(C.Qt.WA_TranslucentBackground)
-        self.setAttribute(C.Qt.WA_TransparentForMouseEvents)
-        self.setAttribute(C.Qt.WA_ShowWithoutActivating)
-        self.setFocusPolicy(C.Qt.NoFocus)
-        self.snapshot = G.QPixmap()
-        self.fade = C.QPropertyAnimation(self,b'windowOpacity',self)
-        self.fade.setDuration(duration)
-        self.fade.setEasingCurve(curve)
-        self.fade.finished.connect(self.stop)
-
-    def start(self,snapshot,geometry,opacity):
-        self.stop()
-        self.snapshot = snapshot
-        self.setGeometry(geometry)
-        self.setWindowOpacity(opacity)
-        self.show()
-        self.fade.setStartValue(opacity)
-        self.fade.setEndValue(0.)
-        self.fade.start()
-
-    def stop(self):
-        self.fade.stop()
-        self.hide()
-        self.snapshot = G.QPixmap()
-
-    def paintEvent(self,event):
-        painter = G.QPainter(self)
-        painter.drawPixmap(self.rect(),self.snapshot)
-        painter.end()
-
-
 def paint_panel_shadow(widget):
     """The soft shadow every dropdown draws in the six transparent pixels around
     its rounded panel, so all dropdowns look alike."""
@@ -75,11 +38,14 @@ def paint_panel_shadow(widget):
 
 
 class ToolbarMenu(W.QMenu):
-    """Softly opening menu; root menus align below a button, submenus have a panel gap."""
-    BUTTON_TRANSITION_MS = 360
-    BUTTON_TRANSITION_CURVE = C.QEasingCurve.InOutCubic
-    OPEN_MS = CLOSE_MS = BUTTON_TRANSITION_MS
-    OPEN_CURVE = CLOSE_CURVE = BUTTON_TRANSITION_CURVE
+    """A toolbar menu: root menus align below a button, submenus have a panel gap.
+
+    It opens and closes at once. Fading a translucent menu window (its window
+    opacity) made it blink on Windows as it appeared, so only the button's ▾
+    turns; OPEN_MS and CLOSE_MS time that turn."""
+    OPEN_MS,OPEN_CURVE = 160,C.QEasingCurve.OutCubic
+    CLOSE_MS,CLOSE_CURVE = 120,C.QEasingCurve.InCubic
+    BUTTON_TRANSITION_MS,BUTTON_TRANSITION_CURVE = OPEN_MS,OPEN_CURVE   # the button's turning ▾
     PANEL_MARGIN = 6
     PANEL_GAP = 4
 
@@ -87,20 +53,8 @@ class ToolbarMenu(W.QMenu):
         super().__init__(parent)
         self.anchor_button = button
         self.setProperty('toolbarPopup',True)
-        self.closing_fade = None
-        self.fade = C.QPropertyAnimation(self,b'windowOpacity',self)
-        self.fade.setDuration(self.OPEN_MS)
-        self.fade.setStartValue(0.)
-        self.fade.setEndValue(1.)
-        self.fade.setEasingCurve(self.OPEN_CURVE)
 
     def showEvent(self,event):
-        if self.closing_fade is not None:
-            self.closing_fade.stop()
-        self.fade.stop()
-        self.fade.setStartValue(0.)
-        self.fade.setEndValue(1.)
-        self.setWindowOpacity(0.)
         super().showEvent(event)
         button = self.anchor_button
         if button is None:
@@ -116,7 +70,6 @@ class ToolbarMenu(W.QMenu):
                 x = right if right+self.width() <= available.right()+1 else left
                 x = max(available.left(),min(x,available.right()-self.width()+1))
                 self.move(x,self.y())
-            self.fade.start()
             return
         # Six transparent pixels around the rounded panel hold the soft shadow.
         # Align the panel, rather than the shadow's outer edge, with the button.
@@ -135,25 +88,11 @@ class ToolbarMenu(W.QMenu):
                     -self.height()+panel_margin-self.PANEL_GAP)).y())
             position.setY(max(available.top(),position.y()))
         self.move(position)
-        self.fade.start()
 
     def paintEvent(self,event):
         if self.objectName() != 'exportMenu':
             paint_panel_shadow(self)
         super().paintEvent(event)
-
-    def hideEvent(self,event):
-        self.fade.stop()
-        host = self.parentWidget()
-        while isinstance(host,W.QMenu):
-            host = host.parentWidget()
-        if (host is not None and host.isVisible() and host.isActiveWindow()
-                and not C.QCoreApplication.closingDown() and self.windowOpacity() > 0):
-            if self.closing_fade is None:
-                self.closing_fade = MenuClosingFade(host,self.CLOSE_MS,self.CLOSE_CURVE)
-            self.closing_fade.start(self.grab(),self.geometry(),self.windowOpacity())
-        super().hideEvent(event)
-        self.setWindowOpacity(1.)
 
 
 class DropdownArrow(C.QObject):
