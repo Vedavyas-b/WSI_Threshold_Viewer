@@ -23,6 +23,49 @@ def anomaly_score(distances,labels,lower,upper):
     return float(np.mean(scores(valid,lower,upper))) if len(valid) else None
 
 
+ZOOM_SIDE_LIMIT = 6000   # the longest side of a saved zoomed region, in pixels
+
+
+def zoom_factor(height,width,scale,limit=ZOOM_SIDE_LIMIT):
+    """How much zoomed_region enlarges a height x width crop at scale: never below
+    the image's own pixels, and its longest side within limit."""
+    return max(1.,min(float(scale),limit/max(height,width)))
+
+
+def zoomed_region(image,region,scale,limit=ZOOM_SIDE_LIMIT,height=None):
+    """The part of image inside region (x0, y0, x1, y1, in image pixels), enlarged by
+    scale (the view's zoom; screen pixels per image pixel) so the PNG shows it about as
+    large as on screen. Pixels are repeated, never blended, so heatmap squares stay
+    sharp; it is never made smaller than the image's own pixels, and its longest side
+    stays within limit. With height, it is enlarged to that height instead (see
+    matched_height)."""
+    x0,y0,x1,y1 = region
+    crop = image[y0:y1,x0:x1]
+    crop_height,crop_width = crop.shape[:2]
+    if not crop_height or not crop_width:
+        return crop.copy()
+    factor = (max(1.,height/crop_height) if height else
+              zoom_factor(crop_height,crop_width,scale,limit))
+    if factor <= 1:
+        return crop.copy()
+    rows = np.minimum((np.arange(round(crop_height*factor))/factor).astype(int),crop_height-1)
+    cols = np.minimum((np.arange(round(crop_width*factor))/factor).astype(int),crop_width-1)
+    return crop[rows][:,cols]
+
+
+def matched_height(regions,limit=ZOOM_SIDE_LIMIT):
+    """One height for zoomed crops saved side by side, so they line up without white
+    below the shorter one: the tallest as zoomed_region would make it, lowered if
+    another crop would pass limit (crops are never shrunk, so in that extreme a
+    taller crop keeps its own height). regions: [((x0, y0, x1, y1), scale), ...]."""
+    sizes = [(y1-y0,x1-x0,scale) for (x0,y0,x1,y1),scale in regions if y1 > y0 and x1 > x0]
+    if not sizes:
+        return None
+    tallest = max(round(height*zoom_factor(height,width,scale,limit)) for height,width,scale in sizes)
+    within = min(limit*height/max(height,width) for height,width,_ in sizes)
+    return max(1,round(min(tallest,within)))
+
+
 def threshold_label(settings):
     """The thresholds as named in saved files, e.g. LT500_UT580, or
     A_LT500_UT580_B_LT510_UT590 for a comparison. Identical settings are named

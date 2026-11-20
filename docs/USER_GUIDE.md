@@ -306,13 +306,19 @@ Controls are available only when they can be used:
 | Control | Needs |
 | --- | --- |
 | Threshold fields | The distance map |
-| **Show Overlay**, **Overlay Opacity**, **Save Visualization PNG…**, **Export → All Tabs as CSV…** | A heatmap |
+| **Show Overlay**, **Overlay Opacity** | A heatmap |
 | **Build Heatmap** | All three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing) |
 | Typed zoom and wheel zoom | Both thresholds committed for that image, with upper ≥ lower |
 | **Fit (F)** | The same as zoom: both thresholds committed for the selected image, with upper ≥ lower |
 
 Keyboard shortcuts follow the same rules. Clearing a threshold locks zoom again;
 automatic fitting and restoring a shared view still position the image.
+
+**Save Visualization PNG…** (Ctrl+S) and **Export** (**This View…** Ctrl+E,
+**All Tabs as CSV…**) can always be chosen. When one cannot be done yet, a short
+popup at the bottom of the window says why for about two seconds (for example
+"Load a WSI in this tab first.", "Enter the lower and upper thresholds." or "Wait
+for the heatmap to finish updating, then save."), and nothing else opens.
 
 ## Titles
 
@@ -450,8 +456,18 @@ table has a Left and a Right column.
 
 ## Save and export
 
-**Menu ▾ → Save Visualization PNG…** (Ctrl+S) saves the active tab's full
-composite at analysis resolution, with the current overlay opacity.
+**Menu ▾ → Save Visualization PNG…** (Ctrl+S) saves what the tab shows, with the
+current overlay opacity: at Fit, the whole slide at analysis resolution; zoomed in,
+the part of the slide in view, enlarged about as on screen (heatmap squares stay
+sharp). A zoomed region has the whole slide's proportions: the part in view is
+widened in its shorter direction, around the same centre, so a wide window still
+gives a PNG shaped like the slide and nothing in view is left out. In Compare each image saves the part its own view shows, also with the right
+image in its second-monitor window, and the two get the same height (each keeps
+its own slide's shape), so neither has white space below it. To save the whole slide while zoomed in, press
+**F** (Fit) first.
+
+- A zoomed region has the same caption band as the whole slide; its suggested
+  name ends in `_zoom`, for example `slide_LT500_UT580_zoom.png`.
 
 - A white band above the image names the WSI and the lower and upper thresholds,
   so the PNG explains itself wherever it is opened. With a
@@ -509,7 +525,7 @@ mask file on the share like any other input.
 
 **Export.** Choose **Menu ▾ → Export → This View…** (Ctrl+E). The tab needs all its
 inputs, a built distance map and valid thresholds (in Compare, on both sides);
-typed values are applied first, and a message says what is still missing.
+typed values are applied first, and a short popup says what is still missing.
 
 - The suggested name is `SlideName_LT500_UT580.wsiview`. Comparisons with different settings use
   `SlideA_vs_SlideB_A_LT500_UT580_B_LT510_UT590.wsiview`; equal settings are named

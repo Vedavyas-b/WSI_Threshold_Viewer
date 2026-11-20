@@ -578,19 +578,13 @@ class Window(PaintedTitleBar,W.QMainWindow):
             self.remove_tabs([tab])
 
     def update_actions(self,*args):
-        """Enable Save and the exports only when they can be used, saying why otherwise."""
+        """Save and the exports stay usable all the time: when one cannot be done
+        yet, choosing it (or its shortcut) says why in a short popup instead."""
         if not hasattr(self,'export_view_action'):
             return
-        tab = self.tabs.currentWidget()
-        self.save_action.setEnabled(tab is not None and tab.has_heatmap())
-        table = any(self.tabs.widget(i).has_heatmap() for i in range(self.tabs.count()))
-        self.export_action.setEnabled(table)
-        self.export_action.setToolTip('' if table else 'Build a heatmap in at least one tab first.')
-        # Whether the view is complete is checked on export, after typed values are applied.
-        view = tab is not None and tab.base is not None and not tab.importing
-        self.export_view_action.setEnabled(view)
-        self.export_view_action.setToolTip('' if view else 'Load a WSI in this tab first.')
-        self.export_menu.menuAction().setEnabled(table or view)
+        for action in (self.save_action,self.export_action,self.export_view_action,self.export_menu.menuAction()):
+            action.setEnabled(True)
+            action.setToolTip('')
 
     def cycle_tabs(self,step):
         if self.tabs.count():
@@ -627,6 +621,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
         tabs = [self.tabs.widget(index) for index in range(self.tabs.count())]
         tabs = [tab for tab in tabs if tab.has_heatmap()]
         if not any(tab.heatmap_settings() for tab in tabs):
+            self.copy_notice.hint('Build a heatmap in at least one tab first to export the settings.')
             return
         user = self.require_name()
         if not user:
@@ -708,17 +703,24 @@ class Window(PaintedTitleBar,W.QMainWindow):
     def export_view(self):
         """Export ▾ This View…: save the current tab as a .wsiview file."""
         tab = self.tabs.currentWidget()
-        if tab is None or self.view_job is not None or not self.export_view_action.isEnabled():
+        if tab is None:
+            return
+        if tab.base is None:
+            self.copy_notice.hint('Load a WSI in this tab first.')
+            return
+        if tab.importing:
+            self.copy_notice.hint('Wait for the WSI to finish loading, then export.')
             return
         self.export_tab_view(tab)
 
     def export_tab_view(self,tab,on_success=None):
         if self.view_job is not None:
+            self.copy_notice.hint('Wait a moment: a view is still being saved or opened.')
             return
         try:
             state = tab.view_state()
         except ValueError as exc:
-            show_message(self,'info','Export This View','This View Is Not Ready to Export',str(exc))
+            self.copy_notice.hint(str(exc))   # what is missing, briefly; no dialog to close
             tab.focus_image()
             return
         exported_state = tab.editable_state()

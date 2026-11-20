@@ -1110,6 +1110,11 @@ class CopyNotice(W.QLabel):
         parent = self.parentWidget()
         self.move(max(0,(parent.width()-self.width())//2),max(0,parent.height()-self.height()-24))
 
+    def hint(self,message):
+        """Why something cannot be done yet: about two seconds, a little longer for
+        longer messages, so they can be read."""
+        self.notify(message,2000 if len(message) <= 60 else 2600)
+
     def notify(self,message,duration_ms=1800):
         self.setText(message)
         self.adjustSize()

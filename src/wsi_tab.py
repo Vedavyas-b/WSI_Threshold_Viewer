@@ -6,6 +6,7 @@ Also the tab bar that shows WSI names. Data checks and export files are handled 
 wsi_data and heatmap_export; this module keeps only their UI.
 """
 import itertools
+import math
 import logging
 import os
 import re
@@ -25,7 +26,8 @@ from engine import blend, coarse_inputs, reconstruct, render_layer
 from file_tasks import Job, plain_message
 from collection_controls import CollectionControls as LibraryControls
 from slide_picker import PanePlaceholder
-from heatmap_export import anomaly_percentage, anomaly_score, save_visualization, threshold_label, unique_path
+from heatmap_export import (anomaly_percentage, anomaly_score, matched_height, save_visualization, threshold_label, unique_path,
+                            zoomed_region)
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
 from pane_info import PaneInfoBar, clean_title, inputs_line
@@ -2938,16 +2940,83 @@ class WsiTab(W.QWidget):
 
     # ----- saving
 
-    def save(self):
-        # Every shown image must have its current heatmap; an empty left side is left out.
+    @staticmethod
+    def visible_region(view):
+        """(region, scale): the part of the image to save for what the view shows, as
+        (x0, y0, x1, y1) in image pixels, and the zoom; region is None at Fit or whenever
+        it would be the whole image.
+
+        The region has the whole slide's proportions, like a full save: the part in view,
+        widened in its shorter direction around the same centre (and kept inside the
+        slide), so nothing seen is left out."""
+        scale = view.transform().m11()
+        full = view.item.boundingRect()
+        if view.auto_fit or full.isEmpty():
+            return None,scale
+        rect = view.mapToScene(view.viewport().rect()).boundingRect().intersected(full)
+        width,height = round(full.width()),round(full.height())
+        x0,y0 = max(0,math.floor(rect.left())),max(0,math.floor(rect.top()))
+        x1,y1 = min(width,math.ceil(rect.right())),min(height,math.ceil(rect.bottom()))
+        if x1 <= x0 or y1 <= y0:
+            return None,scale
+        x0,x1,y0,y1 = WsiTab.slide_shaped(x0,x1,y0,y1,width,height)
+        if x0 == 0 and y0 == 0 and x1 >= width and y1 >= height:
+            return None,scale
+        return (x0,y0,x1,y1),scale
+
+    @staticmethod
+    def slide_shaped(x0,x1,y0,y1,width,height):
+        """The region x0-x1, y0-y1 widened in its shorter direction to the proportions
+        of a width x height slide, around the same centre, and moved inside the slide."""
+        aspect = width/height
+        span_x,span_y = x1-x0,y1-y0
+        if span_x/span_y > aspect:
+            span_y = min(height,round(span_x/aspect))
+        else:
+            span_x = min(width,round(span_y*aspect))
+        centre_x,centre_y = (x0+x1)/2,(y0+y1)/2
+        x0 = min(max(0,round(centre_x-span_x/2)),width-span_x)
+        y0 = min(max(0,round(centre_y-span_y/2)),height-span_y)
+        return x0,x0+span_x,y0,y0+span_y
+
+    def save_problem(self):
+        """Why the picture cannot be saved yet, or None when it can. Every shown image
+        must have its current heatmap; an empty left side is left out. Only an image
+        still missing its heatmap is asked about (inputs, distance map, thresholds)."""
         left = self.base is not None
         right = self.comparing() and self.right_has_image()
+        if not (left or right):
+            return 'Load a WSI in this tab first.'
+        for field in (self.lower,self.upper,self.lower_b,self.upper_b):
+            field.commit()   # typed values count, as when exporting
         current = self.overlay_revision == self.revision
-        if (self.busy or self.timer.isActive() or not (left or right)
-                or (left and (self.composite is None or (self.pane_overlays[0] and not current)))
-                or (right and (self.overlay_b is None or not current))):
-            self.set_status('Wait for a valid heatmap preview before saving.')
+        absent = [pane for pane,shown,layer in ((0,left,self.composite),(1,right,self.overlay_b))
+                  if shown and layer is None]
+        stale = ((left and self.pane_overlays[0] and not current) or (right and not current)
+                 or self.busy or self.timer.isActive())
+        if not absent and not stale:
+            return None
+        for pane in absent:
+            slide = self.slides[pane]
+            if not slide.complete():
+                missing = [INPUT_NAMES[key].lower() for key in INPUT_NAMES if slide.input_path(key) is None]
+                return 'Load the '+', '.join(missing)+self.where(pane)+' to save the picture.'
+            if slide.distance is None:
+                return 'Wait until the distance map'+self.where(pane)+' is built, then save.'
+        problem = self.threshold_problem()
+        if problem:
+            return problem
+        if absent and not (self.busy or self.timer.isActive()):
+            return 'Build the heatmap first to save the picture.'
+        return 'Wait for the heatmap to finish updating, then save.'
+
+    def save(self):
+        problem = self.save_problem()
+        if problem:
+            self.window.copy_notice.hint(problem)
             return
+        left = self.base is not None
+        right = self.comparing() and self.right_has_image()
         # The views draw the heatmap layer over the image; the PNG gets the same
         # picture as one image, blended at the current opacity.
         opacity = self.opacity_fraction()
@@ -2958,6 +3027,20 @@ class WsiTab(W.QWidget):
         if right:
             lower,upper = (field.value() for field in self.threshold_fields(1))
             panes.append((self.slides[1],lower,upper,picture(self.slides[1],self.overlay_b,self.pane_overlays[1])))
+        # The PNG follows the view: zoomed in, each image saves the part its view shows
+        # (enlarged about as on screen); at Fit, the whole slide.
+        shown_panes = ([0] if left else [])+([1] if right else [])
+        regions = [self.visible_region((self.view,self.view_b)[pane]) for pane in shown_panes]
+        if len(panes) == 2 and any(region for region,_ in regions):
+            # Side by side, zoomed: both images get the same height, so neither has white
+            # below it. A side at Fit counts as its whole slide at its own pixels.
+            regions = [(region,scale) if region else ((0,0,image.shape[1],image.shape[0]),1.)
+                       for (region,scale),(*_,image) in zip(regions,panes)]
+            height = matched_height(regions)
+        else:
+            height = None
+        panes = [(slide,lower,upper,zoomed_region(image,region,scale,height=height) if region else image)
+                 for (slide,lower,upper,image),(region,scale) in zip(panes,regions)]
         settings = [(lower,upper) for _,lower,upper,_ in panes]
         names = []
         for slide,*_ in panes:
@@ -2965,7 +3048,8 @@ class WsiTab(W.QWidget):
                 names.append(slide.name() or 'visualization')
         # Thresholds are recorded in the file name and above each image; the PNG has no metadata.
         label = threshold_label(settings)
-        suggested = unique_path(Path(last_save_folder())/f'{"_vs_".join(names)}_{label}.png')
+        zoom = '_zoom' if any(region for region,_ in regions) else ''
+        suggested = unique_path(Path(last_save_folder())/f'{"_vs_".join(names)}_{label}{zoom}.png')
         path,_ = W.QFileDialog.getSaveFileName(self,'Save Visualization PNG',str(suggested),'PNG (*.png)',
                                                options=W.QFileDialog.DontConfirmOverwrite)
         if not path:
@@ -2981,15 +3065,14 @@ class WsiTab(W.QWidget):
                     [f'Lower threshold {lower:g}  ·  Upper threshold {upper:g}'] if self.pane_overlays[pane] else [])
                 return (image,title or slide.name() or 'Visualization','  ·  '.join(details) or None,
                         inputs_line(slide.paths,slide.mask_provenance is not None) or None)
-            output = captioned([caption(pane,*entry)
-                                for pane,entry in zip(([0] if left else [])+([1] if right else []),panes)])
+            output = captioned([caption(pane,*entry) for pane,entry in zip(shown_panes,panes)])
             save_visualization(str(target),output)
             remember_save_folder(target.parent)
             used = [f'LT {lower:g} · UT {upper:g}' for lower,upper in settings]
             if len(used) == 2:
                 used = [f'A: {used[0]}',f'B: {used[1]}']
             SAVE_LOG.info('Saved visualization (%s)\n%s',' | '.join(used),target)
-            notice = 'Visualization saved with ' + ' | '.join(used)
+            notice = ('Zoomed region saved with ' if zoom else 'Visualization saved with ') + ' | '.join(used)
             if target != chosen:
                 notice += f' as {target.name}'
             self.window.copy_notice.notify(notice,5000)
