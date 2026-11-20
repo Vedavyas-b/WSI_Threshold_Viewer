@@ -245,7 +245,9 @@ high-resolution screenshot of the current view.
 ## Thresholds and the heatmap
 
 The **Lower Threshold** and **Upper Threshold** fields start empty, showing
-`e.g. 500` and `e.g. 580` as examples. Until both are entered, a **No
+`e.g. 500` and `e.g. 580` as examples. Once a slide's distances are loaded, the
+examples move inside its range when those values are outside it (for normalized
+distances of about 1 to 2, something like `e.g. 1.24`). Until both are entered, a **No
 Thresholds Entered** card over the slide explains the next step.
 
 1. Type a value and press Enter. Enter moves to the other threshold while it is
@@ -262,11 +264,17 @@ cross, so the thresholds stay valid. While you drag, the fields and the anomaly
 percentage follow, and a quick, coarser heatmap follows the handle; the sharp
 heatmap renders when you let go. The track spans the slide's usual distances
 (its 1st to 99th percentile), widened to include thresholds you type outside it.
+The handles move in steps that suit the track: whole numbers for distances in the
+hundreds, hundredths for normalized distances of about 1 to 2, and never finer
+than 0.001 (the fields' precision).
 The slider adjusts thresholds; it does not start them. Until both thresholds are
 entered (and the upper is at least the lower), it is greyed out and does nothing.
 Type exact values in the fields as before (Enter applies them); the slider always
 shows the fields' values. In Compare each side has its
-own slider, and **Same Thresholds for Both** uses the left one for both.
+own slider, set from its own mapping CSV, and **Same Thresholds for Both** uses
+the left one for both. If the two WSIs' usual distances do not overlap (for
+example raw distances in the hundreds against normalized ones), a note under the
+switch recommends separate thresholds.
 
 **Overlay Opacity** is a percentage from 0% to 100%. Type a number (without the %)
 and press Enter or leave the field; the % appears once it is applied. Or drag the

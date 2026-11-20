@@ -1,5 +1,6 @@
 """Small reusable widgets: the toggle switch, number and threshold fields, and the bottom notice."""
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+import math
 import time
 
 # A wheel step shortly after a touchpad step still counts as touchpad, so a
@@ -733,11 +734,21 @@ class OpacitySlider(W.QSlider):
         event.accept()
 
 
+def slider_step(width):
+    """The handles' step for a track this wide: the power of ten that gives at least
+    about 50 steps, from 0.001 (the threshold fields' precision) up to 1. Distances
+    of 400-700 step by 1, normalized distances of 1-2 by 0.01."""
+    if not (math.isfinite(width) and width > 0):
+        return 1.
+    return min(1.,max(.001,10.**math.floor(math.log10(width/50))))
+
+
 class ThresholdSlider(W.QWidget):
     """The lower and upper thresholds on one track: two handles that cannot cross,
     so the thresholds the slider makes are always valid (equal is allowed).
 
-    The track spans the slide's usual distances (set_range). Dragging sends
+    The track spans the slide's usual distances (set_range), and its handles move
+    in steps that suit that width (slider_step). Dragging sends
     moved(lower, upper) on every step and released() at the end; a click on the
     track moves the nearer handle there and keeps dragging it. Empty thresholds
     show hollow handles at the example values; moving either fills both. A mouse
@@ -760,6 +771,7 @@ class ThresholdSlider(W.QWidget):
         self.setFixedHeight(22)
         self.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed)
         self.minimum,self.maximum = 0.,1000.
+        self.step = 1.
         self.lower = self.upper = None
         self.placeholder = placeholder
         self.dragging = None   # 'lower' or 'upper' while a handle is dragged
@@ -768,12 +780,26 @@ class ThresholdSlider(W.QWidget):
     # ----- values
 
     def set_range(self,minimum,maximum):
+        """Span minimum to maximum, widened outwards to whole steps."""
         minimum,maximum = float(minimum),float(maximum)
+        step = slider_step(maximum-minimum)
+        # The small allowance keeps 0.29/0.01 (28.999...) from losing a step.
+        minimum = self.rounded(math.floor(minimum/step+1e-9)*step,step)
+        maximum = self.rounded(math.ceil(maximum/step-1e-9)*step,step)
         if maximum <= minimum:
             maximum = minimum+1
-        if (minimum,maximum) != (self.minimum,self.maximum):
-            self.minimum,self.maximum = minimum,maximum
+        if (minimum,maximum,step) != (self.minimum,self.maximum,self.step):
+            self.minimum,self.maximum,self.step = minimum,maximum,step
             self.update()
+
+    @staticmethod
+    def rounded(value,step):
+        """value without floating-point noise at step's decimals (1.55, not 1.5500000000000003)."""
+        return float(round(value,max(0,-math.floor(math.log10(step)))))
+
+    def snap(self,value):
+        """value on the nearest step."""
+        return self.rounded(round(value/self.step)*self.step,self.step)
 
     def set_values(self,lower,upper):
         """Show the fields' thresholds (None when empty); sends nothing."""
@@ -781,15 +807,24 @@ class ThresholdSlider(W.QWidget):
             self.lower,self.upper = lower,upper
             self.update()
 
+    def examples(self):
+        """The example handles: the placeholder values while they are on the track,
+        otherwise a quarter and three quarters of the way along it."""
+        low,high = (float(value) for value in self.placeholder)
+        if self.minimum <= low <= high <= self.maximum:
+            return low,high
+        width = self.maximum-self.minimum
+        return self.snap(self.minimum+width/4),self.snap(self.minimum+width*3/4)
+
     def shown(self):
         """The handle positions: the thresholds, or the examples while one is empty."""
         if self.lower is None or self.upper is None:
-            return tuple(float(value) for value in self.placeholder)
+            return self.examples()
         return self.lower,self.upper
 
     def wheel_step(self):
-        """About 1% of the track per notch, in whole numbers."""
-        return max(1,round((self.maximum-self.minimum)/100))
+        """About 1% of the track per notch, in whole steps."""
+        return max(self.step,self.snap((self.maximum-self.minimum)/100))
 
     # ----- geometry
 
@@ -805,7 +840,7 @@ class ThresholdSlider(W.QWidget):
     def value_at(self,x):
         left,width = self.span()
         fraction = min(max((x-left)/width,0.),1.)
-        return float(round(self.minimum+fraction*(self.maximum-self.minimum)))
+        return self.snap(self.minimum+fraction*(self.maximum-self.minimum))
 
     def nearer(self,x):
         lower,upper = self.shown()
@@ -870,7 +905,7 @@ class ThresholdSlider(W.QWidget):
         if notches:
             handle = self.nearer(event.position().x())
             value = self.shown()[0 if handle == 'lower' else 1]
-            self.move_handle(handle,float(round(value+notches*self.wheel_step())))
+            self.move_handle(handle,self.snap(value+notches*self.wheel_step()))
         event.accept()
 
     # ----- drawing

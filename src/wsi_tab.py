@@ -361,6 +361,12 @@ class WsiTab(W.QWidget):
         self.same_thresholds.hide()
         self.same_thresholds.toggled.connect(self.set_same_thresholds)
         self.form.addWidget(self.same_thresholds)
+        self.scale_note = W.QLabel('These WSIs use different distance scales; '
+                                   'separate thresholds are recommended.')
+        self.scale_note.setObjectName('thresholdNote')
+        self.scale_note.setWordWrap(True)
+        self.scale_note.hide()
+        self.form.addWidget(self.scale_note)
         # The right thresholds are rows of the sidebar itself, shown and hidden one by
         # one: a separate hidden box would keep a stale height and let them overflow.
         self.setting_b_label = W.QLabel('RIGHT')
@@ -911,6 +917,7 @@ class WsiTab(W.QWidget):
             widget.setVisible(not on or left)
         self.same_thresholds.setVisible(on and left and right and self.right_is_other_wsi())
         self.show_setting_b(on and right and not shared)
+        self.update_scale_note()
 
     def update_inputs(self):
         """Ticks, chips and image headers for the files on each side."""
@@ -1410,21 +1417,36 @@ class WsiTab(W.QWidget):
         slide.slider_range = (distances,found)
         return found
 
-    def update_slider_range(self,slider):
-        """The track: the slides' usual distances, widened to include thresholds
-        typed or opened outside them. It does not change while a handle moves."""
-        if slider.dragging:
-            return
+    def slider_ranges(self,slider):
+        """The usual distances of each slide the slider sets thresholds for."""
         ranges = [self.distance_range(slide) for _,slide in self.slider_panes(slider)
                   if slide.distances is not None]
-        ranges = [found for found in ranges if found is not None]
+        return [found for found in ranges if found is not None]
+
+    def update_slider_range(self,slider):
+        """The track: the slides' usual distances, widened to include thresholds
+        typed or opened outside them. Its step suits its width, so normalized
+        distances (about 1-2) move in hundredths. It does not change while a
+        handle moves. The fields' examples follow the track."""
+        if slider.dragging:
+            return
+        ranges = self.slider_ranges(slider)
         if not ranges:
             return
         low = min(found[0] for found in ranges)
         high = max(found[1] for found in ranges)
         values = [field.value() for field in slider.fields if field.value() is not None]
         low,high = min([low,*values]),max([high,*values])
-        slider.set_range(np.floor(low),np.ceil(high))
+        slider.set_range(low,high)
+        for field,example in zip(slider.fields,slider.examples()):
+            field.setPlaceholderText(f'e.g. {example:g}')
+
+    def update_scale_note(self):
+        """With Same Thresholds on, note when the two WSIs' usual distances do not
+        overlap (such as raw against normalized distances)."""
+        ranges = self.slider_ranges(self.threshold_slider_a) if self.uses_same_thresholds() else []
+        apart = len(ranges) == 2 and (ranges[0][1] < ranges[1][0] or ranges[1][1] < ranges[0][0])
+        self.scale_note.setVisible(apart and not self.same_thresholds.isHidden())
 
     def sync_threshold_slider(self,slider):
         """Show the fields' thresholds. The slider adjusts thresholds once both are
@@ -1435,6 +1457,7 @@ class WsiTab(W.QWidget):
         has_map = any(slide.distance is not None for _,slide in self.slider_panes(slider))
         slider.setEnabled(has_map and lower.isEnabled() and low is not None and high is not None and low <= high)
         self.update_slider_range(slider)
+        self.update_scale_note()
 
     def threshold_slider_moved(self,slider,low,high):
         """A handle moved (dragged, clicked or wheeled): the fields follow."""
