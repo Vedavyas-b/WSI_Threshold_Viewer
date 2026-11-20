@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from heatmap_export import ANOMALY_CUTOFF, threshold_label
 from share_paths import local_mappings, resolve, share_of
-from wsi_data import MAPPING_PARAMETERS
+from wsi_data import INPUT_NAMES, MAPPING_PARAMETERS
 
 FORMAT = 'wsi-anomaly-heatmap-view'
 SCHEMA_VERSION = 2
@@ -126,6 +126,114 @@ def clean_name(name):
     return name[:MAX_NAME_LENGTH].strip()
 
 
+def local_time(stamp,with_time=True):
+    """A stored UTC time (2026-11-20T08:35:00Z) in this computer's time zone, such as
+    '20 Nov 2026, 14:05', or '' when it cannot be read."""
+    try:
+        when = datetime.fromisoformat(str(stamp).replace('Z','+00:00')).astimezone()
+    except ValueError:
+        return ''
+    return when.strftime('%d %b %Y, %H:%M' if with_time else '%d %b %Y').lstrip('0')
+
+
+def history_of(data):
+    """Who created a view and who edited it since, from a checked view file.
+
+    Files from before 1.5.1 have no created_by: whoever exported them is the creator.
+    Malformed history entries are dropped rather than refusing the view."""
+    def text(value):
+        return value if isinstance(value,str) else ''
+    created_by = clean_name(text(data.get('created_by'))) or clean_name(text(data.get('exported_by')))
+    created_at = text(data.get('created_at')) if clean_name(text(data.get('created_by'))) else text(data.get('exported_at'))
+    edits = []
+    for edit in data.get('edits') if isinstance(data.get('edits'),list) else []:
+        if not isinstance(edit,dict) or not clean_name(text(edit.get('by'))):
+            continue
+        changes = edit.get('changes') if isinstance(edit.get('changes'),list) else []
+        edits.append({'by':clean_name(edit['by']),'at':text(edit.get('at')),
+                      'changes':[change for change in changes if isinstance(change,str) and change]})
+    return {'created_by':created_by,'created_at':created_at,'edits':edits}
+
+
+def next_history(history,user,stamp,changes):
+    """The history to write with an export: a first export creates the view; exporting
+    an opened (or already exported) view keeps its creator and, when something changed,
+    adds an edit by user."""
+    if history is None:
+        return {'created_by':user,'created_at':stamp,'edits':[]}
+    edits = [dict(edit,changes=list(edit['changes'])) for edit in history['edits']]
+    if changes:
+        edits.append({'by':user,'at':stamp,'changes':list(changes)})
+    return {'created_by':history['created_by'],'created_at':history['created_at'],'edits':edits}
+
+
+def history_lines(history,changes=True):
+    """The history in words: 'Created by A on …', then each edit with, when changes is
+    True, what it changed."""
+    def by(verb,name,stamp):
+        when = local_time(stamp)
+        return f'{verb} by {name}' + (f' on {when}' if when else '')
+    lines = [by('Created',history['created_by'],history['created_at'])]
+    for edit in history['edits']:
+        lines.append(by('Edited',edit['by'],edit['at']))
+        if changes:
+            lines.extend(f'  • {change}' for change in edit['changes'])
+    return lines
+
+
+def describe_changes(before,after):
+    """What changed between two tab states (WsiTab.editable_state), in plain words, for
+    a view's edit history. Zoom and position are not part of those states."""
+    def file(path,parts=1):
+        return '/'.join(str(path).replace('\\','/').split('/')[-parts:]) if path else '—'
+    def files(old,new):
+        # Same file name in another folder (mapping/ against mapping_1.7_1.8_blur_1.0/):
+        # name the folder too.
+        parts = 2 if old and new and file(old) == file(new) else 1
+        return f'{file(old,parts)} → {file(new,parts)}'
+    def number(value):
+        return '—' if value is None else f'{value:g}'
+    def phrase(side,text):
+        return f'{side} {text[0].lower()}{text[1:]}' if side else text
+    changes = []
+    compare_changed = before['compare'] != after['compare']
+    if compare_changed:
+        changes.append('Compare turned on' if after['compare'] else 'Compare turned off')
+    compare = before['compare'] or after['compare']
+    for index in range(max(len(before['panes']),len(after['panes']))):
+        side = ('Left','Right')[index] if compare else ''
+        old = before['panes'][index] if index < len(before['panes']) else None
+        new = after['panes'][index] if index < len(after['panes']) else None
+        if not old or not old['paths']:
+            if new and new['paths'].get('base'):
+                changes.append(phrase(side,f'Image: {file(new["paths"]["base"])}'))
+            continue
+        if not new or not new['paths']:
+            if not compare_changed:
+                changes.append(phrase(side,'Image removed'))
+            continue
+        for key,label in INPUT_NAMES.items():
+            if old['paths'].get(key) != new['paths'].get(key):
+                changes.append(phrase(side,f'{label}: {files(old["paths"].get(key),new["paths"].get(key))}'))
+        if old['paths'] == new['paths'] and old.get('mask_identity') != new.get('mask_identity'):
+            changes.append(phrase(side,'Tissue mask changed'))
+        if tuple(old['thresholds']) != tuple(new['thresholds']):
+            parts = [f'{name} {number(a)} → {number(b)}'
+                     for name,a,b in zip(('LT','UT'),old['thresholds'],new['thresholds']) if a != b]
+            changes.append(phrase(side,'Thresholds: ' + ', '.join(parts)))
+    for index,(a,b) in enumerate(zip(before['overlay'],after['overlay'])):
+        if a != b:
+            side = ('Left','Right')[index] if compare else ''
+            changes.append(phrase(side,'Overlay shown' if b else 'Overlay hidden'))
+    if before['opacity'] != after['opacity']:
+        changes.append(f'Opacity: {number(before["opacity"])}% → {number(after["opacity"])}%')
+    if after['compare'] and not compare_changed:
+        for key,label in (('linked','Link Zoom and Pan'),('same_thresholds','Same Thresholds for Both')):
+            if before[key] != after[key]:
+                changes.append(f'{label} turned {"on" if after[key] else "off"}')
+    return changes
+
+
 def filename_part(text):
     """text with the characters Windows does not allow in file names replaced."""
     text = re.sub(r'[<>:"/\\|?*\x00-\x1f]','_',text).strip(' .')
@@ -211,9 +319,14 @@ def export_view(path,state,user,app_version,writer=None):
             if info is not None:
                 exported['mask_provenance'] = info
             panes.append(exported)
+        stamp = state.get('exported_at') or utc_now()
+        # Who created the view and who edited it since (state['history'], from
+        # next_history); without one, this export creates the view.
+        history = state.get('history') or next_history(None,user,stamp,())
         data = dict(format=FORMAT,schema_version=2 if assets is not None else 1,
-                    app_version=app_version,exported_by=user,exported_at=utc_now(),
-                    analysis=analysis_settings(),panes=panes)
+                    app_version=app_version,exported_by=user,exported_at=stamp,
+                    created_by=history['created_by'],created_at=history['created_at'],
+                    edits=history['edits'],analysis=analysis_settings(),panes=panes)
         for key in ('mode','active_pane','display','comparison'):
             if key in state:
                 data[key] = state[key]

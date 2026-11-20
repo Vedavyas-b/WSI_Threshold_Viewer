@@ -134,6 +134,7 @@ state with `WsiTab.view_state()` and adds the file entries in the background.
 | --- | --- |
 | `format`, `schema_version` | `wsi-anomaly-heatmap-view`, `1` or `2` |
 | `app_version`, `exported_by`, `exported_at` | Exporting app version, the user's name, UTC time |
+| `created_by`, `created_at`, `edits` | From 1.5.1: who first exported the view and when, and each later export that changed it (`by`, `at`, `changes` in words; see `view_file.history_of`, `next_history`, `describe_changes`). Files without them count `exported_by` as the creator |
 | `mode`, `active_pane` | `single` or `compare`; `left` or `right` |
 | `analysis` | Patch size, stride, magnifications and anomaly cutoff; must match the app's |
 | `display` | `opacity` (0 to 1), `show_overlay` |

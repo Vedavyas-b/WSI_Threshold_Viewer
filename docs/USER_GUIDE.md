@@ -14,12 +14,13 @@ the same image fits the same way on every launch. Settings are kept while tabs
 are open; they are not restored after a restart. To keep or pass on a view, export
 it as a [shared view](#share-a-view).
 
-**Your name.** At your first view or CSV export the app asks for your name, which it adds to the
-views and settings you export so others can see who shared them. It is saved on
-this computer for your Windows account, kept across updates and reinstalls, and
-reused for later exports. **Cancel** stops that export; you can keep viewing and
-opening shared views without entering a name. Change it
-with **Edit Your Name…** in **About**.
+**Your name.** At your first export (a view, the CSV, or **Export Updated View…**
+when closing an edited shared view) the app asks for your name. It adds it to the
+views and settings you export so others can see who created or edited them. It is
+saved on this computer for your Windows account, kept across updates and
+reinstalls, and reused for later exports. Opening and looking at shared views never
+asks for a name. **Cancel** stops that export. Change it with **Edit Your Name…**
+in **About**.
 
 ## The window
 
@@ -496,8 +497,9 @@ typed values are applied first, and a message says what is still missing.
   cannot open them.
 
 **Open.** Double-click a `.wsiview` file, choose **Menu ▾ → Open Saved View…**
-(Ctrl+O), or drag it onto the window. A summary shows who shared it and when, and
-each image's WSI, thresholds and result; **Open** reuses the current tab if it has
+(Ctrl+O), or drag it onto the window. A summary shows who created it and when,
+who edited it since and what each edit changed, and each image's WSI, thresholds
+and result; **Open** reuses the current tab if it has
 no loaded inputs, otherwise it opens a new tab. Other tabs stay as they are. If
 all tabs are closed, one tab is created. If the app is already open, a
 double-clicked file opens there.
@@ -510,7 +512,7 @@ double-clicked file opens there.
 - If a file changed since the view was shared, or a rebuilt result differs from
   the shared one (for example `shared 33.41%, now 31.02%`), a message says so.
 - The tab shows a teal arrow into a tray before its name. Its tooltip says which
-  file it came from, who shared it and when. An **M** to the right of the name
+  file it came from, who created it and when, and the latest edit. An **M** to the right of the name
   means **Modified**: settings or inputs differ from the imported or last exported
   view. Returning all settings to that state removes the M. Zoom and pan alone
   are browsing and do not mark it modified.
@@ -521,7 +523,13 @@ double-clicked file opens there.
   exported it), and the M goes away. Replacing an input makes the tab an ordinary
   one, so Reset no longer appears; open the shared view again to get its inputs back.
 - Exporting **This View…** successfully removes the M and records your current
-  name in a new copy. CSV and PNG exports do not clear it. Changes made while
+  name in a new copy. **Created by and edited by:** the person who first exported
+  a view stays its creator. Exporting an opened view again keeps the creator and
+  adds an edit with your name, the date and time, and what changed: thresholds,
+  input files (with their folder when only the folder differs), opacity, overlay,
+  Compare and its options. Zoom and position are not edits. Exporting without
+  changes adds no edit. Views exported before 1.5.1 count their exporter as the
+  creator, and older versions of the app still open views with this history. CSV and PNG exports do not clear it. Changes made while
   a view export is running remain marked if they were not included in that export.
 - Closing a modified imported view offers **Export Updated View…**, **Discard
   Changes** or **Cancel**. Cancelling or failing an export keeps the tab open.

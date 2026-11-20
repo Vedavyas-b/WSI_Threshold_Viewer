@@ -31,7 +31,8 @@ from single_instance import SingleInstance, channel_name, send_to_running
 from title_bar import PaintedTitleBar
 from ui_theme import STYLE, use_button_pointer
 from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, analysis_settings, check,
-                       clean_name, described, file_entry, filename_part, locate_inputs, read_view, suggested_name,
+                       clean_name, describe_changes, described, file_entry, filename_part, history_lines,
+                       history_of, locate_inputs, next_history, read_view, suggested_name,
                        utc_now, write_view, export_view as write_shared_view)
 from wsi_data import BASE_FILTER, MASK_FILTER, INPUT_NAMES, input_slide_id, slide_name
 from wsi_tab import WsiTab, WsiTabBar, app_settings
@@ -678,7 +679,9 @@ class Window(PaintedTitleBar,W.QMainWindow):
         return name
 
     def require_name(self):
-        """Ask at the first export only; reuse the name on later exports."""
+        """Ask at the first export when no name is saved yet (a view, the CSV, or an
+        edited shared view exported on closing); reuse it after that. Opening a view
+        never asks: a name is only needed to record who exported or edited it."""
         return self.user_name() or self.edit_name()
 
     # ----- shared views
@@ -735,11 +738,19 @@ class Window(PaintedTitleBar,W.QMainWindow):
         chosen = Path(path if path.lower().endswith(EXTENSION) else path + EXTENSION)
         # An existing file is never replaced: the new one becomes name_1, name_2, ...
         target = unique_path(chosen)
+        # A view opened from a file (or exported before) keeps its creator; what changed
+        # since then is recorded as an edit by this user. Otherwise this export creates it.
+        stamp = utc_now()
+        changes = (describe_changes(tab.history_baseline,exported_state)
+                   if tab.view_history is not None and tab.history_baseline is not None else [])
+        history = next_history(tab.view_history,user,stamp,changes)
+        state = dict(state,history=history,exported_at=stamp)
         def write():
             return write_shared_view(target,state,user,APP_VERSION,writer=write_view)
         def done(local):
             self.exporting_tab = None
             if self.tabs.indexOf(tab) >= 0:
+                tab.view_history,tab.history_baseline = history,exported_state
                 tab.mark_view_exported(exported_state)
             self.view_exported(target,chosen,names,local,
                                has_assets=any(pane.get('mask_provenance') is not None for pane in state['panes']))
@@ -792,13 +803,9 @@ class Window(PaintedTitleBar,W.QMainWindow):
             C.QTimer.singleShot(0,self,lambda:self.open_view(self.view_queue.pop(0)) if self.view_queue else None)
 
     def view_summary(self,data):
-        """Who shared the view, and each image's WSI, thresholds and shared result."""
-        when = data.get('exported_at') or ''
-        try:
-            day = datetime.fromisoformat(when.replace('Z','+00:00')).astimezone().strftime('%d %b %Y, %H:%M').lstrip('0')
-        except ValueError:
-            day = 'an unknown date'
-        lines = [f'Shared by {data["exported_by"]} on {day}']
+        """Who created the view and who edited it (with what changed), and each image's
+        WSI, thresholds and shared result."""
+        lines = history_lines(history_of(data))
         if data.get('app_version'):
             lines.append(f'Saved with version {data["app_version"]}')
         compare = data['mode'] == 'compare'

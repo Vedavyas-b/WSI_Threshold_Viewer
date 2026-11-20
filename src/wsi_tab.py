@@ -31,7 +31,7 @@ from image_captions import captioned
 from native_controls import AdvancedInputs, ZoomField, OpacitySlider, PercentField, ResetButton, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
 from native_dialogs import ErrorDialog, ask
 from supplied_loading import load_manual_base as load_base, load_supplied_study
-from view_file import verify_generated_mask
+from view_file import history_lines, history_of, verify_generated_mask
 from slide_collection import file_digest
 from slide_library import path_identity
 from slide_view import SlideView
@@ -244,6 +244,11 @@ class WsiTab(W.QWidget):
         self.imported = None
         self.import_changed = False
         self.import_baseline = None
+        # Who created this tab's view and who edited it (view_file.history_of), once it
+        # was opened from a file or exported; and its settings at that point, to list
+        # what the next export changed. Kept when an input is replaced: that is an edit.
+        self.view_history = None
+        self.history_baseline = None
         # Where a shared view was looking when opened (or last exported), for Reset.
         self.import_navigation = None
         # The threshold slider whose handle is being dragged: full renders wait for
@@ -1643,8 +1648,11 @@ class WsiTab(W.QWidget):
         if comparing:
             lines.append('Comparing')
         if self.imported:
-            lines.append(f'Imported from {self.imported["file"]}, shared by {self.imported["by"]}'
-                         + (f' on {self.imported["day"]}' if self.imported['day'] else ''))
+            lines.append(f'Imported from {self.imported["file"]}')
+        if self.view_history:
+            # The creator and the latest edit; the full history is in the view file.
+            history = history_lines(self.view_history,changes=False)
+            lines.extend(history[:1] + history[1:][-1:])
         if self.import_changed:
             lines.append('Modified — changes have not been exported')
         tooltip = '\n'.join(lines)
@@ -1790,6 +1798,8 @@ class WsiTab(W.QWidget):
         except ValueError:
             day = ''
         self.imported = {'file':Path(source).name,'by':data['exported_by'],'day':day}
+        self.view_history = history_of(data)
+        self.history_baseline = None
         self.import_changed = False
         same = (len(paths) == 2 and all(same_file(paths[0][key],paths[1][key]) for key in INPUT_NAMES)
                 and data['panes'][0].get('mask_provenance') == data['panes'][1].get('mask_provenance'))
@@ -1865,6 +1875,7 @@ class WsiTab(W.QWidget):
         data,warnings = importing['data'],importing['warnings']
         self.sidebar.setEnabled(True)
         self.import_baseline = self.editable_state()
+        self.history_baseline = self.import_baseline
         self.import_changed = False
         self.import_navigation = {'panes':[shared['view'] for shared in data['panes']],
                                   'active':data['active_pane']}
