@@ -43,7 +43,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.4.4-dev.4'
+APP_VERSION = '1.4.4-dev.5'
 APP_AUTHOR = 'Vedavyas'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -201,18 +201,6 @@ class Window(PaintedTitleBar,W.QMainWindow):
             shortcut.setAutoRepeat(repeat)
             shortcut.activated.connect(callback)
 
-    def keyPressEvent(self,event):
-        # Opacity uses the typed < and > characters rather than Shift+< and Shift+>
-        # shortcuts: Shift already produces them, and Qt does not reliably match
-        # a shortcut naming both. Like the other shortcuts, they are ignored while
-        # a text or number field is being edited.
-        step = {'<':-1,'>':1}.get(event.text())
-        if step is None or isinstance(W.QApplication.focusWidget(),(W.QLineEdit,W.QAbstractSpinBox)):
-            super().keyPressEvent(event)
-            return
-        self.step_opacity(step)
-        event.accept()
-
     def styled_menu(self,button=None,parent=None):
         menu = ToolbarMenu(button,parent or self)
         menu.setWindowFlags(menu.windowFlags() | C.Qt.FramelessWindowHint | C.Qt.NoDropShadowWindowHint)
@@ -286,7 +274,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
     def search_display_defaults(self):
         tab = self.tabs.currentWidget()
         if tab is not None:
-            return dict(lower=None,upper=None,opacity=float(tab.opacity.value()),
+            return dict(lower=None,upper=None,opacity=tab.opacity_fraction(),
                         overlay=tab.show_overlay.isChecked())
         return dict(self.last_search_defaults,lower=None,upper=None)
 
@@ -574,11 +562,6 @@ class Window(PaintedTitleBar,W.QMainWindow):
         field = lower if which == 'lower' else upper
         if field.isEnabled() and field.value() is not None:
             field.setValue(field.value()+KEYBOARD_STEP*direction)
-
-    def step_opacity(self,direction):
-        tab = self.tabs.currentWidget()
-        if tab is not None and tab.opacity.isEnabled():
-            tab.step_opacity(direction)
 
     def toggle_overlay(self):
         tab = self.tabs.currentWidget()

@@ -398,7 +398,6 @@ class KeyboardHelpDialog(PaintedTitleBar,W.QDialog):
                 ('U / Shift+U','Upper threshold: decrease / increase by 1'),
                 ('H','Show / hide selected image overlay'),
                 ('C','Turn Compare on / off'),
-                ('Shift+< / Shift+>','Overlay opacity: decrease / increase by 5 percentage points'),
             ]),
             ('Application',[
                 ('F1','Open Keyboard Help'),

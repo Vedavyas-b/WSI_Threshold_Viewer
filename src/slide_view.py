@@ -363,24 +363,26 @@ class SlideView(W.QGraphicsView):
     def clear_overlay(self):
         self.overlay_item.setPixmap(G.QPixmap())
         self.overlay_source = None
-        self.overlay_item.setOpacity(1.)
         self.set_overlay_visible(False)
 
-    def cache_overlay(self,array,visible,pixmap=None):
-        # Convert only when the heatmap array changed; pixmap shares an existing one.
-        if array is not self.overlay_source or self.overlay_item.pixmap().isNull():
-            layer = getattr(array,'heatmap_layer',None) if self.wsi_source is not None else None
-            self.overlay_item.setPixmap(pixmap if pixmap is not None else self.pixmap_from(layer if layer is not None else array))
-            self.overlay_item.setOpacity(getattr(array,'heatmap_opacity',1.) if layer is not None else 1.)
-            self.overlay_source = array
+    def cache_overlay(self,layer,visible,pixmap=None):
+        """Show an RGBA heatmap layer (engine.render_layer) over the image. Convert it
+        only when the layer changed; pixmap shares an existing conversion."""
+        if layer is not self.overlay_source or self.overlay_item.pixmap().isNull():
+            self.overlay_item.setPixmap(pixmap if pixmap is not None else self.pixmap_from(layer))
+            self.overlay_source = layer
         self.set_overlay_visible(visible)
 
+    def set_overlay_opacity(self,opacity):
+        """Qt blends the layer over the image while drawing, and only the visible
+        part: changing opacity needs no new render and no pixmap conversion."""
+        if self.overlay_item.opacity() != opacity:
+            self.overlay_item.setOpacity(opacity)
+
     def set_overlay_visible(self,visible):
-        # Raster overlays are complete RGB composites. WSI overlays contain
-        # colour/alpha only, leaving overview and sharper tiles underneath.
-        shown = visible and not self.overlay_item.pixmap().isNull()
-        self.overlay_item.setVisible(shown)
-        self.item.setVisible(self.wsi_source is not None or not shown)
+        # The layer is clear outside the tissue mask, so the image (and a WSI's
+        # sharper tiles) always stays drawn underneath it.
+        self.overlay_item.setVisible(visible and not self.overlay_item.pixmap().isNull())
 
     def fit(self):
         self.zoom_point = None

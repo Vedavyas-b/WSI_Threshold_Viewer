@@ -20,14 +20,14 @@ import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from app_logging import NOTE
-from engine import reconstruct, render
+from engine import blend, reconstruct, render_layer
 from file_tasks import Job, plain_message
 from collection_controls import CollectionControls as LibraryControls
 from slide_picker import PanePlaceholder
 from heatmap_export import anomaly_percentage, save_visualization, threshold_label, unique_path
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
-from native_controls import AdvancedInputs, ZoomField, NumberField, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
+from native_controls import AdvancedInputs, ZoomField, OpacitySlider, PercentField, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
 from native_dialogs import ErrorDialog, ask
 from supplied_loading import load_manual_base as load_base, load_supplied_study
 from view_file import verify_generated_mask
@@ -55,6 +55,7 @@ SLIDE_SERIALS = itertools.count(1)
 # Narrow enough to leave the images most of the window, wide enough for the threshold rows.
 SIDEBAR_WIDTH = 284
 FIELD_WIDTH = 100
+DEFAULT_OPACITY = .6   # 0 to 1; the field shows it as a percentage
 # Where the last saved PNG folder is remembered between sessions.
 SETTINGS_NAME = ('WSI Anomaly Heatmap Visualizer','WSI Anomaly Heatmap Visualizer')
 
@@ -353,12 +354,26 @@ class WsiTab(W.QWidget):
             spin.committed.connect(self.apply_thresholds)
         for first,second in ((self.lower,self.upper),(self.lower_b,self.upper_b)):
             first.partner,second.partner = second,first
-        self.opacity = self.number('Overlay Opacity',.6,0,1,.05)
+        # Overlay opacity in percent, typed (applied on Enter, like zoom) or slid.
+        # The views draw the heatmap layer with it, so a change shows at once.
+        self.opacity = self.add_field('Overlay Opacity',PercentField())
+        self.opacity.setDecimals(0)
+        self.opacity.setRange(0,100)
+        self.opacity.setSingleStep(1)
+        self.opacity.setValue(DEFAULT_OPACITY*100)
         self.opacity.allow_wheel_changes = False
         self.opacity.setKeyboardTracking(False)
         self.opacity.focus_after_enter = self.view
-        self.applied_opacity = self.opacity.value()
-        self.opacity.editingFinished.connect(self.apply_opacity)
+        self.opacity.setAccessibleName('Overlay opacity percentage')
+        self.opacity_slider = OpacitySlider()
+        self.opacity_slider.setValue(round(self.opacity.value()))
+        self.opacity_slider.setAccessibleName('Overlay opacity')
+        # The image takes focus first, so a value still being typed is committed.
+        self.opacity_slider.pressed.connect(self.focus_image)
+        self.opacity_slider.valueChanged.connect(self.opacity.setValue)
+        self.opacity.valueChanged.connect(self.opacity_changed)
+        self.form.addWidget(self.opacity_slider)
+        self.apply_opacity()
         self.form.addSpacing(2)
         self.build_button = W.QPushButton('Build Heatmap')
         self.build_button.setObjectName('primary')
@@ -369,7 +384,6 @@ class WsiTab(W.QWidget):
         self.upper.valueChanged.connect(self.schedule)
         self.lower_b.valueChanged.connect(self.schedule)
         self.upper_b.valueChanged.connect(self.schedule)
-        self.opacity.valueChanged.connect(self.schedule)
         self.show_overlay.toggled.connect(self.toggle_overlay)
         self.timer = C.QTimer(self)
         self.timer.setSingleShot(True)
@@ -443,7 +457,7 @@ class WsiTab(W.QWidget):
                 copies[id(slide)] = slide.copy_loaded()
             self.slides.append(copies[id(slide)] if slide is not None else None)
         controls = (self.compare,self.same_thresholds,self.link_views,self.show_overlay,
-                    self.lower,self.upper,self.lower_b,self.upper_b,self.opacity,*views)
+                    self.lower,self.upper,self.lower_b,self.upper_b,*views)
         blockers = [C.QSignalBlocker(control) for control in controls]
         try:
             for name in ('compare','same_thresholds','link_views','show_overlay'):
@@ -452,8 +466,7 @@ class WsiTab(W.QWidget):
                 field,original = getattr(self,name),getattr(source,name)
                 field.setValue(original.value())
                 field.setText(original.text())
-            self.opacity.setValue(source.opacity.value())
-            self.applied_opacity = source.applied_opacity
+            self.set_opacity_fraction(source.opacity_fraction())
             self.revision,self.overlay_revision = source.revision,source.overlay_revision
             self.composite,self.overlay_composite = source.composite,source.overlay_composite
             self.overlay_b = source.overlay_b
@@ -827,6 +840,7 @@ class WsiTab(W.QWidget):
         for control in (self.lower_b,self.upper_b):
             control.setEnabled(right is not None and right.distance is not None)
         self.opacity.setEnabled(self.has_heatmap())
+        self.opacity_slider.setEnabled(self.has_heatmap())
         self.show_overlay.setEnabled(self.active_overlay() is not None)
         # Each side offers the other side's WSI only while there is one to use.
         self.same_wsi_button.setVisible(self.base is not None)
@@ -853,7 +867,7 @@ class WsiTab(W.QWidget):
         on = self.comparing()
         left,right = self.pane_has_image(0),self.pane_has_image(1)
         heatmap_visible = not on or left or right
-        for widget in (self.heatmap_section,self.opacity,self.opacity.title_label,self.build_button):
+        for widget in (self.heatmap_section,self.opacity,self.opacity.title_label,self.opacity_slider,self.build_button):
             widget.setVisible(heatmap_visible)
         self.inputs_section.setVisible(not on)
         self.advanced_inputs.setVisible(not on)
@@ -1307,14 +1321,6 @@ class WsiTab(W.QWidget):
         self.form.addLayout(row)
         return field
 
-    def number(self,title,value,minimum,maximum,step):
-        spin = NumberField()
-        spin.setDecimals(3)
-        spin.setRange(minimum,maximum)
-        spin.setSingleStep(step)
-        spin.setValue(value)
-        return self.add_field(title,spin)
-
     def threshold(self,title,placeholder,maximum):
         # Thresholds start empty and show an example as placeholder.
         return self.add_field(title,ThresholdField(placeholder,maximum))
@@ -1329,23 +1335,29 @@ class WsiTab(W.QWidget):
         self.revision += 1
         self.timer.start()
 
-    def step_opacity(self,direction):
-        previous = self.opacity.value()
-        self.opacity.setValue(round(previous+direction*.05,3))
-        if self.opacity.value() == previous:
-            return
+    def opacity_fraction(self):
+        """The overlay opacity from 0 to 1, as views, saved views and exports use it."""
+        return self.opacity.value()/100
+
+    def set_opacity_fraction(self,fraction):
+        """Set the opacity without counting it as an edit (restoring or opening a view)."""
+        blocker = C.QSignalBlocker(self.opacity)
+        self.opacity.setValue(fraction*100)
+        del blocker
+        self.opacity_changed(self.opacity.value())
+
+    def opacity_changed(self,value):
+        """The field and the slider always show the same value; the heatmaps follow at once."""
+        if self.opacity_slider.value() != round(value):
+            blocker = C.QSignalBlocker(self.opacity_slider)
+            self.opacity_slider.setValue(round(value))
+            del blocker
         self.apply_opacity()
 
     def apply_opacity(self):
-        # Qt reports every focus loss as finished editing, e.g. when a click or shortcut moves focus
-        # to the image. An unchanged value with nothing pending needs no new render.
-        if self.opacity.value() == self.applied_opacity and not self.timer.isActive():
-            return
-        self.applied_opacity = self.opacity.value()
-        self.timer.stop()
-        self.immediate_preview_pending = True
-        if not self.busy:
-            self.preview()
+        # Both views draw their heatmap layer at this opacity: no render, no waiting.
+        for view in (self.view,self.view_b):
+            view.set_overlay_opacity(self.opacity_fraction())
 
     def active_pane(self):
         return 1 if self.comparing() and self.active_view is self.view_b else 0
@@ -1435,9 +1447,10 @@ class WsiTab(W.QWidget):
         """(setting, paths, lower, upper, opacity, slide) for each image showing a heatmap:
         A, and B in Compare.
 
-        The values are those the shown heatmap was rendered with (kept in its cache key),
-        not the fields: after a change the fields may hold newer, or not yet valid, values
-        whose heatmap is still waiting to render.
+        The thresholds are those the shown heatmap was rendered with (kept in its cache
+        key), not the fields: after a change the fields may hold newer, or not yet valid,
+        values whose heatmap is still waiting to render. Opacity is always the current
+        one: the views apply it at once.
         """
         shown = [('A',self.slides[0],self.overlay_composite,self.cache_key_a)]
         if self.comparing() and self.slides[1] is not None:
@@ -1445,8 +1458,8 @@ class WsiTab(W.QWidget):
         rows = []
         for name,slide,overlay,key in shown:
             if overlay is not None and key is not None:
-                *_,lower,upper,opacity = key
-                rows.append((name,slide.paths,lower,upper,opacity,slide))
+                *_,lower,upper = key
+                rows.append((name,slide.paths,lower,upper,self.opacity_fraction(),slide))
         return rows
 
     def heatmap_up_to_date(self):
@@ -1499,7 +1512,7 @@ class WsiTab(W.QWidget):
                                      'nonoverlapping_patches':int(slide.nonoverlapping_patches)}})
         state = {'mode':'compare' if compare else 'single',
                  'active_pane':'right' if compare and self.active_view is self.view_b else 'left',
-                 'display':{'opacity':round(float(self.opacity.value()),4),
+                 'display':{'opacity':round(self.opacity_fraction(),4),
                             'show_overlay':self.pane_overlays[0]},
                  'panes':panes}
         if compare:
@@ -1600,8 +1613,7 @@ class WsiTab(W.QWidget):
                 self.lower_b.setValue(panes[1]['thresholds']['lower'])
                 self.upper_b.setValue(panes[1]['thresholds']['upper'])
             self.link_views.setChecked(comparison['link_zoom_and_pan'] and self.navigation_link_available())
-        self.opacity.setValue(display['opacity'])
-        self.applied_opacity = self.opacity.value()
+        self.set_opacity_fraction(display['opacity'])
         self.pane_overlays = [pane.get('show_overlay',display['show_overlay']) for pane in panes]
         if not compare:
             self.pane_overlays.append(self.pane_overlays[0])
@@ -1957,10 +1969,7 @@ class WsiTab(W.QWidget):
             blocker = C.QSignalBlocker(field)
             field.setValue(value)
         del blocker
-        blocker = C.QSignalBlocker(self.opacity)
-        self.opacity.setValue(defaults.get('opacity',.6))
-        del blocker
-        self.applied_opacity = self.opacity.value()
+        self.set_opacity_fraction(defaults.get('opacity',DEFAULT_OPACITY))
         blocker = C.QSignalBlocker(self.show_overlay)
         self.pane_overlays[0] = defaults.get('overlay',True)
         self.show_overlay.setChecked(self.pane_overlays[0])
@@ -2417,14 +2426,14 @@ class WsiTab(W.QWidget):
                 self.threshold_status_active = True
             return
         rev = self.revision
-        opacity = self.opacity.value()
         cached = {0:(self.cache_key_a,self.overlay_composite),1:(self.cache_key_b,self.overlay_b)}
         work = []
         for pane,slide,lower,upper in panes:
-            key = (slide.serial,slide.input_revision,lower,upper,opacity)
+            # Opacity is not part of the key: the views apply it while drawing.
+            key = (slide.serial,slide.input_revision,lower,upper)
             cached_key,array = cached[pane]
             changed = key != cached_key or array is None
-            inputs = (slide.base,slide.mask,slide.distance,slide.blur,lower,upper) if changed else None
+            inputs = (slide.mask,slide.distance,slide.blur,lower,upper) if changed else None
             work.append((pane,key,inputs,array))
         # Only changed settings are rendered; an identical right setting shares the left array.
         def reuses_left(pane,key):
@@ -2446,10 +2455,10 @@ class WsiTab(W.QWidget):
                     if reuses_left(pane,key):
                         array = images[0][0]
                     else:
-                        base,mask,distance,blur,lower,upper = inputs
+                        mask,distance,blur,lower,upper = inputs
                         # Progress across all heatmaps being rendered.
-                        array = render(base,mask,distance,blur,lower,upper,opacity,
-                                       progress=lambda fraction,done=done:progress((done+fraction)/renders))
+                        array = render_layer(mask,distance,blur,lower,upper,
+                                             progress=lambda fraction,done=done:progress((done+fraction)/renders))
                         done += 1
                 images[pane] = (array,key)
             return rev,images
@@ -2548,7 +2557,7 @@ class WsiTab(W.QWidget):
         chosen = 1 if self.comparing() and self.active_view is self.view_b else 0
         if chosen in images:
             key = images[chosen][1]
-            self.window.last_search_defaults = dict(lower=key[-3],upper=key[-2],opacity=key[-1],
+            self.window.last_search_defaults = dict(lower=key[-2],upper=key[-1],opacity=self.opacity_fraction(),
                                                    overlay=self.show_overlay.isChecked())
         if 1 in images:
             self.overlay_b,self.cache_key_b = images[1]
@@ -2576,10 +2585,16 @@ class WsiTab(W.QWidget):
                 or (right and (self.overlay_b is None or not current))):
             self.set_status('Wait for a valid heatmap preview before saving.')
             return
-        panes = [(self.slides[0],self.lower.value(),self.upper.value(),self.composite)] if left else []
+        # The views draw the heatmap layer over the image; the PNG gets the same
+        # picture as one image, blended at the current opacity.
+        opacity = self.opacity_fraction()
+        def picture(slide,layer,shown):
+            return blend(slide.base,layer,opacity) if shown and layer is not None else slide.base
+        panes = [(self.slides[0],self.lower.value(),self.upper.value(),
+                  picture(self.slides[0],self.overlay_composite,self.pane_overlays[0]))] if left else []
         if right:
             lower,upper = (field.value() for field in self.threshold_fields(1))
-            panes.append((self.slides[1],lower,upper,self.overlay_b if self.pane_overlays[1] else self.slides[1].base))
+            panes.append((self.slides[1],lower,upper,picture(self.slides[1],self.overlay_b,self.pane_overlays[1])))
         settings = [(lower,upper) for _,lower,upper,_ in panes]
         names = []
         for slide,*_ in panes:

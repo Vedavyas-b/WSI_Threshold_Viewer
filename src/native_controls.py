@@ -604,7 +604,7 @@ class NumberField(W.QDoubleSpinBox):
         self.lineEdit().setGeometry(self.rect().adjusted(10,5,-10,-5))
 
 
-class ZoomField(NumberField):
+class PercentField(NumberField):
     """Edit a plain number; display the percentage unit after committing."""
     def __init__(self):
         super().__init__()
@@ -621,8 +621,44 @@ class ZoomField(NumberField):
         self.display_unit('')
         super().focusInEvent(event)
 
+
+class ZoomField(PercentField):
     def wheelEvent(self,event):
         event.accept()  # Neither zoom nor the containing card should scroll.
+
+
+class OpacitySlider(W.QSlider):
+    """The overlay opacity in whole percent, 0 to 100, moving smoothly.
+
+    A click on the track jumps straight to that point (Qt would only step by a page),
+    then dragging continues from there. It never takes focus, so it has no focus
+    outline; pressed() lets the owner commit a typed value first.
+    """
+    pressed = C.Signal()
+
+    def __init__(self,parent=None):
+        super().__init__(C.Qt.Horizontal,parent)
+        self.setObjectName('opacitySlider')
+        self.setRange(0,100)
+        self.setSingleStep(1)
+        self.setPageStep(10)
+        self.setFocusPolicy(C.Qt.NoFocus)
+        self.setCursor(C.Qt.PointingHandCursor)
+
+    def mousePressEvent(self,event):
+        if event.button() == C.Qt.LeftButton:
+            self.pressed.emit()
+            option = W.QStyleOptionSlider()
+            self.initStyleOption(option)
+            handle = self.style().subControlRect(W.QStyle.CC_Slider,option,W.QStyle.SC_SliderHandle,self)
+            if not handle.contains(event.position().toPoint()):
+                groove = self.style().subControlRect(W.QStyle.CC_Slider,option,W.QStyle.SC_SliderGroove,self)
+                x = event.position().x()-groove.x()-handle.width()/2
+                span = max(1,groove.width()-handle.width())
+                self.setValue(W.QStyle.sliderValueFromPosition(self.minimum(),self.maximum(),
+                                                               round(x),span,option.upsideDown))
+        # Qt then starts the drag from the handle, which is now under the pointer.
+        super().mousePressEvent(event)
 
 
 class DisclosureButton(W.QToolButton):

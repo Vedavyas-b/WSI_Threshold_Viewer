@@ -174,8 +174,7 @@ covers only that side.
 **Cancel Loading** on the card stops after the current operation; it cannot
 interrupt a native read midway. A failed or cancelled load keeps any inputs that
 were already there, and **Retry WSI Loading** in the sidebar repeats the same
-request. Routine threshold and opacity updates refresh the heatmap without the
-card.
+request. Routine threshold updates refresh the heatmap without the card.
 
 ## Manual Inputs
 
@@ -206,8 +205,8 @@ zoom relative to the analysis image, not microscope magnification.
 
 Anomaly colours are a separate transparent layer above the WSI detail. They keep
 the analysis resolution: zooming does not create finer anomaly predictions.
-Reduce opacity or switch off **Show Overlay** to inspect tissue clearly; opacity 1
-covers masked tissue with opaque anomaly colours. Scores and patch counts do not
+Reduce opacity or switch off **Show Overlay** to inspect tissue clearly; opacity
+100% covers masked tissue with opaque anomaly colours. Scores and patch counts do not
 change. The slide reader's colours can differ slightly from an IFR PNG.
 
 Both panes share a 128 MiB cache of decoded regions. Each pane shows at most 64
@@ -241,11 +240,17 @@ Thresholds Entered** card over the slide explains the next step.
 Changing thresholds recolours the cached map without rerunning inference. Equal
 thresholds give a binary cutoff.
 
-**Overlay Opacity** is applied when you press Enter or leave the field, not on
-each keystroke. **Show Overlay (H)** switches immediately between the cached base
-and heatmap images, without another render. Threshold and opacity changes
-refresh the cached heatmap in the background, even while the overlay is hidden;
-a newly requested heatmap must finish rendering before it can be shown.
+**Overlay Opacity** is a percentage from 0% to 100%. Type a number (without the %)
+and press Enter or leave the field; the % appears once it is applied. Or drag the
+slider under it, or click anywhere on its track: the field and the slider always
+show the same value. Opacity changes show at once, while you drag, because the
+heatmap is drawn as a layer over the image: changing opacity never renders the
+heatmap again. In Compare it applies to both images.
+
+**Show Overlay (H)** switches the heatmap layer on and off immediately, without
+another render. Threshold changes refresh the cached heatmap in the background,
+even while the overlay is hidden; a newly requested heatmap must finish
+rendering before it can be shown.
 
 Controls are available only when they can be used:
 
@@ -510,7 +515,6 @@ shortcuts.
 | U / Shift+U | Decrease / increase the upper threshold by 1 |
 | H | Show / hide the selected image's overlay |
 | C | Turn Compare on / off |
-| Shift+< / Shift+> | Decrease / increase opacity by 5 percentage points (Shift+comma / Shift+period) |
 | F | Fit the image to the workspace |
 | Mouse wheel | Zoom (with or without Ctrl) |
 | Touchpad two-finger scroll / drag | Pan without changing zoom |
@@ -524,10 +528,6 @@ shortcuts.
 | Ctrl+O | Open a shared view |
 | Ctrl+B | Show / hide the sidebar |
 | F1 | Open Keyboard Help |
-
-Opacity shortcuts apply at once, without the 180 ms wait used for typed
-changes. If a calculation is running, the latest requested opacity renders right
-after it finishes, without queuing the values in between.
 
 Buttons do not keep a focus ring after a mouse click or after a popup or dialog
 closes. Keyboard focus (Tab and Shift+Tab) stays visible.
