@@ -695,6 +695,173 @@ class OpacitySlider(W.QSlider):
         event.accept()
 
 
+class ThresholdSlider(W.QWidget):
+    """The lower and upper thresholds on one track: two handles that cannot cross,
+    so the thresholds the slider makes are always valid (equal is allowed).
+
+    The track spans the slide's usual distances (set_range). Dragging sends
+    moved(lower, upper) on every step and released() at the end; a click on the
+    track moves the nearer handle there and keeps dragging it. Empty thresholds
+    show hollow handles at the example values; moving either fills both. A mouse
+    wheel moves the handle nearer the pointer (moved, with dragging False); a
+    touchpad scrolls the sidebar instead. It never takes focus.
+    """
+    pressed = C.Signal()
+    moved = C.Signal(float,float)
+    released = C.Signal()
+    HANDLE = 16
+    TRACK = 4
+    TEAL,TRACK_COLOR,DISABLED = G.QColor('#0f7e87'),G.QColor('#e2e8f0'),G.QColor('#cbd5e1')
+
+    def __init__(self,placeholder=(500.,580.),parent=None):
+        super().__init__(parent)
+        self.setObjectName('thresholdSlider')
+        self.setFocusPolicy(C.Qt.NoFocus)
+        self.setMouseTracking(True)   # the handle under the pointer lights up
+        self.setCursor(C.Qt.PointingHandCursor)
+        self.setFixedHeight(22)
+        self.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed)
+        self.minimum,self.maximum = 0.,1000.
+        self.lower = self.upper = None
+        self.placeholder = placeholder
+        self.dragging = None   # 'lower' or 'upper' while a handle is dragged
+        self.hovered = None
+
+    # ----- values
+
+    def set_range(self,minimum,maximum):
+        minimum,maximum = float(minimum),float(maximum)
+        if maximum <= minimum:
+            maximum = minimum+1
+        if (minimum,maximum) != (self.minimum,self.maximum):
+            self.minimum,self.maximum = minimum,maximum
+            self.update()
+
+    def set_values(self,lower,upper):
+        """Show the fields' thresholds (None when empty); sends nothing."""
+        if (lower,upper) != (self.lower,self.upper):
+            self.lower,self.upper = lower,upper
+            self.update()
+
+    def shown(self):
+        """The handle positions: the thresholds, or the examples while one is empty."""
+        if self.lower is None or self.upper is None:
+            return tuple(float(value) for value in self.placeholder)
+        return self.lower,self.upper
+
+    def wheel_step(self):
+        """About 1% of the track per notch, in whole numbers."""
+        return max(1,round((self.maximum-self.minimum)/100))
+
+    # ----- geometry
+
+    def span(self):
+        left = self.HANDLE/2+1
+        return left,max(1.,self.width()-self.HANDLE-2)
+
+    def x_of(self,value):
+        left,width = self.span()
+        fraction = (min(max(value,self.minimum),self.maximum)-self.minimum)/(self.maximum-self.minimum)
+        return left+fraction*width
+
+    def value_at(self,x):
+        left,width = self.span()
+        fraction = min(max((x-left)/width,0.),1.)
+        return float(round(self.minimum+fraction*(self.maximum-self.minimum)))
+
+    def nearer(self,x):
+        lower,upper = self.shown()
+        a,b = self.x_of(lower),self.x_of(upper)
+        if abs(a-b) < .5:
+            # Handles on top of each other: go the way the pointer is.
+            return 'upper' if x > a else 'lower'
+        return 'lower' if abs(x-a) <= abs(x-b) else 'upper'
+
+    def move_handle(self,handle,value):
+        lower,upper = self.shown()
+        if handle == 'lower':
+            lower = min(value,upper)
+        else:
+            upper = max(value,lower)
+        if (lower,upper) != (self.lower,self.upper):
+            self.lower,self.upper = lower,upper
+            self.update()
+            self.moved.emit(lower,upper)
+
+    # ----- input
+
+    def mousePressEvent(self,event):
+        if event.button() != C.Qt.LeftButton or not self.isEnabled():
+            return super().mousePressEvent(event)
+        self.pressed.emit()
+        x = event.position().x()
+        self.dragging = self.nearer(x)
+        self.move_handle(self.dragging,self.value_at(x))
+        event.accept()
+
+    def mouseMoveEvent(self,event):
+        x = event.position().x()
+        if self.dragging:
+            self.move_handle(self.dragging,self.value_at(x))
+        else:
+            hovered = self.nearer(x)
+            if hovered != self.hovered:
+                self.hovered = hovered
+                self.update()
+        event.accept()
+
+    def mouseReleaseEvent(self,event):
+        if self.dragging and event.button() == C.Qt.LeftButton:
+            self.dragging = None
+            self.update()
+            self.released.emit()
+        event.accept()
+
+    def leaveEvent(self,event):
+        self.hovered = None
+        self.update()
+        super().leaveEvent(event)
+
+    def wheelEvent(self,event):
+        # Like the opacity slider: a touchpad scrolls the sidebar, a mouse wheel
+        # moves the handle nearer the pointer.
+        if touchpad_scroll(event,self) or not self.isEnabled():
+            event.ignore()
+            return
+        notches = event.angleDelta().y()/120
+        if notches:
+            handle = self.nearer(event.position().x())
+            value = self.shown()[0 if handle == 'lower' else 1]
+            self.move_handle(handle,float(round(value+notches*self.wheel_step())))
+        event.accept()
+
+    # ----- drawing
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        middle = self.height()/2
+        left,width = self.span()
+        painter.setPen(C.Qt.NoPen)
+        painter.setBrush(self.TRACK_COLOR)
+        painter.drawRoundedRect(C.QRectF(left,middle-self.TRACK/2,width,self.TRACK),2,2)
+        enabled = self.isEnabled()
+        empty = self.lower is None or self.upper is None
+        accent = self.TEAL if enabled and not empty else self.DISABLED
+        lower,upper = self.shown()
+        a,b = self.x_of(lower),self.x_of(upper)
+        if not empty:
+            painter.setBrush(accent)
+            painter.drawRoundedRect(C.QRectF(a,middle-self.TRACK/2,max(0.,b-a),self.TRACK),2,2)
+        radius = self.HANDLE/2-.5
+        for name,x in (('lower',a),('upper',b)):
+            active = enabled and (self.dragging == name or (not self.dragging and self.hovered == name))
+            painter.setPen(G.QPen(accent if not empty else (self.TEAL if enabled else self.DISABLED),1))
+            painter.setBrush(G.QColor('#eef8f8') if active else G.QColor('#f8fafc' if not enabled else '#ffffff'))
+            painter.drawEllipse(C.QPointF(x,middle),radius,radius)
+        painter.end()
+
+
 class DisclosureButton(W.QToolButton):
     """A full-width section toggle: a small chevron (right when closed, down when open) and its label."""
     HEIGHT = 30

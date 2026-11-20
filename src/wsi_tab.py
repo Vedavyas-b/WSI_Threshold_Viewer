@@ -8,6 +8,7 @@ wsi_data and heatmap_export; this module keeps only their UI.
 import itertools
 import logging
 import os
+import re
 import traceback
 from copy import deepcopy
 import threading
@@ -20,14 +21,14 @@ import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from app_logging import NOTE
-from engine import blend, reconstruct, render_layer
+from engine import blend, coarse_inputs, reconstruct, render_layer
 from file_tasks import Job, plain_message
 from collection_controls import CollectionControls as LibraryControls
 from slide_picker import PanePlaceholder
 from heatmap_export import anomaly_percentage, save_visualization, threshold_label, unique_path
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
-from native_controls import AdvancedInputs, ZoomField, OpacitySlider, PercentField, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
+from native_controls import AdvancedInputs, ZoomField, OpacitySlider, PercentField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
 from native_dialogs import ErrorDialog, ask
 from supplied_loading import load_manual_base as load_base, load_supplied_study
 from view_file import verify_generated_mask
@@ -243,6 +244,13 @@ class WsiTab(W.QWidget):
         self.imported = None
         self.import_changed = False
         self.import_baseline = None
+        # The threshold slider whose handle is being dragged: full renders wait for
+        # the release, and a coarse heatmap follows the handle meanwhile.
+        self.threshold_drag = None
+        self.drag_preview_timer = C.QTimer(self)
+        self.drag_preview_timer.setSingleShot(True)
+        self.drag_preview_timer.setInterval(15)   # at most about one coarse render per frame
+        self.drag_preview_timer.timeout.connect(self.render_drag_preview)
         self.importing = None
         layout = W.QHBoxLayout(self)
         layout.setContentsMargins(0,4,0,0)
@@ -337,6 +345,7 @@ class WsiTab(W.QWidget):
         self.form.addWidget(self.setting_a_label)
         self.lower = self.threshold('Lower Threshold','e.g. 500',1e9)
         self.upper = self.threshold('Upper Threshold','e.g. 580',1e11)
+        self.threshold_slider_a = self.threshold_slider(self.lower,self.upper)
         self.same_thresholds = ToggleSwitch('Same Thresholds for Both')
         self.same_thresholds.setToolTip('Use the left thresholds for the right WSI too')
         self.same_thresholds.hide()
@@ -350,8 +359,9 @@ class WsiTab(W.QWidget):
         self.form.addWidget(self.setting_b_label)
         self.lower_b = self.threshold('Lower Threshold','e.g. 500',1e9)
         self.upper_b = self.threshold('Upper Threshold','e.g. 580',1e11)
+        self.threshold_slider_b = self.threshold_slider(self.lower_b,self.upper_b)
         self.setting_b_widgets = [self.setting_b_label,self.lower_b,self.lower_b.title_label,
-                                  self.upper_b,self.upper_b.title_label]
+                                  self.upper_b,self.upper_b.title_label,self.threshold_slider_b]
         self.show_setting_b(False)
         for spin in (self.lower,self.upper,self.lower_b,self.upper_b):
             spin.focus_after_enter = self.view_b if spin in (self.lower_b,self.upper_b) else self.view
@@ -802,7 +812,7 @@ class WsiTab(W.QWidget):
                 missing.append(pane)
                 view.set_overlay_visible(False,fade=True)   # fades out as the card fades in
             elif (slide.distance is not None and view.notice and view.notice[0] in THRESHOLD_CARDS
-                  and self.heatmap_pending()):
+                  and self.heatmap_pending() and self.threshold_drag is None):
                 # Valid now, but the heatmap is still rendering: keep the card (saying so)
                 # until it is ready, so the card fades out as the heatmap fades in.
                 view.set_notice(*UPDATING_CARD)
@@ -849,6 +859,8 @@ class WsiTab(W.QWidget):
         right = self.slides[1]
         for control in (self.lower_b,self.upper_b):
             control.setEnabled(right is not None and right.distance is not None)
+        for slider in self.threshold_sliders():
+            self.sync_threshold_slider(slider)
         self.opacity.setEnabled(self.has_heatmap())
         self.opacity_slider.setEnabled(self.has_heatmap())
         self.show_overlay.setEnabled(self.active_overlay() is not None)
@@ -884,7 +896,7 @@ class WsiTab(W.QWidget):
         shared = on and left and right and self.uses_same_thresholds()
         self.setting_a_label.setText('LEFT & RIGHT' if shared else 'LEFT')
         self.setting_a_label.setVisible(on and left)
-        for widget in (self.lower,self.lower.title_label,self.upper,self.upper.title_label):
+        for widget in (self.lower,self.lower.title_label,self.upper,self.upper.title_label,self.threshold_slider_a):
             widget.setVisible(not on or left)
         self.same_thresholds.setVisible(on and left and right and self.right_is_other_wsi())
         self.show_setting_b(on and right and not shared)
@@ -1334,6 +1346,119 @@ class WsiTab(W.QWidget):
     def threshold(self,title,placeholder,maximum):
         # Thresholds start empty and show an example as placeholder.
         return self.add_field(title,ThresholdField(placeholder,maximum))
+
+    # ----- threshold sliders
+
+    def threshold_slider(self,lower,upper):
+        """One track with both thresholds under their fields; the fields and the
+        slider always show the same values, whichever is changed."""
+        def example(field):
+            # The number in a placeholder such as 'e.g. 500' (not the dots of 'e.g.').
+            found = re.search(r'\d+(?:\.\d+)?',field.placeholderText())
+            return float(found.group()) if found else 0.
+        slider = ThresholdSlider((example(lower),example(upper)))
+        slider.fields = (lower,upper)
+        slider.setAccessibleName('Lower and upper thresholds')
+        slider.setToolTip('Drag either handle, or click the track. Type exact values in the fields above.')
+        # The image takes focus first, so a value still being typed is committed.
+        slider.pressed.connect(self.focus_image)
+        slider.moved.connect(lambda low,high,slider=slider:self.threshold_slider_moved(slider,low,high))
+        slider.released.connect(lambda slider=slider:self.threshold_slider_released(slider))
+        for field in (lower,upper):
+            field.valueChanged.connect(lambda *args,slider=slider:self.sync_threshold_slider(slider))
+        self.form.addWidget(slider)
+        return slider
+
+    def threshold_sliders(self):
+        return (self.threshold_slider_a,self.threshold_slider_b)
+
+    def slider_panes(self,slider):
+        """(pane, Slide) shown with the thresholds of slider's fields."""
+        return [(pane,slide) for pane,slide in self.shown_slides()
+                if slide is not None and self.threshold_fields(pane)[0] is slider.fields[0]]
+
+    @staticmethod
+    def distance_range(slide):
+        """The 1st and 99th percentile of the slide's patch distances (cached per CSV),
+        so the track covers the usual values without a few outliers squashing it."""
+        distances = slide.distances
+        cached = getattr(slide,'slider_range',None)
+        if cached is not None and cached[0] is distances:
+            return cached[1]
+        values = np.asarray(distances,dtype=float)
+        values = values[np.isfinite(values)]
+        found = (float(np.percentile(values,1)),float(np.percentile(values,99))) if values.size else None
+        slide.slider_range = (distances,found)
+        return found
+
+    def update_slider_range(self,slider):
+        """The track: the slides' usual distances, widened to include thresholds
+        typed or opened outside them. It does not change while a handle moves."""
+        if slider.dragging:
+            return
+        ranges = [self.distance_range(slide) for _,slide in self.slider_panes(slider)
+                  if slide.distances is not None]
+        ranges = [found for found in ranges if found is not None]
+        if not ranges:
+            return
+        low = min(found[0] for found in ranges)
+        high = max(found[1] for found in ranges)
+        values = [field.value() for field in slider.fields if field.value() is not None]
+        low,high = min([low,*values]),max([high,*values])
+        slider.set_range(np.floor(low),np.ceil(high))
+
+    def sync_threshold_slider(self,slider):
+        """Show the fields' thresholds. The slider adjusts thresholds once both are
+        entered (and valid); it does not start them, so until then it is disabled."""
+        lower,upper = slider.fields
+        low,high = lower.value(),upper.value()
+        slider.set_values(low,high)
+        has_map = any(slide.distance is not None for _,slide in self.slider_panes(slider))
+        slider.setEnabled(has_map and lower.isEnabled() and low is not None and high is not None and low <= high)
+        self.update_slider_range(slider)
+
+    def threshold_slider_moved(self,slider,low,high):
+        """A handle moved (dragged, clicked or wheeled): the fields follow."""
+        lower,upper = slider.fields
+        if slider.dragging:
+            self.threshold_drag = slider
+        # The fields' own changes schedule the render; during a drag it waits for the release.
+        for field,value in ((lower,low),(upper,high)):
+            if field.value() != value:
+                field.setValue(value)
+        if slider.dragging:
+            self.drag_preview_timer.start()
+
+    def threshold_slider_released(self,slider):
+        self.threshold_drag = None
+        self.drag_preview_timer.stop()
+        self.update_slider_range(slider)
+        self.apply_thresholds()   # the full-resolution heatmap, at once
+
+    def render_drag_preview(self):
+        """A coarse heatmap for the dragged thresholds, about 1.5 megapixels, drawn
+        over the slide until the full-resolution heatmap arrives on release."""
+        slider = self.threshold_drag
+        if slider is None:
+            return
+        low,high = (field.value() for field in slider.fields)
+        if low is None or high is None or high < low:
+            return
+        layers = {}
+        for pane,slide in self.slider_panes(slider):
+            if slide.distance is None or slide.mask is None or slide.blur is None:
+                continue
+            if id(slide) not in layers:
+                cached = getattr(slide,'coarse',None)
+                if cached is None or cached[0] is not slide.distance or cached[1] is not slide.mask:
+                    cached = slide.coarse = (slide.distance,slide.mask,coarse_inputs(slide.mask,slide.distance,slide.blur))
+                layers[id(slide)] = render_layer(*cached[2],low,high)
+            view = self.view if pane == 0 else self.view_b
+            view.show_drag_preview(layers[id(slide)],(slide.mask.shape[1],slide.mask.shape[0]),
+                                   self.pane_overlays[pane])
+        if self.has_heatmap():
+            self.update_results()   # the anomaly percentage follows the handles too
+
 
     def apply_thresholds(self):
         # Enter or focus loss commits typed values.
@@ -2321,6 +2446,8 @@ class WsiTab(W.QWidget):
         log.error(message + ('\n'+details.rstrip() if details else ''))
         loading_wsi = self.load_cancel is not None
         self.busy = False
+        for view in (self.view,self.view_b):
+            view.clear_drag_preview()   # no heatmap is coming to replace it
         self.load_cancel = None
         self.library_pending_key = None
         self.immediate_preview_pending = False
@@ -2419,6 +2546,8 @@ class WsiTab(W.QWidget):
     # ----- rendering
 
     def preview(self):
+        if self.threshold_drag is not None:
+            return   # a handle is being dragged: its release renders the heatmap
         if self.busy:
             self.timer.start()
             return

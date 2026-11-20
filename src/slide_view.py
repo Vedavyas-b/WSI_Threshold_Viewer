@@ -52,6 +52,13 @@ class SlideView(W.QGraphicsView):
         self.overlay_fade.valueChanged.connect(lambda value:self.overlay_item.setOpacity(float(value)))
         self.overlay_fade.finished.connect(self.finish_overlay_fade)
         self.overlay_hiding = False   # fading out under a threshold card, then hidden
+        # A coarse heatmap shown while a threshold handle is dragged, stretched over
+        # the slide; the rendered heatmap replaces it.
+        self.preview_item = self.scene().addPixmap(G.QPixmap())
+        self.preview_item.setShapeMode(W.QGraphicsPixmapItem.BoundingRectShape)
+        self.preview_item.setTransformationMode(C.Qt.SmoothTransformation)
+        self.preview_item.setZValue(self.overlay_item.zValue()+.05)
+        self.preview_item.hide()
         # New thresholds: a short cross-fade from the old colours (old item, new child).
         self.recolour_items = None
         self.recolour_fade = C.QVariantAnimation(self)
@@ -428,6 +435,7 @@ class SlideView(W.QGraphicsView):
         self.viewport().update()
 
     def clear_overlay(self):
+        self.clear_drag_preview()
         self.finish_recolour()
         self.overlay_item.setPixmap(G.QPixmap())
         self.overlay_source = None
@@ -443,6 +451,18 @@ class SlideView(W.QGraphicsView):
         thresholds changes over a short cross-fade instead of at once."""
         appearing = (self.overlay_source is None or self.overlay_item.pixmap().isNull()
                      or not self.overlay_item.isVisible() or self.overlay_hiding)
+        if self.preview_item.isVisible():
+            # The coarse drag preview already shows these colours: swap in the sharp
+            # heatmap at once, then drop the preview, so nothing flickers.
+            fade = False
+            self.overlay_item.setPixmap(pixmap if pixmap is not None else self.pixmap_from(layer))
+            self.overlay_source = layer
+            self.overlay_fade.stop()
+            self.overlay_hiding = False
+            self.overlay_item.setOpacity(self.overlay_opacity)
+            self.overlay_item.setVisible(visible and not self.overlay_item.pixmap().isNull())
+            self.clear_drag_preview()
+            return
         if layer is not self.overlay_source or self.overlay_item.pixmap().isNull():
             self.finish_recolour()
             previous = self.overlay_item.pixmap()
@@ -456,6 +476,30 @@ class SlideView(W.QGraphicsView):
             self.fade_overlay(True)
         else:
             self.set_overlay_visible(visible)
+
+    def show_drag_preview(self,layer,size,visible):
+        """Show a coarse RGBA layer stretched to size (the slide's width and height)
+        while a threshold handle is dragged, in place of the heatmap."""
+        self.finish_recolour()
+        if self.overlay_fade.state() == C.QAbstractAnimation.Running:
+            self.overlay_fade.stop()
+            self.finish_overlay_fade()
+        if not visible:
+            self.clear_drag_preview()
+            return
+        height,width = layer.shape[:2]
+        self.preview_item.setPixmap(self.pixmap_from(layer))
+        self.preview_item.setTransform(G.QTransform.fromScale(size[0]/width,size[1]/height))
+        self.preview_item.setOpacity(self.overlay_opacity)
+        self.preview_item.show()
+        # The heatmap underneath waits unseen until the sharp one arrives.
+        self.overlay_item.setOpacity(0.)
+
+    def clear_drag_preview(self):
+        if self.preview_item.isVisible() or not self.preview_item.pixmap().isNull():
+            self.preview_item.hide()
+            self.preview_item.setPixmap(G.QPixmap())
+            self.overlay_item.setOpacity(self.overlay_opacity)
 
     def start_recolour(self,previous):
         """Cross-fade from the previous colours to the new ones.
@@ -501,6 +545,9 @@ class SlideView(W.QGraphicsView):
         A change during a fade ends it at once."""
         self.overlay_opacity = opacity
         self.finish_recolour()
+        if self.preview_item.isVisible():
+            self.preview_item.setOpacity(opacity)
+            return   # the heatmap underneath stays unseen until the sharp one arrives
         if self.overlay_fade.state() == C.QAbstractAnimation.Running:
             self.overlay_fade.stop()
             self.finish_overlay_fade()
@@ -512,6 +559,8 @@ class SlideView(W.QGraphicsView):
         sharper tiles) always stays drawn underneath it. Show Overlay (H) switches
         at once; a threshold card hiding the heatmap passes fade=True."""
         shown = visible and not self.overlay_item.pixmap().isNull()
+        if not visible:
+            self.clear_drag_preview()
         if shown and self.overlay_hiding:
             self.fade_overlay(True)   # shown again before it had faded out
             return

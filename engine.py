@@ -174,6 +174,13 @@ def _layer_rows(layer, mask, distance, blur, lower, upper):
     layer[:,:,3] = (mask != 0).astype(np.uint8)*255
 
 
+def coarse_inputs(mask, distance, blur, pixels=1_500_000):
+    """Every n-th row and column of the mask, distance map and blur map, so that
+    about pixels remain: a quick heatmap while a threshold handle is dragged."""
+    step = max(1, math.ceil(math.sqrt(mask.shape[0]*mask.shape[1]/pixels)))
+    return tuple(np.ascontiguousarray(array[::step, ::step]) for array in (mask, distance, blur))
+
+
 def blend(base, layer, opacity):
     """The layer over the base image at opacity, as one RGB image: what the view
     shows, for Save Visualization PNG. Inside the mask each pixel is

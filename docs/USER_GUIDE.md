@@ -256,6 +256,18 @@ Thresholds Entered** card over the slide explains the next step.
 Changing thresholds recolours the cached map without rerunning inference. Equal
 thresholds give a binary cutoff.
 
+Under the two threshold fields, one slider holds both thresholds: drag either
+handle, or click the track to move the nearer handle there. The handles cannot
+cross, so the thresholds stay valid. While you drag, the fields and the anomaly
+percentage follow, and a quick, coarser heatmap follows the handle; the sharp
+heatmap renders when you let go. The track spans the slide's usual distances
+(its 1st to 99th percentile), widened to include thresholds you type outside it.
+The slider adjusts thresholds; it does not start them. Until both thresholds are
+entered (and the upper is at least the lower), it is greyed out and does nothing.
+Type exact values in the fields as before (Enter applies them); the slider always
+shows the fields' values. In Compare each side has its
+own slider, and **Same Thresholds for Both** uses the left one for both.
+
 **Overlay Opacity** is a percentage from 0% to 100%. Type a number (without the %)
 and press Enter or leave the field; the % appears once it is applied. Or drag the
 slider under it, or click anywhere on its track: the field and the slider always
@@ -263,9 +275,9 @@ show the same value. Opacity changes show at once, while you drag, because the
 heatmap is drawn as a layer over the image: changing opacity never renders the
 heatmap again. In Compare it applies to both images.
 
-A mouse wheel over the opacity slider moves it by 5% per notch. Scrolling with a
-touchpad over it scrolls the sidebar instead, so passing over it never changes
-the opacity.
+A mouse wheel over a slider moves it: 5% of opacity per notch, or about 1% of the
+threshold track for the handle nearer the pointer. Scrolling with a touchpad over
+a slider scrolls the sidebar instead, so passing over it never changes a value.
 
 When a heatmap appears where none was shown (the first one after you enter the
 thresholds, or the first after fixing invalid thresholds), the card over the
