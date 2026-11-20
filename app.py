@@ -43,11 +43,10 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.4.4-dev.7'
+APP_VERSION = '1.4.4-dev.8'
 APP_AUTHOR = 'Vedavyas'
 # Development versions log separately and offer the preview tools.
 IS_DEV_BUILD = '-dev' in APP_VERSION
-KEYBOARD_STEP = 1
 DEFAULT_WINDOW_SIZE = (1400,940)
 # The open windows, the one used last at the end. Each has its own collection.
 WINDOWS = []
@@ -197,10 +196,6 @@ class Window(PaintedTitleBar,W.QMainWindow):
             ('Ctrl+W',lambda:self.close_tab(self.tabs.currentIndex()),True),
             ('Ctrl+Tab',lambda:self.cycle_tabs(1),True),
             ('Ctrl+Shift+Tab',lambda:self.cycle_tabs(-1),True),
-            ('L',lambda:self.step_threshold('lower',-1),True),
-            ('Shift+L',lambda:self.step_threshold('lower',1),True),
-            ('U',lambda:self.step_threshold('upper',-1),True),
-            ('Shift+U',lambda:self.step_threshold('upper',1),True),
             ('H',self.toggle_overlay,True),
             ('C',self.toggle_compare,False),
             ('F',self.fit_current,True),
@@ -599,17 +594,6 @@ class Window(PaintedTitleBar,W.QMainWindow):
     def cycle_tabs(self,step):
         if self.tabs.count():
             self.tabs.setCurrentIndex((self.tabs.currentIndex()+step)%self.tabs.count())
-
-    def step_threshold(self,which,direction):
-        # L / U act on the setting of the last focused image.
-        tab = self.tabs.currentWidget()
-        if tab is None:
-            return
-        right = tab.compare.isChecked() and tab.active_view is tab.view_b
-        lower,upper = tab.threshold_fields(1 if right else 0)
-        field = lower if which == 'lower' else upper
-        if field.isEnabled() and field.value() is not None:
-            field.setValue(field.value()+KEYBOARD_STEP*direction)
 
     def toggle_overlay(self):
         tab = self.tabs.currentWidget()

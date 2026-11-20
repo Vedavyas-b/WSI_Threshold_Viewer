@@ -557,8 +557,6 @@ shortcuts.
 
 | Input | Action |
 | --- | --- |
-| L / Shift+L | Decrease / increase the lower threshold by 1 |
-| U / Shift+U | Decrease / increase the upper threshold by 1 |
 | H | Show / hide the selected image's overlay |
 | C | Turn Compare on / off |
 | F | Fit the image to the workspace |

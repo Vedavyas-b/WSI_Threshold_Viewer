@@ -394,8 +394,6 @@ class KeyboardHelpDialog(PaintedTitleBar,W.QDialog):
             groups.addWidget(column_widget,1)
         sections = [
             ('Heatmap',[
-                ('L / Shift+L','Lower threshold: decrease / increase by 1'),
-                ('U / Shift+U','Upper threshold: decrease / increase by 1'),
                 ('H','Show / hide selected image overlay'),
                 ('C','Turn Compare on / off'),
             ]),
