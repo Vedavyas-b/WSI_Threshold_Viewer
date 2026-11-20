@@ -434,14 +434,44 @@ slide is independent: changing either tab does not change the other.
   for the copy and close buttons so hovering and switching tabs keep the title
   layout stable. The tooltip lists the full left and right names.
 
+### Compare across two monitors
+
+With two monitors set to **Extend these displays** in Windows (Win+P, then
+**Extend**), a small monitors badge appears at the end of the **Compare** row.
+With Compare on, click it: the left image stays in the main window and the right
+image (its header, title and view) opens in a second window that fills the other
+monitor. The badge turns teal while that window is open; click it again to bring
+the right image back. The window never opens by itself. On a computer with one
+monitor, or with monitors set to mirror each other, the badge is not shown; it
+appears and disappears as monitors are connected, disconnected or switched.
+
+The second window is built like the main one, so both images get the same space:
+the same header (with **Menu** and **Help**), a strip naming the tab where the tab
+bar would be, and a sidebar holding the right image's thresholds and the shared
+controls (Slide Collection, Same Thresholds for Both, Overlay Opacity, Build
+Heatmap, Results, Compare, Show Overlay, Link Zoom and Pan, Zoom and Fit). A change
+in either window shows in both at once. Show Overlay, Zoom and Fit in the second
+window act on the right image, and each window's **Results** shows its own image
+only, as without Compare.
+
+It is still one comparison: linking, thresholds, Results, PNGs and shared views
+work as before, and clicking either image selects it.
+
+- Turning Compare off, closing the tab, or disconnecting the second monitor (or
+  setting it to mirror the first) puts the right image back beside the left one.
+- Closing the second window does the same; click the badge to open it again.
+- While open, the second window follows the current tab: the right image of a tab
+  that compares; for one that does not, a card with **Turn On Compare** for it.
+- The two sidebars close and open together (the arrow beside either, or
+  **Ctrl+B**), so both images keep the same space.
+
 ## Results
 
-The **Results** panel starts with the WSI name, in full across the panel (a long
-name wraps onto a second line). Below it, a small table shows the **Anomaly %**
+The **Results** panel shows a small table: the **Anomaly %**
 (to two decimals, for example 33.41%), **Anomaly score** (to four decimals, for
 example 0.0511) and **Non-overlapping patches**, the non-overlapping patch count.
-In Compare the panel names both images, as **Left:** and **Right:**, and the
-table has a Left and a Right column.
+The WSI name is not repeated there: the tab name shows it. In Compare the table
+has a column per image, headed by its title or **Left** and **Right**.
 
 - Each label-0 patch gets a normalized score: 0 at or below the lower threshold,
   1 at or above the upper one, and in proportion between them.

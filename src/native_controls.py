@@ -471,12 +471,16 @@ class SidebarDrawer(W.QWidget):
 
 
 class ToggleSwitch(W.QCheckBox):
-    """A styled switch retaining QCheckBox signals and keyboard accessibility."""
+    """A styled switch retaining QCheckBox signals and keyboard accessibility.
+
+    Only the switch itself takes clicks, hover and the hand pointer; its label and
+    the space after it do not, so a click beside it never flips it."""
     def __init__(self,text):
         super().__init__(text)
         self.setFocusPolicy(C.Qt.StrongFocus)
         self.setAttribute(C.Qt.WA_Hover)
         self.setMinimumHeight(30)
+        self.track_hovered = False
         # One number drives the knob position and track colour: 0 = off, 1 = on.
         self.knob = 0.
         self.slide = C.QVariantAnimation(self)
@@ -505,8 +509,22 @@ class ToggleSwitch(W.QCheckBox):
     def minimumSizeHint(self):
         return self.sizeHint()
 
+    def track_rect(self):
+        return C.QRectF(1,(self.height()-20)/2,34,20)
+
     def hitButton(self,pos):
-        return self.rect().contains(pos)
+        # The switch, with a little margin so its edge is easy to hit.
+        return self.track_rect().adjusted(-3,-4,3,4).contains(C.QPointF(pos))
+
+    def event(self,event):
+        kind = event.type()
+        if kind in (C.QEvent.HoverEnter,C.QEvent.HoverMove,C.QEvent.HoverLeave):
+            hovered = kind != C.QEvent.HoverLeave and self.hitButton(event.position().toPoint())
+            if hovered != self.track_hovered:
+                self.track_hovered = hovered
+                self.setCursor(C.Qt.PointingHandCursor if hovered and self.isEnabled() else C.Qt.ArrowCursor)
+                self.update()
+        return super().event(event)
 
     def paintEvent(self,event):
         painter = G.QPainter(self)
@@ -517,7 +535,7 @@ class ToggleSwitch(W.QCheckBox):
         track = C.QRectF(1,y,34,20)
         if not self.isEnabled():
             off,on = '#e2e8f0','#e2e8f0'
-        elif self.underMouse():
+        elif self.track_hovered:
             off,on = '#94a3b8','#0b6a73'
         else:
             off,on = '#cbd5e1','#0f7e87'
@@ -532,6 +550,112 @@ class ToggleSwitch(W.QCheckBox):
         painter.setPen(G.QColor('#1d2939' if self.isEnabled() else '#94a3b8'))
         painter.setFont(self.font())
         painter.drawText(self.rect().adjusted(48,0,-2,0),C.Qt.AlignLeft | C.Qt.AlignVCenter,self.text())
+        painter.end()
+
+
+class MonitorsButton(W.QToolButton):
+    """A small badge button with two monitors: shows the right image of Compare on the
+    second monitor. Off, it is outlined in grey like the tab's M badge; on, its outline
+    and monitors turn the app's teal. Only the badge takes clicks. A tool button, so
+    the app's pointer and Tab-only focus ring apply to it as to the other buttons."""
+    WIDTH,HEIGHT,RADIUS = 82,34,7
+    FADE_MS = 180
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setFocusPolicy(C.Qt.TabFocus)
+        self.setAttribute(C.Qt.WA_Hover)
+        self.setFixedSize(self.WIDTH,self.HEIGHT)
+        self.setAccessibleName('Dual window')
+        self.display_colors = tuple(G.QColor(color) for color in self.colors())
+        self.color_fade = C.QVariantAnimation(self)
+        self.color_fade.setDuration(self.FADE_MS)
+        self.color_fade.setEasingCurve(C.QEasingCurve.InOutCubic)
+        self.color_fade.setStartValue(0.)
+        self.color_fade.setEndValue(1.)
+        self.color_fade.valueChanged.connect(self.blend_colors)
+        self.toggled.connect(self.fade_colors)
+
+    def fade_colors(self,*_):
+        """Resume from the currently painted colors when a state changes mid-fade."""
+        self.color_fade.stop()
+        self.fade_from = self.display_colors
+        self.fade_to = tuple(G.QColor(color) for color in self.colors())
+        if not self.isVisible():
+            self.display_colors = self.fade_to
+            self.update()
+        else:
+            self.color_fade.start()
+
+    def blend_colors(self,progress):
+        self.display_colors = tuple(
+            G.QColor.fromRgbF(*(a+(b-a)*progress for a,b in zip(start.getRgbF(),end.getRgbF())))
+            for start,end in zip(self.fade_from,self.fade_to))
+        self.update()
+
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type() == C.QEvent.EnabledChange and hasattr(self,'color_fade'):
+            self.fade_colors()
+
+    def enterEvent(self,event):
+        super().enterEvent(event)
+        self.fade_colors()
+
+    def leaveEvent(self,event):
+        super().leaveEvent(event)
+        self.fade_colors()
+
+    def sizeHint(self):
+        return C.QSize(self.WIDTH,self.HEIGHT)
+
+    def colors(self):
+        """(outline, fill, monitors) for the current state."""
+        if not self.isEnabled():
+            return '#e2e8f0','#f8fafc','#cbd5e1'
+        if self.isChecked():
+            return '#0f7e87','#dceff0' if self.underMouse() else '#eef8f8','#0f7e87'
+        if self.underMouse():
+            return '#b4d8dc','#eef6f7','#0f7e87'
+        return '#cbd5e1','#ffffff','#64748b'
+
+    def paintEvent(self,event):
+        outline,fill,ink = self.display_colors
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        rect = C.QRectF(self.rect()).adjusted(.5,.5,-.5,-.5)
+        painter.setPen(G.QPen(G.QColor(outline),1))
+        painter.setBrush(G.QColor(fill))
+        painter.drawRoundedRect(rect,self.RADIUS,self.RADIUS)
+        # Two monitors side by side, each on a short stand, sharing one base.
+        pen = G.QPen(G.QColor(ink),1.3,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(C.Qt.NoBrush)
+        width,height,gap = 9.,7.,2.
+        # Centre the icon and visible lettering as a single group. Font line
+        # spacing includes extra room below the letters, so use the glyph bounds
+        # to align the label with the complete monitor symbol (including stands).
+        painter.setFont(self.font())
+        text_bounds = G.QFontMetricsF(self.font()).tightBoundingRect('Dual')
+        icon_width = 2*width+gap
+        label_gap = 8.
+        group_width = icon_width+label_gap+text_bounds.width()
+        group_left = rect.center().x()-group_width/2
+        middle_x = group_left+icon_width/2
+        top = rect.center().y()-(height+2.6)/2
+        for left in (middle_x-gap/2-width,middle_x+gap/2):
+            painter.drawRoundedRect(C.QRectF(left,top,width,height),1.2,1.2)
+            stand = left+width/2
+            painter.drawLine(C.QPointF(stand,top+height),C.QPointF(stand,top+height+2))
+        base = top+height+2.6
+        painter.drawLine(C.QPointF(middle_x-gap/2-width/2-1.6,base),C.QPointF(middle_x+gap/2+width/2+1.6,base))
+        painter.drawText(C.QPointF(group_left+icon_width+label_gap-text_bounds.left(),
+                                  rect.center().y()-text_bounds.center().y()),'Dual')
+        if self.hasFocus() and self.property('keyboardFocus'):
+            painter.setPen(G.QPen(G.QColor('#0f7e87'),1))
+            painter.setBrush(C.Qt.NoBrush)
+            painter.drawRoundedRect(rect.adjusted(-.5,-.5,.5,.5),self.RADIUS+1,self.RADIUS+1)
         painter.end()
 
 
@@ -958,7 +1082,56 @@ class DisclosureButton(W.QToolButton):
         painter.setFont(font)
         text_rect = self.rect().adjusted(26,0,-8,0)
         text = G.QFontMetrics(font).elidedText(self.text(),C.Qt.ElideRight,text_rect.width())
-        painter.drawText(text_rect,C.Qt.AlignVCenter|C.Qt.AlignLeft,text)
+        # Align the main letter height with the chevron; descenders extend below
+        # that axis without pulling the entire label upward.
+        metrics = G.QFontMetricsF(font)
+        painter.drawText(C.QPointF(text_rect.left(),cy+metrics.capHeight()/2),text)
+
+
+class SnapshotFade(W.QWidget):
+    """A picture of a widget as it was, fading out over it.
+
+    Taken just before several parts change at once (rows appearing, others going),
+    it makes the whole change one smooth cross-fade instead of parts popping, fading
+    and jumping at different moments. Only the picture fades: the live controls get
+    no opacity effect, which flickers on sections that animate themselves."""
+    DURATION_MS = 200
+
+    def __init__(self,target):
+        super().__init__(target)
+        self.picture = target.grab()
+        self.opacity = 1.
+        self.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(C.Qt.NoFocus)
+        self.setGeometry(target.rect())
+        self.animation = C.QVariantAnimation(self)
+        self.animation.setDuration(self.DURATION_MS)
+        self.animation.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.animation.setStartValue(1.)
+        self.animation.setEndValue(0.)
+        self.animation.valueChanged.connect(self.set_opacity)
+        self.animation.finished.connect(self.deleteLater)
+        self.show()
+        self.raise_()
+        self.animation.start()
+
+    def set_opacity(self,value):
+        self.opacity = float(value)
+        self.update()
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setOpacity(self.opacity)
+        painter.drawPixmap(0,0,self.picture)
+        painter.end()
+
+
+def crossfade(widget):
+    """Call just before changing widget's contents all at once: the change then
+    cross-fades. Nothing happens while widget is not on screen."""
+    if widget.isVisible() and not widget.rect().isEmpty():
+        return SnapshotFade(widget)
+    return None
 
 
 class AdvancedInputs(W.QWidget):

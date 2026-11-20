@@ -5,6 +5,15 @@
 Use these repeatable checks when reviewing a change or preparing an installer.
 They describe expected behavior rather than a log of past test runs.
 
+## Two-monitor compare on one screen
+
+Development builds run from source always show the monitors badge at the end of
+the **Compare** row, even with one monitor. With Compare on, clicking it opens the
+second-monitor window maximized on the same screen, so it can be tried without a
+second monitor; clicking it again closes it. Switch between the windows with
+Alt+Tab or place them with Win+arrow keys. Release builds show the badge only with
+a second monitor in Extend mode. A final check needs a real second display.
+
 ## Automated tests
 
 The test suite lives in `tests/`, which is kept locally and is not part of the
@@ -19,7 +28,7 @@ real slide or company dataset is read.
 ### Core application
 
 ```powershell
-.venv\Scripts\python.exe -m unittest tests.test_zoom_fit tests.test_controls tests.test_logging_export tests.test_shared_views tests.test_duplicate_tab tests.test_threshold_sliders_and_reset tests.test_normalized_mapping tests.test_pane_titles -v
+.venv\Scripts\python.exe -m unittest tests.test_zoom_fit tests.test_controls tests.test_logging_export tests.test_shared_views tests.test_duplicate_tab tests.test_threshold_sliders_and_reset tests.test_normalized_mapping tests.test_pane_titles tests.test_second_monitor tests.test_zoomed_png -v
 ```
 
 | Module | Covers |
@@ -27,6 +36,8 @@ real slide or company dataset is read.
 | `test_zoom_fit` | Default window size, Fit, typed zoom, heatmap navigation and Compare navigation (`HeatmapNavigation`, `CompareNavigation`) |
 | `test_threshold_sliders_and_reset` | The threshold slider (steps that suit the track, normalized distances, examples inside the track), wheel rules, the different-scales note, the anomaly score in Results, Esc in fields, Reset for shared views |
 | `test_pane_titles` | The title row over each image (Enter and Esc, never widening the window), titles in Results, saved PNG captions, shared views and the modified state |
+| `test_zoomed_png` | Save Visualization PNG following the view: the whole slide at Fit, the visible region when zoomed (cropped, enlarged, `_zoom` name) |
+| `test_second_monitor` | Compare across two monitors (a second screen is pretended): the right image moving to its own window by itself and back, following tabs, Compare off, closing, a lost second screen, the window's layout, the right thresholds moving over and back, and the shared controls kept in step |
 | `test_normalized_mapping` | Normalized mapping CSVs, plain and with `new_Labels`: loading, anomaly percentage and anomaly score |
 | `test_controls` | Build Heatmap availability, shortcuts, tabs, Compare sides, saving PNGs, captions, the sidebar and dialogs |
 | `test_logging_export` | Log files, crash logging, progress reporting and the settings CSV |

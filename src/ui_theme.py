@@ -138,6 +138,7 @@ QWidget#sidebarContent { background: transparent; }
 QLabel#libraryStatus { color: #64748b; font-size: 11px; }
 QLabel#libraryStatus[warning="true"] { color: #a16207; }
 QLabel#thresholdNote { color: #a16207; font-size: 11px; }
+QLabel#companionStrip { color: #334155; font-size: 13px; font-weight: 600; padding: 0 4px; }
 QFrame#paneInfoBar { background: #ffffff; border: 1px solid #dce2ea; border-radius: 8px; }
 QLineEdit#paneTitle { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 2px 5px; color: #1d2939; font-size: 14px; font-weight: 600; selection-background-color: #0f7e87; selection-color: #ffffff; }
 QLineEdit#paneTitle:hover { background: #f8fafc; }

@@ -16,6 +16,8 @@ RECOLOUR_MS = 120
 class SlideView(W.QGraphicsView):
     zoom_changed = C.Signal(float)
     navigation_changed = C.Signal()
+    # A click without dragging chose a place to zoom to (zoom_point); the view did not move.
+    place_chosen = C.Signal()
     activated = C.Signal()
     # When the last touchpad step came (native_controls.touchpad_scroll).
     last_touchpad_scroll = float('-inf')
@@ -308,7 +310,7 @@ class SlideView(W.QGraphicsView):
                 point = self.mapToScene(position)
                 if not self.item.pixmap().isNull() and self.item.sceneBoundingRect().contains(point):
                     self.zoom_point = point
-                    self.navigation_changed.emit()
+                    self.place_chosen.emit()
             self.zoom_press_position = None
         super().mouseReleaseEvent(event)
 

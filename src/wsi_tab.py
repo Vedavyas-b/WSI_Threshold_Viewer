@@ -31,7 +31,7 @@ from heatmap_export import (anomaly_percentage, anomaly_score, matched_height, s
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
 from pane_info import PaneInfoBar, clean_title, inputs_line
-from native_controls import AdvancedInputs, ZoomField, OpacitySlider, PercentField, ResetButton, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
+from native_controls import AdvancedInputs, MonitorsButton, ZoomField, OpacitySlider, PercentField, ResetButton, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
 from native_dialogs import ErrorDialog, ask
 from supplied_loading import load_manual_base as load_base, load_supplied_study
 from view_file import history_lines, history_of, verify_generated_mask
@@ -207,6 +207,8 @@ class WsiTab(W.QWidget):
     The right image is another WSI, the same WSI at other thresholds, or empty
     with its load buttons. The sidebar holds the thresholds and results of both.
     """
+    # After the controls or Results change: the second-monitor window's copies follow.
+    controls_updated = C.Signal()
     paths = left_slide_attribute('paths')
     base = left_slide_attribute('base')
     mask = left_slide_attribute('mask')
@@ -285,6 +287,9 @@ class WsiTab(W.QWidget):
         workspace_layout.setSpacing(0)
         image_row = W.QHBoxLayout()
         image_row.setSpacing(8)
+        self.image_row = image_row
+        # Whether the right image is shown in the window's second-monitor window.
+        self.right_detached = False
         self.image_labels = []
         self.image_headers = []
         self.image_frames = []
@@ -328,6 +333,7 @@ class WsiTab(W.QWidget):
             self.image_frames.append(frame)
             view.activated.connect(lambda v=view:self.set_active_view(v))
             view.navigation_changed.connect(lambda v=view:self.sync_views(v))
+            view.place_chosen.connect(lambda v=view:self.share_place(v))
         self.image_frames[1].hide()
         workspace_layout.addLayout(image_row,1)
         layout.addWidget(workspace_frame,1)
@@ -931,6 +937,7 @@ class WsiTab(W.QWidget):
         self.refresh_open_slide_choices()
         self.window.update_actions()
         self.window.tabs.tabBar().update()
+        self.controls_updated.emit()
 
     # ----- titles and the info bars over the images
 
@@ -957,13 +964,76 @@ class WsiTab(W.QWidget):
                 bar.set_title(self.pane_titles[pane])
             bar.set_available(shown)
 
+    # ----- the right image on a second monitor
+
+    def update_monitors_button(self):
+        """The second-monitor badge: shown only when this computer has a second monitor
+        (always in a development build), and usable in Compare; its tooltip says why
+        when it is not. Its checked state follows the actual companion window."""
+        if not hasattr(self,'monitors_button'):
+            return   # the sidebar is still being built
+        button = self.monitors_button
+        shown = self.window.second_monitor_available() or self.window.second_window_button_shown()
+        button.setVisible(shown)
+        blocker = C.QSignalBlocker(button)
+        button.setChecked(self.right_detached)
+        del blocker
+        button.setEnabled(self.comparing() and shown)
+        if not self.comparing():
+            button.setChecked(False)
+            tip = 'Show the right image on a second monitor. Turn on Compare first.'
+        elif button.isChecked():
+            tip = 'The right image is showing in the companion window. Click to bring it back here.'
+        else:
+            tip = 'Show the right image on the second monitor'
+        button.setToolTip(tip)
+
+    def detach_right(self,holder):
+        """Move the right image (its header, title row and view) into holder, a layout
+        of the second-monitor window. It stays part of this tab: linking, thresholds,
+        Results and exports work as before."""
+        if self.right_detached:
+            return
+        frame = self.image_frames[1]
+        self.right_home = self.image_row.indexOf(frame)
+        self.image_row.removeWidget(frame)
+        holder.addWidget(frame)
+        frame.setVisible(self.comparing())
+        self.right_detached = True
+        self.comparison_divider.hide()
+        self.update_results_if_ready()   # each window shows its own image's results
+        C.QTimer.singleShot(0,self,self.fit_detached_views)
+
+    def attach_right(self):
+        """Put the right image back beside the left one."""
+        if not self.right_detached:
+            return
+        frame = self.image_frames[1]
+        holder = frame.parentWidget().layout() if frame.parentWidget() is not None else None
+        if holder is not None:
+            holder.removeWidget(frame)
+        self.image_row.insertWidget(self.right_home,frame,1)   # re-parents it here, without a flash
+        self.right_detached = False
+        frame.setVisible(self.comparing())
+        self.comparison_divider.setVisible(self.comparing())
+        self.update_results_if_ready()
+        C.QTimer.singleShot(0,self,self.fit_detached_views)
+
+    def fit_detached_views(self):
+        """Both images changed size: fitted views fit again, zoomed ones keep their zoom."""
+        for view in (self.view,self.view_b):
+            if view.auto_fit:
+                view.fit()
+        self.sync_views(self.active_view)
+
     def update_compare_layout(self):
         """Show the right image, its sidebar settings and the image headers only in Compare."""
         on = self.comparing()
         self.update_sidebar_panes()
         self.link_views.setVisible(on)
         self.image_frames[1].setVisible(on)
-        self.comparison_divider.setVisible(on)
+        self.comparison_divider.setVisible(on and not self.right_detached)
+        self.update_monitors_button()
         for header in self.image_headers:
             header.setVisible(on)
         self.update_inputs()
@@ -977,7 +1047,6 @@ class WsiTab(W.QWidget):
         for widget in (self.heatmap_section,self.opacity,self.opacity.title_label,self.opacity_slider,self.build_button):
             widget.setVisible(heatmap_visible)
         self.inputs_section.setVisible(not on)
-        self.advanced_inputs.setVisible(not on)
         shared = on and left and right and self.uses_same_thresholds()
         self.setting_a_label.setText('LEFT & RIGHT' if shared else 'LEFT')
         self.setting_a_label.setVisible(on and left)
@@ -1082,6 +1151,7 @@ class WsiTab(W.QWidget):
         self.status.setTextFormat(C.Qt.PlainText)
         self.status.setText(text)
         self.status.setToolTip(tooltip)
+        self.controls_updated.emit()
 
     def add_view_section(self):
         """The top of the sidebar: the Compare, overlay and link switches, then zoom and Fit."""
@@ -1089,7 +1159,19 @@ class WsiTab(W.QWidget):
         self.compare = ToggleSwitch('Compare (C)')
         self.compare.setToolTip('Show a second WSI, or the same WSI at other thresholds, beside this one (C)')
         self.compare.toggled.connect(self.set_comparison)
-        self.form.addWidget(self.compare)
+        # Compare, with the second-monitor button at the right end of its row, lined up
+        # with the fields and Fit below.
+        compare_row = W.QHBoxLayout()
+        compare_row.setContentsMargins(0,0,0,0)
+        compare_row.addWidget(self.compare)
+        compare_row.addStretch()
+        self.monitors_button = MonitorsButton()
+        self.monitors_button.setObjectName('monitorsButton')
+        self.monitors_button.setEnabled(False)
+        self.monitors_button.clicked.connect(lambda:self.window.toggle_second_window(self))
+        compare_row.addWidget(self.monitors_button,0,C.Qt.AlignVCenter)
+        self.update_monitors_button()   # after it has a parent: never shown as a window of its own
+        self.form.addLayout(compare_row)
         self.show_overlay = ToggleSwitch('Show Overlay (H)')
         self.show_overlay.setToolTip('Show or hide the overlay for the selected image (H)')
         self.show_overlay.setChecked(True)
@@ -1212,11 +1294,28 @@ class WsiTab(W.QWidget):
             if ratio != 1 and source_rect.height():
                 center = C.QPointF(center.x()/source_rect.width()*target_rect.width(),
                                    center.y()/source_rect.height()*target_rect.height())
-            target.centerOn(center)
+            # Centre the same pixel the source counts as its centre. Plain centerOn()
+            # rounds to whole scrollbar steps around the geometric centre, so syncing
+            # back and forth (clicking one side, then the other) would drift.
+            target.restore_center(center)
             target.schedule_tiles()
             self.sync_zoom_percentage(source.transform().m11()*100)
         finally:
             self.syncing_views = False
+
+    def share_place(self,source):
+        """A click chose a place to zoom to: with linked views, the other view takes the
+        same place, without moving (only zooming or panning moves linked views)."""
+        if (not self.comparing() or not self.link_views.isChecked()
+                or not self.navigation_link_available() or source.zoom_point is None):
+            return
+        target = self.view_b if source is self.view else self.view
+        source_rect,target_rect = source.item.boundingRect(),target.item.boundingRect()
+        point = source.zoom_point
+        if source_rect.width() and source_rect.height() and source_rect.size() != target_rect.size():
+            point = C.QPointF(point.x()/source_rect.width()*target_rect.width(),
+                              point.y()/source_rect.height()*target_rect.height())
+        target.zoom_point = point
 
     def set_link_views(self,linked):
         if linked and not self.navigation_link_available():
@@ -1251,6 +1350,12 @@ class WsiTab(W.QWidget):
                                   self.view.overlay_item.pixmap() if same else None)
 
     def set_comparison(self,enabled):
+        # The sidebar changes in several places at once (Link Zoom and Pan, the inputs,
+        # the right thresholds): one cross-fade over all of it.
+        crossfade(self.sidebar)
+        if not enabled and self.right_detached:
+            # Compare off brings the right image back from the second monitor first.
+            self.window.end_second_monitor()
         # Change the pane layout as one operation. Intermediate resize/show
         # events must not refit and synchronize the large pixmaps repeatedly.
         views = (self.view,self.view_b)
@@ -1275,6 +1380,8 @@ class WsiTab(W.QWidget):
             self.sync_zoom_percentage(self.active_view.transform().m11()*100)
         self.schedule()
         self.update_controls()
+        if enabled:
+            self.window.compare_turned_on(self)
 
     def set_right(self,slide):
         """Put slide on the right: None (empty), the left Slide (same WSI) or its own Slide."""
@@ -2841,11 +2948,28 @@ class WsiTab(W.QWidget):
         return '\n'.join(lines)
 
     def update_results(self):
-        """The shown WSI names at full width, then a table with a column per shown image:
-        its anomaly percentage and score, and non-overlapping patch count."""
+        """Results for the images this window shows: both in Compare, or with the right
+        image in the second-monitor window, the left one here (the second window
+        shows the right one, from results_html)."""
+        compare = self.comparing() and self.slides[1] is not None
+        panes = (0,) if self.right_detached or not compare else (0,1)
+        html = self.results_html(panes)
+        problem = self.threshold_problem()
+        if problem:
+            html += '<p>'+escape(problem)+'</p>'
+        self.threshold_status_active = bool(problem)
+        self.status.setTextFormat(C.Qt.RichText)
+        self.status.setText(html)
+        self.status.setToolTip(self.results_tooltip())
+        self.controls_updated.emit()
+
+    def results_html(self,panes):
+        """A table with a column per image in panes: its anomaly percentage and score,
+        and non-overlapping patch count. One image has no column headings, as without
+        Compare. The WSI names are not repeated here: the tab name shows them."""
         def result(pane,method,text):
             slide = self.slides[pane]
-            if slide.distances is None:
+            if slide is None or slide.distances is None:
                 return 'N/A'
             lower,upper = (field.value() for field in self.threshold_fields(pane))
             if lower is None or upper is None or upper < lower:
@@ -2856,46 +2980,24 @@ class WsiTab(W.QWidget):
             return result(pane,self.anomaly_percentage,lambda value:f'{value:.2f}%')
         def score(pane):
             return result(pane,self.anomaly_score,lambda value:f'{value:.4f}')
-        panes = (0,1) if self.comparing() and self.slides[1] is not None else (0,)
         columns = []
         compare = len(panes) == 2
-        names = []
         for pane in panes:
             slide = self.slides[pane]
             ready = self.overlay_composite is not None if pane == 0 else self.overlay_b is not None
-            names.append(slide.name() or ('—' if compare else 'WSI'))
+            patches = f'{slide.nonoverlapping_patches:,}' if ready and slide is not None else '—'
             columns.append((self.pane_label(pane),percentage(pane) if ready else '—',
-                            score(pane) if ready else '—',f'{slide.nonoverlapping_patches:,}' if ready else '—'))
+                            score(pane) if ready else '—',patches))
         def row(label,index,weight=400):
             cells = ''.join(f'<td align="right" style="font-weight:{weight}; padding-left:10px">'
                             f'{escape(column[index])}</td>' for column in columns)
             return f'<tr><td style="color:#64748b">{label}</td>{cells}</tr>'
-        # The WSI names get the panel's full width, above the numbers, so long names
-        # wrap instead of being cut short. In Compare they are named by their titles, or
-        # Left and Right, and the table's columns are headed the same way.
-        if compare:
-            heading = '<br>'.join(f'<span style="color:#64748b">{escape(column[0])}:</span> '
-                                  f'<span style="font-weight:600">{escape(name)}</span>'
-                                  for column,name in zip(columns,names))
-        elif self.pane_titles[0]:
-            heading = (f'<span style="font-weight:600">{escape(self.pane_titles[0])}</span><br>'
-                       f'<span style="color:#64748b">{escape(names[0])}</span>')
-        else:
-            heading = f'<span style="font-weight:600">{escape(names[0])}</span>'
-        html = (f'<p style="margin:0 0 6px 0">{heading}</p>'
-                '<table width="100%" cellspacing="0" cellpadding="2">'
+        return ('<table width="100%" cellspacing="0" cellpadding="2">'
                 + (row('',0,600) if compare else '')
                 + row('Anomaly %',1)
                 + row('Anomaly score',2)
                 + row('Non-overlapping patches',3)
                 + '</table>')
-        problem = self.threshold_problem()
-        if problem:
-            html += '<p>'+escape(problem)+'</p>'
-        self.threshold_status_active = bool(problem)
-        self.status.setTextFormat(C.Qt.RichText)
-        self.status.setText(html)
-        self.status.setToolTip(self.results_tooltip())
 
     def update_results_if_ready(self):
         if self.overlay_composite is not None or self.overlay_b is not None:

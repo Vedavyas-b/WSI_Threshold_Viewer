@@ -5,6 +5,7 @@ reconstruction engine is engine.py.
 """
 import argparse
 import logging
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +20,7 @@ from app_logging import NOTE, setup_logging
 from file_tasks import Job
 from collection_controller import CollectionController as LibraryController
 from collection_controls import CollectionControls, CollectionLabel
+from companion_window import CompanionWindow, second_screen
 from slide_picker import PaneSlideCard
 from library_search import SearchBox
 from slide_library import path_identity
@@ -35,7 +37,7 @@ from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, anal
                        history_of, locate_inputs, next_history, read_view, suggested_name,
                        utc_now, write_view, export_view as write_shared_view)
 from wsi_data import BASE_FILTER, MASK_FILTER, INPUT_NAMES, input_slide_id, slide_name
-from wsi_tab import WsiTab, WsiTabBar, app_settings
+from wsi_tab import SIDEBAR_WIDTH, WsiTab, WsiTabBar, app_settings
 
 LOG = logging.getLogger('app')
 LOAD_LOG = logging.getLogger('app.load')
@@ -143,6 +145,15 @@ class Window(PaintedTitleBar,W.QMainWindow):
         workspace_layout.addWidget(self.tab_stack)
         self.tabs.currentChanged.connect(self.update_empty_state)
         self.setCentralWidget(workspace)
+        # Compare across two monitors: the monitors badge beside Compare shows the
+        # current compare tab's right image in a window of its own (CompanionWindow),
+        # created when first needed. It opens only when the badge is clicked.
+        self.companion = None
+        self.companion_tab = None
+        self.tabs.currentChanged.connect(self.companion_follow_tab)
+        application = G.QGuiApplication.instance()
+        application.screenAdded.connect(self.screens_changed)
+        application.screenRemoved.connect(self.screens_changed)
         bar = self.addToolBar('Tools')
         bar.setMovable(False)
         brand = W.QLabel(APP_NAME)
@@ -188,9 +199,11 @@ class Window(PaintedTitleBar,W.QMainWindow):
         self.add_shortcuts()
         self.add()
 
-    def add_shortcuts(self):
+    def add_shortcuts(self,target=None):
         """Qt matches these keys itself and calls Python only when one is pressed.
-        Text and number fields keep letter keys, so typing never triggers them."""
+        Text and number fields keep letter keys, so typing never triggers them.
+        target: the window they work in, this one by default; the second-monitor
+        window gets the same ones, acting on the current tab."""
         bindings = [
             ('Ctrl+F',self.focus_slide_search,False),
             ('Ctrl+B',self.toggle_sidebar,False),
@@ -202,7 +215,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
             ('F',self.fit_current,True),
         ]
         for keys,callback,repeat in bindings:
-            shortcut = G.QShortcut(G.QKeySequence(keys),self)
+            shortcut = G.QShortcut(G.QKeySequence(keys),target or self)
             shortcut.setAutoRepeat(repeat)
             shortcut.activated.connect(callback)
 
@@ -268,6 +281,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
         return tab
 
     def focus_slide_search(self):
+        self.activateWindow()   # from the second-monitor window too: the search is here
         if self.slide_search.isEnabled():
             self.slide_search.setFocus(C.Qt.ShortcutFocusReason)
             self.slide_search.selectAll()
@@ -540,6 +554,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         for tab in tabs:
             index = self.tabs.indexOf(tab)
             if index >= 0 and not tab.busy:
+                if tab is self.companion_tab:
+                    self.end_second_monitor()
                 tab.timer.stop()
                 tab.release_inputs()
                 self.tabs.removeTab(index)
@@ -972,6 +988,97 @@ class Window(PaintedTitleBar,W.QMainWindow):
         self.show_info(AboutDialog(self,APP_NAME,APP_VERSION,LOG_FILE,[f'Developed by {APP_AUTHOR}'],
                                    edit_name=self.edit_name))
 
+    # ----- compare across two monitors
+
+    def brand_text(self):
+        return APP_NAME
+
+    def second_monitor_available(self):
+        """A second screen of the extended desktop: then compare tabs use it by themselves."""
+        return second_screen(self) is not None
+
+    def second_window_button_shown(self):
+        """Development builds offer Open Second Window, to try the window without a
+        second monitor; release builds use the second monitor by themselves."""
+        return is_dev_preview()
+
+    def second_monitor_active(self):
+        return self.companion is not None and self.companion.isVisible()
+
+    def toggle_second_window(self,tab):
+        """The monitors badge beside Compare: the only way the second window opens.
+        Clicked again, the right image comes back beside the left one."""
+        if self.second_monitor_active() and self.companion_tab is tab:
+            self.end_second_monitor()
+        elif tab.comparing():
+            self.start_second_monitor(tab)
+
+    def start_second_monitor(self,tab):
+        """Show tab's right image in the second window: on the second monitor, or in
+        a development build on this screen."""
+        newly_shown = self.companion_tab is not tab or not self.second_monitor_active()
+        if self.companion is None:
+            self.companion = CompanionWindow(self,f'{APP_NAME} · Right Image',SIDEBAR_WIDTH)
+            self.companion.closed.connect(self.companion_closed)
+        if self.companion_tab is not tab:
+            self.companion.show_tab(tab)
+            self.companion_tab = tab
+        if not self.companion.isVisible():
+            self.companion.open_on(second_screen(self),self)
+            LOG.info('Showing the right image on %s',
+                     'the second monitor' if second_screen(self) is not None else 'this screen (development build)')
+        self.update_second_window_buttons()
+        if newly_shown:
+            self.copy_notice.notify('Right image is showing in the companion window',duration_ms=3200)
+
+    def end_second_monitor(self):
+        """Bring the right image back beside the left one and close the window."""
+        self.companion_tab = None
+        if self.companion is not None:
+            self.companion.release_tab()
+            if self.companion.isVisible():
+                self.companion.hide()
+        self.update_second_window_buttons()
+
+    def update_second_window_buttons(self):
+        for index in range(self.tabs.count()):
+            self.tabs.widget(index).update_monitors_button()
+
+    def companion_closed(self):
+        """Closed by the user: the right image comes back beside the left one."""
+        self.end_second_monitor()
+
+    def companion_follow_tab(self,*_):
+        """While the second window is open it follows the current tab: its right
+        image when it compares, otherwise a short message. It never opens by itself."""
+        tab = self.tabs.currentWidget()
+        if not self.second_monitor_active() or tab is self.companion_tab:
+            return
+        if tab is not None and tab.comparing():
+            self.start_second_monitor(tab)
+        else:
+            self.companion_tab = None
+            self.companion.show_message(tab)
+            self.update_second_window_buttons()
+
+    def compare_turned_on(self,tab):
+        """Compare on: the badge becomes usable. With the second window already open
+        (showing another tab's message), this tab's right image goes there."""
+        if self.second_monitor_active() and tab is self.tabs.currentWidget():
+            self.start_second_monitor(tab)
+        else:
+            self.update_second_window_buttons()
+
+    def screens_changed(self,*_):
+        """A monitor was connected or disconnected (or set to mirror): the badge shows
+        only with a second monitor, and losing it brings the right image back (a
+        development build keeps its window on this screen)."""
+        self.update_second_window_buttons()
+        if (not self.second_monitor_available() and self.second_monitor_active()
+                and not self.second_window_button_shown()):
+            LOG.info('Second monitor disconnected: the right image is back beside the left one')
+            self.end_second_monitor()
+
     def closeEvent(self,event):
         if (self.view_job is not None or self.library.job is not None
                 or any(self.tabs.widget(i).busy for i in range(self.tabs.count()))):
@@ -982,6 +1089,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
             return
         if getattr(self,'close_confirmed',False):
             self.close_confirmed = False
+            self.end_second_monitor()
             for i in range(self.tabs.count()):
                 self.tabs.widget(i).release_inputs()
             LOG.info('Closed')
@@ -999,6 +1107,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
                 C.QTimer.singleShot(0,self,self.close)
             self.confirm_tabs_close(tabs,confirmed)
         else:
+            self.end_second_monitor()   # the second window is its own window: close it too
             for i in range(self.tabs.count()):
                 self.tabs.widget(i).release_inputs()
             LOG.info('Closed')
