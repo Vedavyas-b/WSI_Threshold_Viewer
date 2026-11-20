@@ -18,6 +18,8 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from app_logging import NOTE, setup_logging
 from file_tasks import Job
 from collection_controller import CollectionController as LibraryController
+from collection_controls import CollectionControls
+from slide_picker import PaneSlideCard
 from library_search import SearchBox
 from slide_library import path_identity
 from heatmap_export import settings_row, unique_path, write_settings_csv
@@ -41,7 +43,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.4.4-dev.3'
+APP_VERSION = '1.4.4-dev.4'
 APP_AUTHOR = 'Vedavyas'
 # Development versions show their version beside the title.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -350,23 +352,103 @@ class Window(PaintedTitleBar,W.QMainWindow):
         return tab
 
     def empty_workspace(self):
-        """Shown in the middle of the workspace when every tab is closed."""
+        """Shown in the middle of the workspace when every tab is closed: ways to
+        open a tab, and the window's slide collection, which has no sidebar here."""
         page = W.QWidget()
+        # The page holds focus when it appears, so no button starts with a focus ring.
+        page.setFocusPolicy(C.Qt.ClickFocus)
+        self.empty_page = page
         layout = W.QVBoxLayout(page)
-        layout.setSpacing(8)
-        layout.addStretch()
-        for text,name in (('No WSI Tabs Open','emptyTitle'),
-                          ('Use Menu → New WSI Tab or press Ctrl+T to open a new tab.','emptyHint')):
-            label = W.QLabel(text)
-            label.setObjectName(name)
-            label.setAlignment(C.Qt.AlignCenter)
-            label.setWordWrap(True)
-            layout.addWidget(label)
-        layout.addStretch()
+        layout.setContentsMargins(24,24,24,24)
+        layout.setSpacing(0)
+        layout.addStretch(1)
+        # Reuse the Compare card's visual style, with room for collection controls.
+        card = W.QFrame()
+        card.setObjectName('paneSlideCard')
+        card.setMaximumWidth(440)
+        card.setMinimumWidth(280)
+        card.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Minimum)
+        card_layout = W.QVBoxLayout(card)
+        card_layout.setContentsMargins(24,24,24,24)
+        card_layout.setSizeConstraint(W.QLayout.SetMinimumSize)
+        card_layout.setSpacing(0)
+        title = W.QLabel('No WSI Tabs Open')
+        title.setObjectName('paneCardTitle')
+        title.setWordWrap(True)
+        card_layout.addWidget(title)
+        card_layout.addSpacing(8)
+        self.empty_hint = W.QLabel()
+        self.empty_hint.setObjectName('paneCardHint')
+        self.empty_hint.setWordWrap(True)
+        card_layout.addWidget(self.empty_hint)
+        card_layout.addSpacing(20)
+        # The same controls as the sidebar: one collection for the whole window.
+        section = PaneSlideCard.section('Slide Collection · Shared across tabs')
+        section.setWordWrap(True)
+        card_layout.addWidget(section)
+        card_layout.addSpacing(10)
+        controls = CollectionControls(self.library)
+        controls.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Minimum)
+        controls.layout().setSizeConstraint(W.QLayout.SetMinimumSize)
+        controls.layout().setSpacing(8)
+        for button in (controls.list_button,controls.mask_button,controls.mapping_button,
+                       controls.reload_button,controls.missing_button):
+            button.setMinimumHeight(36)
+        # With no tab open every change applies at once, so there is nothing to reload.
+        controls.reload_button.hide()
+        card_layout.addWidget(controls)
+        card_layout.addSpacing(20)
+        divider = W.QFrame()
+        divider.setObjectName('paneCardDivider')
+        divider.setFixedHeight(1)
+        card_layout.addWidget(divider)
+        card_layout.addSpacing(16)
+        buttons = W.QHBoxLayout()
+        buttons.setContentsMargins(0,0,0,0)
+        buttons.setSpacing(10)
+        new_tab = W.QPushButton('New WSI Tab')
+        new_tab.setObjectName('primary')
+        new_tab.setToolTip('Open an empty tab (Ctrl+T)')
+        new_tab.clicked.connect(self.add)
+        open_view = W.QPushButton('Open Saved View…')
+        open_view.setToolTip('Open a saved view in a new tab (Ctrl+O)')
+        open_view.clicked.connect(self.open_view_dialog)
+        for button in (new_tab,open_view):
+            button.setMinimumHeight(36)
+            button.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed)
+            buttons.addWidget(button,1)
+        card_layout.addLayout(buttons)
+        # Equal stretches either side centre the card; its large stretch lets it
+        # grow to its maximum width first.
+        row = W.QHBoxLayout()
+        row.setContentsMargins(0,0,0,0)
+        row.addStretch(1)
+        row.addWidget(card,1000)
+        row.addStretch(1)
+        layout.addLayout(row)
+        layout.addStretch(1)
+        self.library.changed.connect(self.update_empty_hint)
+        self.update_empty_hint()
         return page
+
+    def update_empty_hint(self):
+        if self.library.snapshot.search_ready and not self.library.loading:
+            text = 'Use the search bar (Ctrl+F) to open a slide, or start a new tab.'
+        else:
+            text = 'Start a new tab, open a saved view, or set up a collection to search your slides.'
+        self.empty_hint.setText(text)
 
     def update_empty_state(self,*args):
         self.tab_stack.setCurrentIndex(0 if self.tabs.count() else 1)
+        self.library.set_apply_at_once(not self.tabs.count())
+        if not self.tabs.count():
+            # Closing the last tab passes focus on as if by Tab, which rings the first
+            # button. After Qt has moved it, take it back to the page.
+            C.QTimer.singleShot(0,self,self.focus_empty_page)
+
+    def focus_empty_page(self):
+        if not self.tabs.count():
+            self.empty_page.setFocus(C.Qt.OtherFocusReason)
 
     def position_new_tab_button(self,*args):
         if not hasattr(self,'new_tab_button'):

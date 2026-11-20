@@ -114,6 +114,13 @@ click Reload Collection in such a tab to update it too. A slide that the reloade
 collection can no longer open (for example, its CSV is missing in the new mapping
 folder) keeps its current files, and the notice says so.
 
+When every tab is closed, the screen shows the same collection buttons, with
+**New WSI Tab** and **Open Saved View…**. The collection stays loaded, and the top
+search still opens a slide in a new tab. With no views open there is nothing to
+keep as it was, so there is no Reload Collection: a folder or list you choose
+there applies at once, and files changed on disk are picked up by themselves.
+Changes still waiting for Reload are also applied when the last tab closes.
+
 ### Search and opening
 
 Use the top search or Ctrl+F. Matches show a pastel **PNG** or **WSI** badge

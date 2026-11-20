@@ -27,6 +27,9 @@ class CollectionController(C.QObject):
     def __init__(self,parent=None):
         super().__init__(parent)
         self.source_mode = 'images'
+        # True while no tab is open: with no views to keep as they are, every
+        # change applies at once and there is nothing to reload.
+        self.apply_at_once = False
         self.image_folder = self.list_file = self.mask_folder = self.mapping_folder = ''
         self.applied = dict.fromkeys(INPUTS,'')   # the inputs of the loaded (or loading) collection
         self.snapshot = CollectionSnapshot()
@@ -67,10 +70,20 @@ class CollectionController(C.QObject):
             if value is not None:
                 setattr(self,name,str(value))
         self.source_mode = 'both' if self.image_folder and self.list_file else 'wsi' if self.list_file else 'images'
-        if self.snapshot.search_ready:
+        if self.snapshot.search_ready and not self.apply_at_once:
             # A complete collection stays as loaded until Reload Collection.
             self.hints_changed.emit()
         else:
+            self.reload()
+
+    def set_apply_at_once(self,value):
+        """Called when the last tab closes (True) or a tab opens (False). Closing the
+        last tab applies changed inputs and files changed on disk."""
+        value = bool(value)
+        if value == self.apply_at_once:
+            return
+        self.apply_at_once = value
+        if value and (self.pending_inputs() or self.disk_changes):
             self.reload()
 
     def pending_inputs(self):
@@ -142,6 +155,9 @@ class CollectionController(C.QObject):
         if changes is None or revision != self.revision or self.loading or changes == self.disk_changes:
             return
         self.disk_changes = changes
+        if self.apply_at_once and changes:
+            self.reload()   # no tab open: pick up the files at once
+            return
         self.hints_changed.emit()
 
     def remember_digest(self,path,state,digest):
