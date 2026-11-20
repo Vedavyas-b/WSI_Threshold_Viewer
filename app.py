@@ -46,7 +46,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.5.1-dev.5'
+APP_VERSION = '1.6.0-dev.6'
 APP_AUTHOR = 'Vedavyas'
 # Development versions log separately and offer the preview tools.
 IS_DEV_BUILD = '-dev' in APP_VERSION
