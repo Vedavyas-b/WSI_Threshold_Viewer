@@ -4,26 +4,25 @@
 
 ## Current supplied-mask release
 
-Stable **1.5.0** is on `main` (tag `v1.5.0`), merged from `dev`. The slide
-collection stays as loaded until Reload Collection, with marks for changed
-inputs and files changed on disk, and the toolbar names it by its run folder.
-Overlay opacity is instant, as a percentage with a slider, and one slider holds
-both thresholds with a live preview while dragging. Heatmaps fade in and
-recolour smoothly. Menu > New Window opens a window with its own collection,
-opened shared views can be reset, and an empty window offers the collection
-setup. 1.4.3 made the mouse wheel zoom the slide and touchpad scrolling pan.
+Stable **1.6.0** is on `main` (tag `v1.6.0`), merged from `dev`. With two
+monitors in Extend mode, a badge beside Compare shows the right image in a second
+window on the other monitor, built like the main one. Saved PNGs follow the view
+when zoomed in, shared views record who created and edited them, each image can
+have a title, and zoom and pan link whenever both sides show the same WSI. Save
+and Export explain in a short popup when they cannot run yet. 1.5.0 kept the slide
+collection until Reload Collection and added the threshold slider and New Window.
 The stable installer is built directly from `main` with **build_windows.bat**
 (see [Build](#build)).
 
 The stable installer is named
-`WSI_Anomaly_Heatmap_Visualizer_Setup_1.5.0.exe`. The script checks dependency
+`WSI_Anomaly_Heatmap_Visualizer_Setup_1.6.0.exe`. The script checks dependency
 imports, frozen modules, OpenSlide files, version metadata and artifact hashes,
 then writes a unique report under `build`. Source selection is session-only;
 final supplied masks are required for both PNG and WSI sources.
 
 Local analysis PNG/TXT files are excluded by the explicit packaging inputs.
 Installer AppId and user settings location remain unchanged. Install the stable
-build, confirm About shows **1.5.0**, and perform installation/upgrade smoke
+build, confirm About shows **1.6.0**, and perform installation/upgrade smoke
 checks. Nothing is published by these scripts.
 
 ## Packaging model

@@ -5,6 +5,7 @@ reconstruction engine is engine.py.
 """
 import argparse
 import logging
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +20,7 @@ from app_logging import NOTE, setup_logging
 from file_tasks import Job
 from collection_controller import CollectionController as LibraryController
 from collection_controls import CollectionControls, CollectionLabel
+from companion_window import CompanionWindow, second_screen
 from slide_picker import PaneSlideCard
 from library_search import SearchBox
 from slide_library import path_identity
@@ -31,10 +33,11 @@ from single_instance import SingleInstance, channel_name, send_to_running
 from title_bar import PaintedTitleBar
 from ui_theme import STYLE, use_button_pointer
 from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, analysis_settings, check,
-                       clean_name, described, file_entry, filename_part, locate_inputs, read_view, suggested_name,
+                       clean_name, describe_changes, described, file_entry, filename_part, history_lines,
+                       history_of, locate_inputs, next_history, read_view, suggested_name,
                        utc_now, write_view, export_view as write_shared_view)
 from wsi_data import BASE_FILTER, MASK_FILTER, INPUT_NAMES, input_slide_id, slide_name
-from wsi_tab import WsiTab, WsiTabBar, app_settings
+from wsi_tab import SIDEBAR_WIDTH, WsiTab, WsiTabBar, app_settings
 
 LOG = logging.getLogger('app')
 LOAD_LOG = logging.getLogger('app.load')
@@ -43,7 +46,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.5.0'
+APP_VERSION = '1.6.0'
 APP_AUTHOR = 'Vedavyas'
 # Development versions log separately and offer the preview tools.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -142,6 +145,15 @@ class Window(PaintedTitleBar,W.QMainWindow):
         workspace_layout.addWidget(self.tab_stack)
         self.tabs.currentChanged.connect(self.update_empty_state)
         self.setCentralWidget(workspace)
+        # Compare across two monitors: the monitors badge beside Compare shows the
+        # current compare tab's right image in a window of its own (CompanionWindow),
+        # created when first needed. It opens only when the badge is clicked.
+        self.companion = None
+        self.companion_tab = None
+        self.tabs.currentChanged.connect(self.companion_follow_tab)
+        application = G.QGuiApplication.instance()
+        application.screenAdded.connect(self.screens_changed)
+        application.screenRemoved.connect(self.screens_changed)
         bar = self.addToolBar('Tools')
         bar.setMovable(False)
         brand = W.QLabel(APP_NAME)
@@ -187,9 +199,11 @@ class Window(PaintedTitleBar,W.QMainWindow):
         self.add_shortcuts()
         self.add()
 
-    def add_shortcuts(self):
+    def add_shortcuts(self,target=None):
         """Qt matches these keys itself and calls Python only when one is pressed.
-        Text and number fields keep letter keys, so typing never triggers them."""
+        Text and number fields keep letter keys, so typing never triggers them.
+        target: the window they work in, this one by default; the second-monitor
+        window gets the same ones, acting on the current tab."""
         bindings = [
             ('Ctrl+F',self.focus_slide_search,False),
             ('Ctrl+B',self.toggle_sidebar,False),
@@ -201,7 +215,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
             ('F',self.fit_current,True),
         ]
         for keys,callback,repeat in bindings:
-            shortcut = G.QShortcut(G.QKeySequence(keys),self)
+            shortcut = G.QShortcut(G.QKeySequence(keys),target or self)
             shortcut.setAutoRepeat(repeat)
             shortcut.activated.connect(callback)
 
@@ -267,6 +281,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
         return tab
 
     def focus_slide_search(self):
+        self.activateWindow()   # from the second-monitor window too: the search is here
         if self.slide_search.isEnabled():
             self.slide_search.setFocus(C.Qt.ShortcutFocusReason)
             self.slide_search.selectAll()
@@ -539,6 +554,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         for tab in tabs:
             index = self.tabs.indexOf(tab)
             if index >= 0 and not tab.busy:
+                if tab is self.companion_tab:
+                    self.end_second_monitor()
                 tab.timer.stop()
                 tab.release_inputs()
                 self.tabs.removeTab(index)
@@ -577,19 +594,13 @@ class Window(PaintedTitleBar,W.QMainWindow):
             self.remove_tabs([tab])
 
     def update_actions(self,*args):
-        """Enable Save and the exports only when they can be used, saying why otherwise."""
+        """Save and the exports stay usable all the time: when one cannot be done
+        yet, choosing it (or its shortcut) says why in a short popup instead."""
         if not hasattr(self,'export_view_action'):
             return
-        tab = self.tabs.currentWidget()
-        self.save_action.setEnabled(tab is not None and tab.has_heatmap())
-        table = any(self.tabs.widget(i).has_heatmap() for i in range(self.tabs.count()))
-        self.export_action.setEnabled(table)
-        self.export_action.setToolTip('' if table else 'Build a heatmap in at least one tab first.')
-        # Whether the view is complete is checked on export, after typed values are applied.
-        view = tab is not None and tab.base is not None and not tab.importing
-        self.export_view_action.setEnabled(view)
-        self.export_view_action.setToolTip('' if view else 'Load a WSI in this tab first.')
-        self.export_menu.menuAction().setEnabled(table or view)
+        for action in (self.save_action,self.export_action,self.export_view_action,self.export_menu.menuAction()):
+            action.setEnabled(True)
+            action.setToolTip('')
 
     def cycle_tabs(self,step):
         if self.tabs.count():
@@ -626,6 +637,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
         tabs = [self.tabs.widget(index) for index in range(self.tabs.count())]
         tabs = [tab for tab in tabs if tab.has_heatmap()]
         if not any(tab.heatmap_settings() for tab in tabs):
+            self.copy_notice.hint('Build a heatmap in at least one tab first to export the settings.')
             return
         user = self.require_name()
         if not user:
@@ -636,7 +648,9 @@ class Window(PaintedTitleBar,W.QMainWindow):
         # and its results at those settings.
         rows = [settings_row(paths,name,lower,upper,opacity,
                              tab.anomaly_percentage(lower,upper,slide) if slide.distances is not None else None,
-                             slide.nonoverlapping_patches,user,stamp,mask_provenance=slide.mask_provenance)
+                             slide.nonoverlapping_patches,user,stamp,mask_provenance=slide.mask_provenance,
+                             score=tab.anomaly_score(lower,upper,slide) if slide.distances is not None else None,
+                             title=tab.pane_titles[0 if name == 'A' else 1])
                 for tab in tabs for name,paths,lower,upper,opacity,slide in tab.heatmap_settings()]
         updating = any(not tab.heatmap_up_to_date() for tab in tabs)
         suggested = f'WSI_Results_{filename_part(user)}_{datetime.now():%Y-%m-%d}.csv'
@@ -677,7 +691,9 @@ class Window(PaintedTitleBar,W.QMainWindow):
         return name
 
     def require_name(self):
-        """Ask at the first export only; reuse the name on later exports."""
+        """Ask at the first export when no name is saved yet (a view, the CSV, or an
+        edited shared view exported on closing); reuse it after that. Opening a view
+        never asks: a name is only needed to record who exported or edited it."""
         return self.user_name() or self.edit_name()
 
     # ----- shared views
@@ -703,17 +719,24 @@ class Window(PaintedTitleBar,W.QMainWindow):
     def export_view(self):
         """Export ▾ This View…: save the current tab as a .wsiview file."""
         tab = self.tabs.currentWidget()
-        if tab is None or self.view_job is not None or not self.export_view_action.isEnabled():
+        if tab is None:
+            return
+        if tab.base is None:
+            self.copy_notice.hint('Load a WSI in this tab first.')
+            return
+        if tab.importing:
+            self.copy_notice.hint('Wait for the WSI to finish loading, then export.')
             return
         self.export_tab_view(tab)
 
     def export_tab_view(self,tab,on_success=None):
         if self.view_job is not None:
+            self.copy_notice.hint('Wait a moment: a view is still being saved or opened.')
             return
         try:
             state = tab.view_state()
         except ValueError as exc:
-            show_message(self,'info','Export This View','This View Is Not Ready to Export',str(exc))
+            self.copy_notice.hint(str(exc))   # what is missing, briefly; no dialog to close
             tab.focus_image()
             return
         exported_state = tab.editable_state()
@@ -734,11 +757,19 @@ class Window(PaintedTitleBar,W.QMainWindow):
         chosen = Path(path if path.lower().endswith(EXTENSION) else path + EXTENSION)
         # An existing file is never replaced: the new one becomes name_1, name_2, ...
         target = unique_path(chosen)
+        # A view opened from a file (or exported before) keeps its creator; what changed
+        # since then is recorded as an edit by this user. Otherwise this export creates it.
+        stamp = utc_now()
+        changes = (describe_changes(tab.history_baseline,exported_state)
+                   if tab.view_history is not None and tab.history_baseline is not None else [])
+        history = next_history(tab.view_history,user,stamp,changes)
+        state = dict(state,history=history,exported_at=stamp)
         def write():
             return write_shared_view(target,state,user,APP_VERSION,writer=write_view)
         def done(local):
             self.exporting_tab = None
             if self.tabs.indexOf(tab) >= 0:
+                tab.view_history,tab.history_baseline = history,exported_state
                 tab.mark_view_exported(exported_state)
             self.view_exported(target,chosen,names,local,
                                has_assets=any(pane.get('mask_provenance') is not None for pane in state['panes']))
@@ -791,13 +822,9 @@ class Window(PaintedTitleBar,W.QMainWindow):
             C.QTimer.singleShot(0,self,lambda:self.open_view(self.view_queue.pop(0)) if self.view_queue else None)
 
     def view_summary(self,data):
-        """Who shared the view, and each image's WSI, thresholds and shared result."""
-        when = data.get('exported_at') or ''
-        try:
-            day = datetime.fromisoformat(when.replace('Z','+00:00')).astimezone().strftime('%d %b %Y, %H:%M').lstrip('0')
-        except ValueError:
-            day = 'an unknown date'
-        lines = [f'Shared by {data["exported_by"]} on {day}']
+        """Who created the view and who edited it (with what changed), and each image's
+        WSI, thresholds and shared result."""
+        lines = history_lines(history_of(data))
         if data.get('app_version'):
             lines.append(f'Saved with version {data["app_version"]}')
         compare = data['mode'] == 'compare'
@@ -808,6 +835,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
             line = f'LT {thresholds["lower"]:g} · UT {thresholds["upper"]:g}'
             if isinstance(results.get('anomaly_percent'),(int,float)):
                 line += f' · anomaly {results["anomaly_percent"]:.2f}%'
+            if isinstance(results.get('anomaly_score'),(int,float)):
+                line += f' · score {results["anomaly_score"]:.4f}'
             lines.append('')
             lines.append(f'{pane["side"].capitalize()}: {name}' if compare else name)
             lines.append(line)
@@ -959,6 +988,97 @@ class Window(PaintedTitleBar,W.QMainWindow):
         self.show_info(AboutDialog(self,APP_NAME,APP_VERSION,LOG_FILE,[f'Developed by {APP_AUTHOR}'],
                                    edit_name=self.edit_name))
 
+    # ----- compare across two monitors
+
+    def brand_text(self):
+        return APP_NAME
+
+    def second_monitor_available(self):
+        """A second screen of the extended desktop: then compare tabs use it by themselves."""
+        return second_screen(self) is not None
+
+    def second_window_button_shown(self):
+        """Development builds offer Open Second Window, to try the window without a
+        second monitor; release builds use the second monitor by themselves."""
+        return is_dev_preview()
+
+    def second_monitor_active(self):
+        return self.companion is not None and self.companion.isVisible()
+
+    def toggle_second_window(self,tab):
+        """The monitors badge beside Compare: the only way the second window opens.
+        Clicked again, the right image comes back beside the left one."""
+        if self.second_monitor_active() and self.companion_tab is tab:
+            self.end_second_monitor()
+        elif tab.comparing():
+            self.start_second_monitor(tab)
+
+    def start_second_monitor(self,tab):
+        """Show tab's right image in the second window: on the second monitor, or in
+        a development build on this screen."""
+        newly_shown = self.companion_tab is not tab or not self.second_monitor_active()
+        if self.companion is None:
+            self.companion = CompanionWindow(self,f'{APP_NAME} · Right Image',SIDEBAR_WIDTH)
+            self.companion.closed.connect(self.companion_closed)
+        if self.companion_tab is not tab:
+            self.companion.show_tab(tab)
+            self.companion_tab = tab
+        if not self.companion.isVisible():
+            self.companion.open_on(second_screen(self),self)
+            LOG.info('Showing the right image on %s',
+                     'the second monitor' if second_screen(self) is not None else 'this screen (development build)')
+        self.update_second_window_buttons()
+        if newly_shown:
+            self.copy_notice.notify('Right image is showing in the companion window',duration_ms=3200)
+
+    def end_second_monitor(self):
+        """Bring the right image back beside the left one and close the window."""
+        self.companion_tab = None
+        if self.companion is not None:
+            self.companion.release_tab()
+            if self.companion.isVisible():
+                self.companion.hide()
+        self.update_second_window_buttons()
+
+    def update_second_window_buttons(self):
+        for index in range(self.tabs.count()):
+            self.tabs.widget(index).update_monitors_button()
+
+    def companion_closed(self):
+        """Closed by the user: the right image comes back beside the left one."""
+        self.end_second_monitor()
+
+    def companion_follow_tab(self,*_):
+        """While the second window is open it follows the current tab: its right
+        image when it compares, otherwise a short message. It never opens by itself."""
+        tab = self.tabs.currentWidget()
+        if not self.second_monitor_active() or tab is self.companion_tab:
+            return
+        if tab is not None and tab.comparing():
+            self.start_second_monitor(tab)
+        else:
+            self.companion_tab = None
+            self.companion.show_message(tab)
+            self.update_second_window_buttons()
+
+    def compare_turned_on(self,tab):
+        """Compare on: the badge becomes usable. With the second window already open
+        (showing another tab's message), this tab's right image goes there."""
+        if self.second_monitor_active() and tab is self.tabs.currentWidget():
+            self.start_second_monitor(tab)
+        else:
+            self.update_second_window_buttons()
+
+    def screens_changed(self,*_):
+        """A monitor was connected or disconnected (or set to mirror): the badge shows
+        only with a second monitor, and losing it brings the right image back (a
+        development build keeps its window on this screen)."""
+        self.update_second_window_buttons()
+        if (not self.second_monitor_available() and self.second_monitor_active()
+                and not self.second_window_button_shown()):
+            LOG.info('Second monitor disconnected: the right image is back beside the left one')
+            self.end_second_monitor()
+
     def closeEvent(self,event):
         if (self.view_job is not None or self.library.job is not None
                 or any(self.tabs.widget(i).busy for i in range(self.tabs.count()))):
@@ -969,6 +1089,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
             return
         if getattr(self,'close_confirmed',False):
             self.close_confirmed = False
+            self.end_second_monitor()
             for i in range(self.tabs.count()):
                 self.tabs.widget(i).release_inputs()
             LOG.info('Closed')
@@ -986,6 +1107,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
                 C.QTimer.singleShot(0,self,self.close)
             self.confirm_tabs_close(tabs,confirmed)
         else:
+            self.end_second_monitor()   # the second window is its own window: close it too
             for i in range(self.tabs.count()):
                 self.tabs.widget(i).release_inputs()
             LOG.info('Closed')

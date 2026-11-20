@@ -382,11 +382,9 @@ class SearchBox(W.QLineEdit):
             event.accept()
             return
         if key == C.Qt.Key_Escape:
-            if self.popup_open():
-                self.popup.close_smoothly()
-            else:
-                self.clearFocus()
-                self.focus_released.emit()
+            self.clear()
+            self.clearFocus()
+            self.focus_released.emit()
             event.accept()
             return
         super().keyPressEvent(event)
@@ -396,6 +394,7 @@ class SearchBox(W.QLineEdit):
         W.QApplication.instance().installEventFilter(self)
 
     def focusOutEvent(self, event):
+        self.clear()
         if self.popup is not None:
             self.popup.close_smoothly()
         W.QApplication.instance().removeEventFilter(self)

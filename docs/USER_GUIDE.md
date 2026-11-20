@@ -14,12 +14,13 @@ the same image fits the same way on every launch. Settings are kept while tabs
 are open; they are not restored after a restart. To keep or pass on a view, export
 it as a [shared view](#share-a-view).
 
-**Your name.** At your first view or CSV export the app asks for your name, which it adds to the
-views and settings you export so others can see who shared them. It is saved on
-this computer for your Windows account, kept across updates and reinstalls, and
-reused for later exports. **Cancel** stops that export; you can keep viewing and
-opening shared views without entering a name. Change it
-with **Edit Your Name…** in **About**.
+**Your name.** At your first export (a view, the CSV, or **Export Updated View…**
+when closing an edited shared view) the app asks for your name. It adds it to the
+views and settings you export so others can see who created or edited them. It is
+saved on this computer for your Windows account, kept across updates and
+reinstalls, and reused for later exports. Opening and looking at shared views never
+asks for a name. **Cancel** stops that export. Change it with **Edit Your Name…**
+in **About**.
 
 ## The window
 
@@ -245,7 +246,9 @@ high-resolution screenshot of the current view.
 ## Thresholds and the heatmap
 
 The **Lower Threshold** and **Upper Threshold** fields start empty, showing
-`e.g. 500` and `e.g. 580` as examples. Until both are entered, a **No
+`e.g. 500` and `e.g. 580` as examples. Once a slide's distances are loaded, the
+examples move inside its range when those values are outside it (for normalized
+distances of about 1 to 2, something like `e.g. 1.24`). Until both are entered, a **No
 Thresholds Entered** card over the slide explains the next step.
 
 1. Type a value and press Enter. Enter moves to the other threshold while it is
@@ -262,11 +265,17 @@ cross, so the thresholds stay valid. While you drag, the fields and the anomaly
 percentage follow, and a quick, coarser heatmap follows the handle; the sharp
 heatmap renders when you let go. The track spans the slide's usual distances
 (its 1st to 99th percentile), widened to include thresholds you type outside it.
+The handles move in steps that suit the track: whole numbers for distances in the
+hundreds, hundredths for normalized distances of about 1 to 2, and never finer
+than 0.001 (the fields' precision).
 The slider adjusts thresholds; it does not start them. Until both thresholds are
 entered (and the upper is at least the lower), it is greyed out and does nothing.
 Type exact values in the fields as before (Enter applies them); the slider always
 shows the fields' values. In Compare each side has its
-own slider, and **Same Thresholds for Both** uses the left one for both.
+own slider, set from its own mapping CSV, and **Same Thresholds for Both** uses
+the left one for both. If the two WSIs' usual distances do not overlap (for
+example raw distances in the hundreds against normalized ones), a note under the
+switch recommends separate thresholds.
 
 **Overlay Opacity** is a percentage from 0% to 100%. Type a number (without the %)
 and press Enter or leave the field; the % appears once it is applied. Or drag the
@@ -297,13 +306,32 @@ Controls are available only when they can be used:
 | Control | Needs |
 | --- | --- |
 | Threshold fields | The distance map |
-| **Show Overlay**, **Overlay Opacity**, **Save Visualization PNG…**, **Export → All Tabs as CSV…** | A heatmap |
+| **Show Overlay**, **Overlay Opacity** | A heatmap |
 | **Build Heatmap** | All three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing) |
 | Typed zoom and wheel zoom | Both thresholds committed for that image, with upper ≥ lower |
 | **Fit (F)** | The same as zoom: both thresholds committed for the selected image, with upper ≥ lower |
 
 Keyboard shortcuts follow the same rules. Clearing a threshold locks zoom again;
 automatic fitting and restoring a shared view still position the image.
+
+**Save Visualization PNG…** (Ctrl+S) and **Export** (**This View…** Ctrl+E,
+**All Tabs as CSV…**) can always be chosen. When one cannot be done yet, a short
+popup at the bottom of the window says why for about two seconds (for example
+"Load a WSI in this tab first.", "Enter the lower and upper thresholds." or "Wait
+for the heatmap to finish updating, then save."), and nothing else opens.
+
+## Titles
+
+A row above each image holds its title (optional, up to 100 characters). Click
+**Add a title (optional)** and type, for example `36 organ v1` and `36 organ v3`
+when comparing two models; in Compare each side has its own title. Enter or Esc
+returns to the image and keeps the title. The row has its own space, so it never
+covers the slide.
+
+Titles are labels for the tab: they name the images in **Results**, the tab's
+tooltip, saved PNGs, the settings CSV (`title`) and shared views, which restore
+them when opened. Changing a title is not an edit of a shared view: it does not
+mark the tab modified, and Reset leaves titles as they are.
 
 ## View and zoom
 
@@ -317,6 +345,8 @@ Pan** (in Compare), then the zoom percentage and **Fit (F)**.
 
 - New images open fitted to the workspace. Fit follows window and tab size
   changes until you zoom; **Fit (F)** restores it.
+- Fit is as far out as the view goes: the mouse wheel stops there, and a typed
+  percentage below it shows the image fitted instead.
 - To zoom to a place, click it in the image, then type a zoom percentage and
   press Enter or leave the field. That place is centred where the image bounds
   allow. Without a selected place, the current view centre is kept. Dragging to
@@ -384,9 +414,13 @@ slide is independent: changing either tab does not change the other.
   Overlay** and **H** then apply to that image; each side keeps its own overlay
   visibility, which shared views, Duplicate Tab and saved PNGs keep. Opacity is
   shared.
-- **Navigation.** **Link Zoom and Pan** starts on for the same WSI and can be
-  switched off. For different WSIs or an empty side, it is off and disabled,
-  including when opening a shared view. Click a place in either image before
+- **Navigation.** **Link Zoom and Pan** turns on by itself once both sides show
+  the same WSI, judged by its name, also when the sides use other inputs (for
+  example the `mapping` CSV against a `mapping_1.7_1.8_blur_1.0` one). It can be
+  switched off, and stays off until you switch it on again. If the two base images
+  are saved at different sizes, linking matches the same part of the slide. For
+  different WSIs or an empty side, it is off and disabled, including when opening a
+  shared view. Click a place in either image before
   typing a zoom percentage; **Fit (F)** requires valid thresholds for the active
   pane and skips panes without them. The L / U shortcuts act on the
   selected image's thresholds, and Enter in a threshold field returns focus to
@@ -400,25 +434,78 @@ slide is independent: changing either tab does not change the other.
   for the copy and close buttons so hovering and switching tabs keep the title
   layout stable. The tooltip lists the full left and right names.
 
+### Compare across two monitors
+
+With two monitors set to **Extend these displays** in Windows (Win+P, then
+**Extend**), a small monitors badge appears at the end of the **Compare** row.
+With Compare on, click it: the left image stays in the main window and the right
+image (its header, title and view) opens in a second window that fills the other
+monitor. The badge turns teal while that window is open; click it again to bring
+the right image back. The window never opens by itself. On a computer with one
+monitor, or with monitors set to mirror each other, the badge is not shown; it
+appears and disappears as monitors are connected, disconnected or switched.
+
+The second window is built like the main one, so both images get the same space:
+the same header (with **Menu** and **Help**), a strip naming the tab where the tab
+bar would be, and a sidebar holding the right image's thresholds and the shared
+controls (Slide Collection, Same Thresholds for Both, Overlay Opacity, Build
+Heatmap, Results, Compare, Show Overlay, Link Zoom and Pan, Zoom and Fit). A change
+in either window shows in both at once. Show Overlay, Zoom and Fit in the second
+window act on the right image, and each window's **Results** shows its own image
+only, as without Compare.
+
+It is still one comparison: linking, thresholds, Results, PNGs and shared views
+work as before, and clicking either image selects it.
+
+- Turning Compare off, closing the tab, or disconnecting the second monitor (or
+  setting it to mirror the first) puts the right image back beside the left one.
+- Closing the second window does the same; click the badge to open it again.
+- While open, the second window follows the current tab: the right image of a tab
+  that compares; for one that does not, a card with **Turn On Compare** for it.
+- The two sidebars close and open together (the arrow beside either, or
+  **Ctrl+B**), so both images keep the same space.
+
 ## Results
 
-The **Results** panel shows a small table headed by the WSI name, with its
-**Anomaly** percentage (to two decimals, for example 33.41%) and **Patches**, the
-non-overlapping patch count. In Compare there is one column per image.
+The **Results** panel shows a small table: the **Anomaly %**
+(to two decimals, for example 33.41%), **Anomaly score** (to four decimals, for
+example 0.0511) and **Non-overlapping patches**, the non-overlapping patch count.
+The WSI name is not repeated there: the tab name shows it. In Compare the table
+has a column per image, headed by its title or **Left** and **Right**.
 
-- The anomaly percentage counts label-0 patches whose normalized score is above
-  the fixed cutoff of 0.25. It is a patch count, not a pixel area.
+- Each label-0 patch gets a normalized score: 0 at or below the lower threshold,
+  1 at or above the upper one, and in proportion between them.
+- The anomaly percentage counts label-0 patches whose score is above the fixed
+  cutoff of 0.25. It is a patch count, not a pixel area.
+- The anomaly score is the mean score of all label-0 patches, from 0 to 1.
+- Both use the same patches and thresholds, so they match the analysis pipeline's
+  `pct_OOD` and `score_OOD` for the same thresholds.
 - Non-overlapping patches are distinct CSV coordinates on a fixed
   224-pixel-spaced subgrid (every second row and column, starting at `1_1`). See
   the [Developer Guide](DEVELOPER_GUIDE.md#results) for the exact rules.
 
 ## Save and export
 
-**Menu ▾ → Save Visualization PNG…** (Ctrl+S) saves the active tab's full
-composite at analysis resolution, with the current overlay opacity.
+**Menu ▾ → Save Visualization PNG…** (Ctrl+S) saves what the tab shows, with the
+current overlay opacity: at Fit, the whole slide at analysis resolution; zoomed in,
+the part of the slide in view, enlarged about as on screen (heatmap squares stay
+sharp). A zoomed region has the whole slide's proportions: the part in view is
+widened in its shorter direction, around the same centre, so a wide window still
+gives a PNG shaped like the slide and nothing in view is left out. In Compare each image saves the part its own view shows, also with the right
+image in its second-monitor window, and the two get the same height (each keeps
+its own slide's shape), so neither has white space below it. To save the whole slide while zoomed in, press
+**F** (Fit) first.
+
+- A zoomed region has the same caption band as the whole slide; its suggested
+  name ends in `_zoom`, for example `slide_LT500_UT580_zoom.png`.
 
 - A white band above the image names the WSI and the lower and upper thresholds,
-  so the PNG explains itself wherever it is opened. The caption's size follows
+  so the PNG explains itself wherever it is opened. With a
+  [title](#titles), the title is the heading and the WSI name moves
+  to the line below. A last line, in smaller grey text, names the mapping CSV
+  and tissue mask files. The band is the same however far you are
+  zoomed in, since the PNG always holds the whole slide; the file name does not
+  change with a title. The caption's size follows
   the image's shorter side, so a wide slide gets the same heading size as a
   square one.
 - The suggested name records the same, for example `slide_LT500_UT580.png`. A
@@ -440,7 +527,9 @@ image's files) and confirms when it is done.
 - The suggested CSV filename is `WSI_Results_YourName_YYYY-MM-DD.csv`; you can
   change it in the save dialog. Unsupported filename characters are replaced.
 - Each CSV row records the thresholds and opacity the shown heatmap was made with,
-  and its results at those settings (`anomaly_percent`, `nonoverlapping_patches`).
+  its image's `title` (empty without one), and its results at those settings
+  (`anomaly_percent`, `anomaly_score`, `nonoverlapping_patches`). Shared views
+  record the same results.
   A threshold typed just before exporting, or one that cannot be used (such as an
   upper threshold below the lower one), is not recorded until its heatmap has
   rendered; the confirmation says when that happened.
@@ -466,7 +555,7 @@ mask file on the share like any other input.
 
 **Export.** Choose **Menu ▾ → Export → This View…** (Ctrl+E). The tab needs all its
 inputs, a built distance map and valid thresholds (in Compare, on both sides);
-typed values are applied first, and a message says what is still missing.
+typed values are applied first, and a short popup says what is still missing.
 
 - The suggested name is `SlideName_LT500_UT580.wsiview`. Comparisons with different settings use
   `SlideA_vs_SlideB_A_LT500_UT580_B_LT510_UT590.wsiview`; equal settings are named
@@ -479,8 +568,9 @@ typed values are applied first, and a message says what is still missing.
   cannot open them.
 
 **Open.** Double-click a `.wsiview` file, choose **Menu ▾ → Open Saved View…**
-(Ctrl+O), or drag it onto the window. A summary shows who shared it and when, and
-each image's WSI, thresholds and result; **Open** reuses the current tab if it has
+(Ctrl+O), or drag it onto the window. A summary shows who created it and when,
+who edited it since and what each edit changed, and each image's WSI, thresholds
+and result; **Open** reuses the current tab if it has
 no loaded inputs, otherwise it opens a new tab. Other tabs stay as they are. If
 all tabs are closed, one tab is created. If the app is already open, a
 double-clicked file opens there.
@@ -493,7 +583,7 @@ double-clicked file opens there.
 - If a file changed since the view was shared, or a rebuilt result differs from
   the shared one (for example `shared 33.41%, now 31.02%`), a message says so.
 - The tab shows a teal arrow into a tray before its name. Its tooltip says which
-  file it came from, who shared it and when. An **M** to the right of the name
+  file it came from, who created it and when, and the latest edit. An **M** to the right of the name
   means **Modified**: settings or inputs differ from the imported or last exported
   view. Returning all settings to that state removes the M. Zoom and pan alone
   are browsing and do not mark it modified.
@@ -504,7 +594,13 @@ double-clicked file opens there.
   exported it), and the M goes away. Replacing an input makes the tab an ordinary
   one, so Reset no longer appears; open the shared view again to get its inputs back.
 - Exporting **This View…** successfully removes the M and records your current
-  name in a new copy. CSV and PNG exports do not clear it. Changes made while
+  name in a new copy. **Created by and edited by:** the person who first exported
+  a view stays its creator. Exporting an opened view again keeps the creator and
+  adds an edit with your name, the date and time, and what changed: thresholds,
+  input files (with their folder when only the folder differs), opacity, overlay,
+  Compare and its options. Zoom and position are not edits. Exporting without
+  changes adds no edit. Views exported before 1.5.1 count their exporter as the
+  creator, and older versions of the app still open views with this history. CSV and PNG exports do not clear it. Changes made while
   a view export is running remain marked if they were not included in that export.
 - Closing a modified imported view offers **Export Updated View…**, **Discard
   Changes** or **Cancel**. Cancelling or failing an export keeps the tab open.

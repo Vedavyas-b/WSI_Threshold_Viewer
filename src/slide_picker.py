@@ -398,12 +398,27 @@ class PaneLibrarySearch(W.QWidget):
         self.dismiss_results()
         super().hideEvent(event)
 
+    def clear_abandoned_search(self):
+        focused = W.QApplication.focusWidget()
+        if focused is not None and (focused is self.search or self.search.isAncestorOf(focused)
+                                   or focused is self.results or self.results.isAncestorOf(focused)):
+            return
+        self.search.clear()
+        self.dismiss_results()
+
     def eventFilter(self,watched,event):
-        if self.popup.isVisible() and event.type() == C.QEvent.MouseButtonPress:
+        if event.type() == C.QEvent.MouseButtonPress and (self.search.hasFocus() or self.popup.isVisible()):
             position = event.globalPosition().toPoint()
             if (not self.popup.rect().contains(self.popup.mapFromGlobal(position))
                     and not self.search.rect().contains(self.search.mapFromGlobal(position))):
+                self.search.clear()
                 self.dismiss_results()
+                self.search.clearFocus()
+                self.results.clearFocus()
+        if watched in (self.search,self.results) and event.type() == C.QEvent.FocusOut:
+            # Down/Up navigation can move focus between the field and results.
+            # Wait until the new focus is known before deciding it was abandoned.
+            C.QTimer.singleShot(0,self,self.clear_abandoned_search)
         if event.type() == C.QEvent.KeyPress:
             if watched in (self.search,self.results) and event.key() == C.Qt.Key_Escape:
                 self.dismiss_results()

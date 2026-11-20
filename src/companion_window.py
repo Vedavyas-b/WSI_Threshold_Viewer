@@ -1,0 +1,457 @@
+"""The second-monitor window: a compare tab's right image in a window of its own.
+
+With two monitors, the current compare tab's right image (its header, title row
+and view) moves here and the left image keeps the main window; with one monitor
+nothing changes. The image stays part of its tab (WsiTab.detach_right and
+attach_right), so linking, thresholds, Results and exports work as before.
+
+It is a window of its own (its own taskbar button, Alt+Tab and Snap), not one owned
+by the main window. The window is built like the main one: its painted title bar, the same header
+(app name, collection, Menu and Help with the same actions), a strip as tall as
+the tab bar naming the tab, and the tab's own layout of image area and sidebar.
+Both images therefore get the same space. Its sidebar (CompanionSidebar) holds the
+right image's thresholds, moved from the main sidebar while the image is here, and
+copies of the shared controls kept in step with the tab.
+"""
+from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+
+from collection_controls import CollectionLabel
+from collection_controls import CollectionControls
+from native_controls import (DropdownToolButton, OpacitySlider, PercentField, SidebarCard, SidebarDrawer,
+                             ToggleSwitch, ZoomField)
+from title_bar import PaintedTitleBar
+
+
+def second_screen(window):
+    """A screen other than window's, or None with one screen (or mirrored monitors,
+    which show one desktop and count as one screen)."""
+    current = window.screen()
+    others = [screen for screen in G.QGuiApplication.screens() if screen is not current]
+    return others[0] if others else None
+
+
+def find_slot(layout,widget):
+    """(layout, index, stretch) of widget inside layout or its nested layouts, or None."""
+    for index in range(layout.count()):
+        item = layout.itemAt(index)
+        if item.widget() is widget:
+            stretch = layout.stretch(index) if isinstance(layout,W.QBoxLayout) else 0
+            return layout,index,stretch
+        if item.layout() is not None:
+            found = find_slot(item.layout(),widget)
+            if found:
+                return found
+    return None
+
+
+class CompanionSidebar(W.QWidget):
+    """The companion window's sidebar for one tab. The right thresholds are moved in
+    (and put back by restore()); every other control is a copy that sends the user's
+    changes to the tab and follows the tab whenever it updates (refresh), so the two
+    windows never disagree and never set each other off."""
+
+    def __init__(self,tab,library,width):
+        super().__init__()
+        self.tab = tab
+        self.connections = []
+        self.moved = []
+        self.setObjectName('sidebarContent')
+        self.panel_layout = W.QVBoxLayout(self)
+        self.panel_layout.setSizeConstraint(W.QLayout.SetMinimumSize)
+        self.panel_layout.setContentsMargins(14,4,14,4)
+        self.panel_layout.setSpacing(18)
+        card = SidebarCard(self)
+        card.setFixedWidth(width)
+        self.drawer = SidebarDrawer(card)
+        self.follow_sidebar(tab)
+
+        form = self.section('Slide Collection','Shared Across Tabs')
+        self.library_controls = CollectionControls(library)   # as the tab's (WsiTab.library_controls)
+        self.library_controls.selection_finished.connect(tab.restore_library_focus,C.Qt.QueuedConnection)
+        self.library_controls.stale_view = tab.stale_collection_text
+        self.library_controls.update_view = tab.update_from_collection
+        form.addWidget(self.library_controls)
+
+        form = self.section('Heatmap')
+        # The right image's thresholds: the tab's own rows, moved here and back. Every
+        # place is noted before anything moves: taking one widget out shifts the ones
+        # after it, so places noted while moving would put them back out of order.
+        self.homes = {}
+        for widget in (tab.setting_b_label,tab.lower_b.title_label,tab.lower_b,
+                       tab.upper_b.title_label,tab.upper_b,tab.threshold_slider_b):
+            home = widget.parentWidget().layout() if widget.parentWidget() is not None else None
+            slot = find_slot(home,widget) if home is not None else None
+            if slot is not None:
+                self.homes[widget] = slot
+        self.move_in(form,[tab.setting_b_label])
+        for field in (tab.lower_b,tab.upper_b):
+            row = W.QHBoxLayout()
+            form.addLayout(row)
+            self.move_in(row,[field.title_label,field],stretches=[1,0])
+        self.move_in(form,[tab.threshold_slider_b])
+        self.same = self.copy_toggle(form,tab.same_thresholds)
+        row = W.QHBoxLayout()
+        row.addWidget(W.QLabel(tab.opacity.title_label.text()),1)
+        self.opacity = PercentField()
+        self.opacity.setDecimals(0)
+        self.opacity.setRange(0,100)
+        self.opacity.setSingleStep(1)
+        self.opacity.allow_wheel_changes = False
+        self.opacity.setKeyboardTracking(False)
+        self.opacity.setFixedWidth(tab.opacity.width())
+        self.opacity.setAlignment(C.Qt.AlignRight)
+        self.opacity.setAccessibleName('Overlay opacity percentage')
+        self.opacity.focus_after_enter = tab.view_b
+        self.opacity.valueChanged.connect(tab.opacity.setValue)
+        row.addWidget(self.opacity)
+        form.addLayout(row)
+        self.opacity_slider = OpacitySlider()
+        self.opacity_slider.setAccessibleName('Overlay opacity')
+        self.opacity_slider.valueChanged.connect(tab.opacity.setValue)
+        form.addWidget(self.opacity_slider)
+        form.addSpacing(2)
+        self.build = W.QPushButton(tab.build_button.text())
+        self.build.setObjectName('primary')
+        self.build.setMinimumHeight(24)
+        self.build.clicked.connect(tab.build_button.click)
+        form.addWidget(self.build)
+
+        form = self.section('Results')
+        self.status = W.QLabel()
+        self.status.setObjectName('status')
+        self.status.setWordWrap(True)
+        self.status.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
+        form.addWidget(self.status)
+
+        form = self.section('View')
+        self.compare = self.copy_toggle(form,tab.compare)
+        self.overlay = ToggleSwitch(tab.show_overlay.text())
+        self.overlay.setToolTip('Show or hide the overlay of the right image')
+        self.overlay.toggled.connect(self.set_overlay)
+        form.addWidget(self.overlay)
+        self.link = self.copy_toggle(form,tab.link_views)
+        row = W.QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(W.QLabel('Zoom'))
+        self.zoom = ZoomField()
+        self.zoom.setRange(.1,10000)
+        self.zoom.setDecimals(1)
+        self.zoom.setSuffix('%')
+        self.zoom.setFixedWidth(tab.zoom_field.width())
+        self.zoom.setAlignment(C.Qt.AlignRight)
+        self.zoom.setKeyboardTracking(False)
+        self.zoom.setAccessibleName('Zoom percentage of the right image')
+        self.zoom.focus_after_enter = tab.view_b
+        self.zoom.editingFinished.connect(self.apply_zoom)
+        row.addWidget(self.zoom)
+        row.addStretch()
+        self.fit = W.QPushButton(tab.fit_button.text())
+        self.fit.setToolTip(tab.fit_button.toolTip())
+        self.fit.clicked.connect(self.fit_right)
+        row.addWidget(self.fit)
+        form.addLayout(row)
+        self.panel_layout.addStretch()
+
+        for signal,slot in ((tab.controls_updated,self.refresh),
+                            (tab.opacity.valueChanged,self.refresh),
+                            (tab.view_b.zoom_changed,self.refresh)):
+            signal.connect(slot)
+            self.connections.append((signal,slot))
+        self.refresh()
+
+    # ----- building
+
+    def follow_sidebar(self,tab):
+        """Open and closed together with the main window's sidebar, so both images
+        keep the same space: start as it is, then closing or opening either closes or
+        opens the other."""
+        main = tab.sidebar_drawer
+        drawer = self.drawer
+        if not main.expanded:
+            drawer.expanded = False
+            drawer.setFixedWidth(drawer.HANDLE_WIDTH)
+            drawer.content.hide()
+            drawer.update_handle()
+        def follow_main():
+            if drawer.expanded != main.expanded:
+                drawer.toggle()
+        def follow_here():
+            if main.expanded != drawer.expanded:
+                main.toggle()
+        main.transition_started.connect(follow_main)
+        self.connections.append((main.transition_started,follow_main))
+        drawer.transition_started.connect(follow_here)
+        # The right image keeps its centre (or its Fit) while this sidebar slides.
+        drawer.transition_started.connect(tab.begin_sidebar_transition)
+        drawer.transition_finished.connect(tab.finish_sidebar_transition)
+        drawer.handle.clicked.connect(lambda:tab.view_b.setFocus(C.Qt.OtherFocusReason))
+
+    def section(self,title,scope=None):
+        """A titled group, as the main sidebar's (WsiTab.section)."""
+        group = W.QFrame()
+        group.setObjectName('section')
+        form = W.QVBoxLayout(group)
+        form.setContentsMargins(0,0,0,0)
+        form.setSpacing(6)
+        heading = W.QLabel(title.upper() + (f' ({scope})' if scope else ''))
+        heading.setObjectName('sectionTitle')
+        heading.setWordWrap(True)
+        heading.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
+        form.addWidget(heading)
+        self.panel_layout.addWidget(group)
+        return form
+
+    def move_in(self,layout,widgets,stretches=None):
+        """Move the tab's widgets into layout; restore() puts them back in the places
+        noted beforehand (self.homes)."""
+        for widget,stretch in zip(widgets,stretches or [0]*len(widgets)):
+            slot = self.homes.get(widget)
+            if slot is None:
+                continue
+            self.moved.append((widget,*slot))
+            slot[0].removeWidget(widget)
+            layout.addWidget(widget,stretch)
+
+    def copy_toggle(self,form,source):
+        """A switch that sets source and follows it (see refresh)."""
+        copy = ToggleSwitch(source.text())
+        copy.setToolTip(source.toolTip())
+        copy.toggled.connect(lambda checked:source.setChecked(checked) if source.isChecked() != checked else None)
+        form.addWidget(copy)
+        copy.source = source
+        # Follow the source switch itself too: not every switch updates the whole tab.
+        self.connections.append((source.toggled,self.refresh))
+        source.toggled.connect(self.refresh)
+        return copy
+
+    # ----- the user's changes, sent to the tab
+
+    def set_overlay(self,checked):
+        """Show Overlay here always means the right image."""
+        tab = self.tab
+        tab.set_active_view(tab.view_b)
+        if tab.show_overlay.isChecked() != checked:
+            tab.show_overlay.setChecked(checked)
+
+    def apply_zoom(self):
+        tab = self.tab
+        tab.set_active_view(tab.view_b)
+        tab.zoom_field.setValue(self.zoom.value())
+        tab.apply_zoom_field()
+
+    def fit_right(self):
+        self.tab.set_active_view(self.tab.view_b)
+        self.tab.fit_views()
+
+    # ----- following the tab
+
+    def refresh(self,*_):
+        """Show the tab's current settings, without sending anything back."""
+        tab = self.tab
+        controls = (self.same,self.compare,self.link,self.overlay,self.opacity,self.opacity_slider,self.zoom)
+        blockers = [C.QSignalBlocker(control) for control in controls]
+        try:
+            for copy in (self.same,self.compare,self.link):
+                copy.setChecked(copy.source.isChecked())
+                copy.setVisible(not copy.source.isHidden())
+                copy.setEnabled(copy.source.isEnabled())
+            self.overlay.setChecked(tab.pane_overlays[1])
+            self.overlay.setEnabled(tab.overlay_b is not None)
+            if not self.opacity.hasFocus():
+                self.opacity.setValue(tab.opacity.value())
+            self.opacity_slider.setValue(round(tab.opacity.value()))
+            for control in (self.opacity,self.opacity_slider):
+                control.setEnabled(tab.opacity.isEnabled())
+            self.build.setVisible(not tab.build_button.isHidden())
+            self.build.setEnabled(tab.build_button.isEnabled())
+            # The right image's own results, as the main window shows only the left's.
+            self.status.setTextFormat(C.Qt.RichText)
+            self.status.setText(tab.results_html((1,)))
+            self.status.setToolTip(tab.status.toolTip())
+            if not self.zoom.hasFocus():
+                self.zoom.setValue(tab.view_b.transform().m11()*100)
+            for control in (self.zoom,self.fit):
+                control.setEnabled(tab.view_b.zoom_enabled)
+        finally:
+            del blockers
+
+    def restore(self):
+        """Put the moved rows back in the main sidebar, where they came from, and stop
+        following the tab."""
+        for signal,slot in self.connections:
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError,TypeError):
+                pass
+        self.connections = []
+        # Each layout gets its widgets back from its first place to its last, so every
+        # earlier one is already there when the next goes in at its own place.
+        for widget,layout,index,stretch in sorted(self.moved,key=lambda item:(id(item[1]),item[2])):
+            layout.insertWidget(index,widget,stretch)
+        self.moved = []
+
+
+class CompanionWindow(PaintedTitleBar,W.QMainWindow):
+    """The window; closing it brings the right image back (see closed)."""
+    closed = C.Signal()
+
+    def __init__(self,main,title,sidebar_width):
+        # An independent window, not one owned by the main window: Windows keeps an
+        # owned window above its owner, leaves it out of the taskbar, Alt+Tab and Snap,
+        # and minimizes it to a small bar. It takes the main window's style and
+        # shortcuts, and goes when the main window goes.
+        super().__init__(None,C.Qt.Window)
+        self.setStyleSheet(main.styleSheet())
+        main.destroyed.connect(self.deleteLater)
+        self.main = main
+        self.sidebar_width = sidebar_width
+        self.sidebar = None
+        self.setObjectName('companionWindow')
+        self.setWindowTitle(title)
+        self.setWindowIcon(main.windowIcon())
+        self.addActions(main.actions())   # the menu shortcuts (Ctrl+S, Ctrl+E, ...)
+        main.add_shortcuts(self)          # and the others (Ctrl+B, Ctrl+W, H, C, F, ...)
+        self.add_header()
+        workspace = W.QWidget()
+        layout = W.QVBoxLayout(workspace)
+        layout.setContentsMargins(16,4,16,16)   # as the main window's workspace
+        layout.setSpacing(0)
+        # Where the main window has its tab bar: the tab this window shows.
+        self.strip = W.QLabel()
+        self.strip.setObjectName('companionStrip')
+        self.strip.setTextFormat(C.Qt.PlainText)
+        layout.addWidget(self.strip)
+        self.stack = W.QStackedWidget()
+        layout.addWidget(self.stack,1)
+        page = W.QWidget()
+        self.page_layout = W.QHBoxLayout(page)
+        self.page_layout.setContentsMargins(0,4,0,0)   # as WsiTab's layout
+        self.page_layout.setSpacing(4)
+        frame = W.QFrame()
+        frame.setObjectName('imageWorkspace')
+        self.holder = W.QHBoxLayout(frame)
+        self.holder.setContentsMargins(6,6,6,6)
+        self.page_layout.addWidget(frame,1)
+        self.stack.addWidget(page)
+        self.message = self.not_comparing_page()
+        self.stack.addWidget(self.message)
+        self.setCentralWidget(workspace)
+
+    def not_comparing_page(self):
+        """For a tab that is not comparing: the image area with a card, in the style
+        of the empty sides of Compare, and Turn On Compare for the current tab."""
+        page = W.QFrame()
+        page.setObjectName('imageWorkspace')
+        outer = W.QVBoxLayout(page)
+        outer.setContentsMargins(24,24,24,24)
+        outer.addStretch()
+        card = W.QFrame()
+        card.setObjectName('paneSlideCard')
+        card.setMaximumWidth(440)
+        layout = W.QVBoxLayout(card)
+        layout.setContentsMargins(24,22,24,22)
+        layout.setSpacing(6)
+        title = W.QLabel('Nothing to Compare in This Tab')
+        title.setObjectName('paneCardTitle')
+        title.setWordWrap(True)
+        layout.addWidget(title)
+        hint = W.QLabel('This window shows the right image of a compare tab. Turn on Compare '
+                        'for this tab, or switch to a tab that compares two images.')
+        hint.setObjectName('paneCardHint')
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        layout.addSpacing(14)
+        self.compare_button = W.QPushButton('Turn On Compare')
+        self.compare_button.setObjectName('primary')
+        self.compare_button.setFocusPolicy(C.Qt.TabFocus)
+        self.compare_button.setMinimumHeight(32)
+        self.compare_button.clicked.connect(self.turn_on_compare)
+        layout.addWidget(self.compare_button)
+        row = W.QHBoxLayout()
+        row.addStretch()
+        row.addWidget(card,1)
+        row.addStretch()
+        outer.addLayout(row)
+        outer.addStretch()
+        return page
+
+    def turn_on_compare(self):
+        tab = self.main.tabs.currentWidget()
+        if tab is not None and tab.compare.isEnabled():
+            tab.compare.setChecked(True)
+
+    def add_header(self):
+        """The main window's header: app name, collection, Menu and Help, with the
+        same actions (export and save work from here too)."""
+        main = self.main
+        bar = self.addToolBar('Tools')
+        bar.setMovable(False)
+        brand = W.QLabel(main.brand_text())
+        brand.setObjectName('brand')
+        bar.addWidget(brand)
+        bar.addWidget(CollectionLabel(main.library))
+        commands = W.QWidget()
+        commands.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Fixed)
+        row = W.QHBoxLayout(commands)
+        row.setContentsMargins(0,0,0,0)
+        row.setSpacing(10)
+        for text,name,source in (('Menu','mainMenuButton',main.main_menu),('Help','helpMenuButton',main.help_menu)):
+            button = DropdownToolButton(text)
+            button.setObjectName(name)
+            button.setFixedHeight(40)
+            menu = main.styled_menu(button)
+            menu.setObjectName(source.objectName())
+            menu.addActions(source.actions())
+            menu.aboutToShow.connect(main.update_actions)
+            button.setMenu(menu)
+            button.setPopupMode(W.QToolButton.InstantPopup)
+            row.addWidget(button)
+        bar.addWidget(commands)
+
+    # ----- the tab shown
+
+    def show_tab(self,tab):
+        """Take tab's right image and build its sidebar."""
+        self.release_tab()
+        tab.detach_right(self.holder)
+        self.sidebar = CompanionSidebar(tab,self.main.library,self.sidebar_width)
+        self.page_layout.addWidget(self.sidebar.drawer)
+        self.strip.setText(tab_name(self.main,tab))
+        self.stack.setCurrentIndex(0)
+
+    def release_tab(self):
+        """Give the right image and the moved rows back to the tab shown."""
+        if self.sidebar is not None:
+            sidebar,self.sidebar = self.sidebar,None
+            owner = sidebar.tab
+            sidebar.restore()
+            self.page_layout.removeWidget(sidebar.drawer)
+            sidebar.drawer.hide()
+            sidebar.drawer.deleteLater()
+            owner.attach_right()
+
+    def show_message(self,tab):
+        self.release_tab()
+        self.strip.setText('')   # the card says it; a tab's name here would only repeat the tab bar
+        self.compare_button.setEnabled(tab is not None and tab.compare.isEnabled())
+        self.stack.setCurrentIndex(1)
+
+    def open_on(self,screen,main):
+        """Fill screen (the second monitor), or in the one-screen preview of a
+        development build the main window's screen, so the image gets the same
+        space as on a real second monitor."""
+        self.strip.setFixedHeight(max(28,main.tabs.tabBar().height()))
+        target = screen if screen is not None else main.screen()
+        if target is not None:
+            self.setGeometry(target.availableGeometry())
+        self.showMaximized()
+        self.raise_()
+
+    def closeEvent(self,event):
+        event.accept()
+        self.closed.emit()
+
+
+def tab_name(main,tab):
+    index = main.tabs.indexOf(tab)
+    return main.tabs.tabText(index) if index >= 0 else ''
