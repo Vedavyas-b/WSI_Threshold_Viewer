@@ -315,6 +315,8 @@ def export_view(path,state,user,app_version,writer=None):
             exported = {key:pane[key] for key in ('side','thresholds','view','results')}
             if 'show_overlay' in pane:
                 exported['show_overlay'] = pane['show_overlay']
+            if pane.get('title'):
+                exported['title'] = pane['title']   # from 1.5.1; older versions ignore it
             exported['files'] = files
             if info is not None:
                 exported['mask_provenance'] = info

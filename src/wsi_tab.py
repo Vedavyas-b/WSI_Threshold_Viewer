@@ -28,6 +28,7 @@ from slide_picker import PanePlaceholder
 from heatmap_export import anomaly_percentage, anomaly_score, save_visualization, threshold_label, unique_path
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
+from pane_info import PaneInfoBar, clean_title, inputs_line
 from native_controls import AdvancedInputs, ZoomField, OpacitySlider, PercentField, ResetButton, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
 from native_dialogs import ErrorDialog, ask
 from supplied_loading import load_manual_base as load_base, load_supplied_study
@@ -269,6 +270,10 @@ class WsiTab(W.QWidget):
         self.view_b = SlideView()
         self.active_view = self.view
         self.pane_overlays = [True,True]
+        # Each image's optional title (pane_info): a label for this tab, kept in saved
+        # PNGs and shared views, but not an edit of the view.
+        self.pane_titles = ['','']
+        self.info_bars = []
         self.syncing_overlay_control = False
         workspace_frame = W.QFrame()
         self.workspace_frame = workspace_frame
@@ -296,6 +301,11 @@ class WsiTab(W.QWidget):
             caption.hide()
             column.addWidget(caption)
             self.image_headers.append(caption)
+            # The title, WSI and inputs: a row of its own above the image.
+            bar = PaneInfoBar(view)
+            bar.title_edited.connect(lambda text,p=pane:self.set_pane_title(p,text))
+            column.addWidget(bar)
+            self.info_bars.append(bar)
             # In Compare, a side shows its load buttons until it has an image.
             stack = W.QStackedWidget()
             # The caption is always shown with an empty side (Compare only).
@@ -488,6 +498,7 @@ class WsiTab(W.QWidget):
         # Preserve sharing within a same-WSI comparison, never between tabs'
         # mutable Slide objects or path dictionaries.
         self.pane_overlays = list(source.pane_overlays)
+        self.pane_titles = list(source.pane_titles)
         copies = {}
         self.slides = []
         for slide in source.slides:
@@ -893,6 +904,7 @@ class WsiTab(W.QWidget):
             # view sets its own choice after this, and a later untick is kept.
             self.link_views.setChecked(True)
         self.link_was_available = can_link
+        self.update_info_bars()
         self.link_views.setEnabled(self.comparing() and can_link)
         self.link_views.setToolTip('Zoom and pan both images together' if can_link else
                                   'Linked navigation is available when comparing the same WSI.')
@@ -917,6 +929,31 @@ class WsiTab(W.QWidget):
         self.refresh_open_slide_choices()
         self.window.update_actions()
         self.window.tabs.tabBar().update()
+
+    # ----- titles and the info bars over the images
+
+    def set_pane_title(self,pane,title):
+        """A title typed in an image's bar. It is a label, not an edit of the view:
+        an imported view does not become modified."""
+        title = clean_title(title)
+        if self.pane_titles[pane] != title:
+            self.pane_titles[pane] = title
+            self.update_tab_name()
+            self.update_results_if_ready()
+
+    def pane_label(self,pane):
+        """How an image is named where both sides are: its title, or Left / Right."""
+        return self.pane_titles[pane] or PANE_NAMES[pane].capitalize()
+
+    def update_info_bars(self):
+        """Each shown image's row, with its title."""
+        for pane,bar in enumerate(self.info_bars):
+            slide = self.slides[pane]
+            shown = (slide is not None and slide.base is not None
+                     and (pane == 0 or (self.comparing() and self.right_has_image())))
+            if shown:
+                bar.set_title(self.pane_titles[pane])
+            bar.set_available(shown)
 
     def update_compare_layout(self):
         """Show the right image, its sidebar settings and the image headers only in Compare."""
@@ -1499,6 +1536,8 @@ class WsiTab(W.QWidget):
         slider.setEnabled(has_map and lower.isEnabled() and low is not None and high is not None and low <= high)
         self.update_slider_range(slider)
         self.update_scale_note()
+        if self.info_bars:
+            self.update_info_bars()   # the thresholds shown in the bars
 
     def threshold_slider_moved(self,slider,low,high):
         """A handle moved (dragged, clicked or wheeled): the fields follow."""
@@ -1683,6 +1722,10 @@ class WsiTab(W.QWidget):
         lines = [f'Left: {names[0]}',f'Right: {names[1]}'] if len(names) == 2 else [text]
         if comparing:
             lines.append('Comparing')
+        titles = [title for title in self.pane_titles[:2 if comparing else 1] if title]
+        if titles:
+            lines.append(' vs '.join(self.pane_label(pane) for pane in range(2 if comparing else 1))
+                         if comparing else titles[0])
         if self.imported:
             lines.append(f'Imported from {self.imported["file"]}')
         if self.view_history:
@@ -1784,6 +1827,8 @@ class WsiTab(W.QWidget):
                           'results':{'anomaly_percent':None if percent is None else round(float(percent),4),
                                      'anomaly_score':None if score is None else round(float(score),4),
                                      'nonoverlapping_patches':int(slide.nonoverlapping_patches)}})
+            if self.pane_titles[pane]:
+                panes[-1]['title'] = self.pane_titles[pane]
         state = {'mode':'compare' if compare else 'single',
                  'active_pane':'right' if compare and self.active_view is self.view_b else 'left',
                  'display':{'opacity':round(self.opacity_fraction(),4),
@@ -1880,6 +1925,8 @@ class WsiTab(W.QWidget):
                 right.mask_provenance = deepcopy(importing['infos'][1])
                 self.set_right(right)
         panes,display = data['panes'],data['display']
+        self.pane_titles = [clean_title(pane.get('title') if isinstance(pane.get('title'),str) else '')
+                            for pane in panes] + ([''] if not compare else [])
         self.lower.setValue(panes[0]['thresholds']['lower'])
         self.upper.setValue(panes[0]['thresholds']['upper'])
         if compare:
@@ -2815,19 +2862,22 @@ class WsiTab(W.QWidget):
             slide = self.slides[pane]
             ready = self.overlay_composite is not None if pane == 0 else self.overlay_b is not None
             names.append(slide.name() or ('—' if compare else 'WSI'))
-            columns.append((PANE_NAMES[pane].capitalize(),percentage(pane) if ready else '—',
+            columns.append((self.pane_label(pane),percentage(pane) if ready else '—',
                             score(pane) if ready else '—',f'{slide.nonoverlapping_patches:,}' if ready else '—'))
         def row(label,index,weight=400):
             cells = ''.join(f'<td align="right" style="font-weight:{weight}; padding-left:10px">'
                             f'{escape(column[index])}</td>' for column in columns)
             return f'<tr><td style="color:#64748b">{label}</td>{cells}</tr>'
         # The WSI names get the panel's full width, above the numbers, so long names
-        # wrap instead of being cut short. In Compare they are named Left and Right,
-        # and the table's columns are headed the same way.
+        # wrap instead of being cut short. In Compare they are named by their titles, or
+        # Left and Right, and the table's columns are headed the same way.
         if compare:
-            heading = '<br>'.join(f'<span style="color:#64748b">{column[0]}:</span> '
+            heading = '<br>'.join(f'<span style="color:#64748b">{escape(column[0])}:</span> '
                                   f'<span style="font-weight:600">{escape(name)}</span>'
                                   for column,name in zip(columns,names))
+        elif self.pane_titles[0]:
+            heading = (f'<span style="font-weight:600">{escape(self.pane_titles[0])}</span><br>'
+                       f'<span style="color:#64748b">{escape(names[0])}</span>')
         else:
             heading = f'<span style="font-weight:600">{escape(names[0])}</span>'
         html = (f'<p style="margin:0 0 6px 0">{heading}</p>'
@@ -2924,9 +2974,15 @@ class WsiTab(W.QWidget):
             chosen = Path(path).with_suffix('.png')
             # An existing file is never replaced: the new one becomes name_1, name_2, ...
             target = unique_path(chosen)
-            output = captioned([(image,slide.name() or 'Visualization',
-                                 f'Lower threshold {lower:g}  ·  Upper threshold {upper:g}' if self.pane_overlays[pane] else None)
-                                for pane,(slide,lower,upper,image) in zip(([0] if left else [])+([1] if right else []),panes)])
+            def caption(pane,slide,lower,upper,image):
+                # With a title, it is the heading and the WSI name moves to the line below.
+                title = self.pane_titles[pane]
+                details = ([slide.name() or 'Visualization'] if title else []) + (
+                    [f'Lower threshold {lower:g}  ·  Upper threshold {upper:g}'] if self.pane_overlays[pane] else [])
+                return (image,title or slide.name() or 'Visualization','  ·  '.join(details) or None,
+                        inputs_line(slide.paths,slide.mask_provenance is not None) or None)
+            output = captioned([caption(pane,*entry)
+                                for pane,entry in zip(([0] if left else [])+([1] if right else []),panes)])
             save_visualization(str(target),output)
             remember_save_folder(target.parent)
             used = [f'LT {lower:g} · UT {upper:g}' for lower,upper in settings]

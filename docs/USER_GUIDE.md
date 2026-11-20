@@ -314,6 +314,19 @@ Controls are available only when they can be used:
 Keyboard shortcuts follow the same rules. Clearing a threshold locks zoom again;
 automatic fitting and restoring a shared view still position the image.
 
+## Titles
+
+A row above each image holds its title (optional, up to 100 characters). Click
+**Add a title (optional)** and type, for example `36 organ v1` and `36 organ v3`
+when comparing two models; in Compare each side has its own title. Enter or Esc
+returns to the image and keeps the title. The row has its own space, so it never
+covers the slide.
+
+Titles are labels for the tab: they name the images in **Results**, the tab's
+tooltip, saved PNGs, the settings CSV (`title`) and shared views, which restore
+them when opened. Changing a title is not an edit of a shared view: it does not
+mark the tab modified, and Reset leaves titles as they are.
+
 ## View and zoom
 
 Use the arrow beside the sidebar, or **Ctrl+B**, to slide the sidebar closed or
@@ -439,7 +452,12 @@ table has a Left and a Right column.
 composite at analysis resolution, with the current overlay opacity.
 
 - A white band above the image names the WSI and the lower and upper thresholds,
-  so the PNG explains itself wherever it is opened. The caption's size follows
+  so the PNG explains itself wherever it is opened. With a
+  [title](#titles), the title is the heading and the WSI name moves
+  to the line below. A last line, in smaller grey text, names the mapping CSV
+  and tissue mask files. The band is the same however far you are
+  zoomed in, since the PNG always holds the whole slide; the file name does not
+  change with a title. The caption's size follows
   the image's shorter side, so a wide slide gets the same heading size as a
   square one.
 - The suggested name records the same, for example `slide_LT500_UT580.png`. A
@@ -461,8 +479,9 @@ image's files) and confirms when it is done.
 - The suggested CSV filename is `WSI_Results_YourName_YYYY-MM-DD.csv`; you can
   change it in the save dialog. Unsupported filename characters are replaced.
 - Each CSV row records the thresholds and opacity the shown heatmap was made with,
-  and its results at those settings (`anomaly_percent`, `anomaly_score`,
-  `nonoverlapping_patches`). Shared views record the same results.
+  its image's `title` (empty without one), and its results at those settings
+  (`anomaly_percent`, `anomaly_score`, `nonoverlapping_patches`). Shared views
+  record the same results.
   A threshold typed just before exporting, or one that cannot be used (such as an
   upper threshold below the lower one), is not recorded until its heatmap has
   rendered; the confirmation says when that happened.

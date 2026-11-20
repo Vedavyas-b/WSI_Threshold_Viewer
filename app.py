@@ -638,7 +638,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         rows = [settings_row(paths,name,lower,upper,opacity,
                              tab.anomaly_percentage(lower,upper,slide) if slide.distances is not None else None,
                              slide.nonoverlapping_patches,user,stamp,mask_provenance=slide.mask_provenance,
-                             score=tab.anomaly_score(lower,upper,slide) if slide.distances is not None else None)
+                             score=tab.anomaly_score(lower,upper,slide) if slide.distances is not None else None,
+                             title=tab.pane_titles[0 if name == 'A' else 1])
                 for tab in tabs for name,paths,lower,upper,opacity,slide in tab.heatmap_settings()]
         updating = any(not tab.heatmap_up_to_date() for tab in tabs)
         suggested = f'WSI_Results_{filename_part(user)}_{datetime.now():%Y-%m-%d}.csv'

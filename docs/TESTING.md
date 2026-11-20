@@ -19,13 +19,14 @@ real slide or company dataset is read.
 ### Core application
 
 ```powershell
-.venv\Scripts\python.exe -m unittest tests.test_zoom_fit tests.test_controls tests.test_logging_export tests.test_shared_views tests.test_duplicate_tab tests.test_threshold_sliders_and_reset tests.test_normalized_mapping -v
+.venv\Scripts\python.exe -m unittest tests.test_zoom_fit tests.test_controls tests.test_logging_export tests.test_shared_views tests.test_duplicate_tab tests.test_threshold_sliders_and_reset tests.test_normalized_mapping tests.test_pane_titles -v
 ```
 
 | Module | Covers |
 | --- | --- |
 | `test_zoom_fit` | Default window size, Fit, typed zoom, heatmap navigation and Compare navigation (`HeatmapNavigation`, `CompareNavigation`) |
 | `test_threshold_sliders_and_reset` | The threshold slider (steps that suit the track, normalized distances, examples inside the track), wheel rules, the different-scales note, the anomaly score in Results, Esc in fields, Reset for shared views |
+| `test_pane_titles` | The title row over each image (Enter and Esc, never widening the window), titles in Results, saved PNG captions, shared views and the modified state |
 | `test_normalized_mapping` | Normalized mapping CSVs, plain and with `new_Labels`: loading, anomaly percentage and anomaly score |
 | `test_controls` | Build Heatmap availability, shortcuts, tabs, Compare sides, saving PNGs, captions, the sidebar and dialogs |
 | `test_logging_export` | Log files, crash logging, progress reporting and the settings CSV |
