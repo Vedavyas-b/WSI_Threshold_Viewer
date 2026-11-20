@@ -595,6 +595,23 @@ class ToggleSwitch(W.QCheckBox):
         painter.end()
 
 
+def scroll_container(widget,event):
+    """Hand a wheel event to the scroll area holding widget (the sidebar), so
+    scrolling over a field scrolls the sidebar instead of stopping at it."""
+    area = widget.parentWidget()
+    while area is not None and not isinstance(area,W.QAbstractScrollArea):
+        area = area.parentWidget()
+    if area is None:
+        event.ignore()
+        return
+    viewport = area.viewport()
+    forwarded = G.QWheelEvent(viewport.mapFromGlobal(event.globalPosition()),event.globalPosition(),
+                              event.pixelDelta(),event.angleDelta(),event.buttons(),event.modifiers(),
+                              event.phase(),event.inverted())
+    W.QApplication.sendEvent(viewport,forwarded)
+    event.accept()
+
+
 class NumberField(W.QDoubleSpinBox):
     def __init__(self):
         super().__init__()
@@ -611,7 +628,8 @@ class NumberField(W.QDoubleSpinBox):
 
     def wheelEvent(self,event):
         if not self.allow_wheel_changes:
-            event.ignore()
+            # Scroll the sidebar, as over the threshold fields; the value stays.
+            scroll_container(self,event)
             return
         super().wheelEvent(event)
 
@@ -631,6 +649,10 @@ class PercentField(NumberField):
         super().__init__()
         self.setSuffix('%')
         self.editingFinished.connect(lambda:self.display_unit('%'))
+        # Spin boxes take focus from the wheel by default: scrolling over the field
+        # (mouse or touchpad) would start editing it, dropping the % and selecting
+        # the number. Only a click or Tab starts editing.
+        self.setFocusPolicy(C.Qt.StrongFocus)
 
     def display_unit(self,suffix):
         if self.suffix() != suffix:
@@ -644,8 +666,10 @@ class PercentField(NumberField):
 
 
 class ZoomField(PercentField):
-    def wheelEvent(self,event):
-        event.accept()  # Neither zoom nor the containing card should scroll.
+    def __init__(self):
+        super().__init__()
+        # The wheel never changes the zoom here; it scrolls the sidebar instead.
+        self.allow_wheel_changes = False
 
 
 class OpacitySlider(W.QSlider):
