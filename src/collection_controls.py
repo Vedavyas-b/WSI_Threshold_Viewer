@@ -1,5 +1,6 @@
 """Release Slide Collection controls; all configuration is session-only."""
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from collection_controller import collection_name
 from library_controls import LibraryControls
 from icons import ring_icon, ring_pixmap
 from native_controls import DropdownArrow, paint_panel_shadow
@@ -479,3 +480,114 @@ class CollectionControls(W.QWidget):
             dialog = MissingMappingsDialog(self.window(),s.missing,s.ambiguous)
             self.missing_button.clearFocus()
             show_closing_on_outside_click(dialog,self.selection_finished.emit)
+
+
+class MiddleElidedLabel(W.QLabel):
+    """Plain text shortened in the middle when there is not room for all of it:
+    run names often share a long start and differ at the end."""
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.full_text = ''
+        self.setTextFormat(C.Qt.PlainText)
+        self.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Preferred)
+
+    def set_full_text(self,text):
+        self.full_text = text
+        self.updateGeometry()
+        self.elide()
+
+    def elide(self):
+        metrics = self.fontMetrics()
+        text = self.full_text
+        if metrics.horizontalAdvance(text) > self.width():
+            text = metrics.elidedText(text,C.Qt.ElideMiddle,self.width())
+        if text != self.text():
+            self.setText(text)
+
+    def sizeHint(self):
+        return C.QSize(self.fontMetrics().horizontalAdvance(self.full_text)+2,super().sizeHint().height())
+
+    def minimumSizeHint(self):
+        return C.QSize(min(40,self.sizeHint().width()),super().minimumSizeHint().height())
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.elide()
+
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type() in (C.QEvent.FontChange,C.QEvent.StyleChange):
+            self.updateGeometry()
+            self.elide()
+
+
+class CollectionLabel(W.QWidget):
+    """The window's slide collection in the toolbar: its run name and
+    the same ✓ / ⓘ / ⚠ mark as the sidebar. Only shows; clicking does nothing.
+    Hovering lists the loaded folders. With several windows it tells them apart."""
+    def __init__(self,library,parent=None):
+        super().__init__(parent)
+        self.library = library
+        self.setObjectName('collectionLabel')
+        self.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Preferred)
+        self.setMinimumWidth(0)
+        self.setFocusPolicy(C.Qt.NoFocus)
+        layout = W.QHBoxLayout(self)
+        layout.setContentsMargins(12,0,16,0)
+        layout.setSpacing(6)
+        layout.addStretch(1)
+        self.run = MiddleElidedLabel()
+        self.run.setObjectName('collectionRun')
+        self.mark = W.QLabel()
+        self.mark.setFixedSize(16,16)
+        layout.addWidget(self.run,0,C.Qt.AlignVCenter)
+        layout.addWidget(self.mark,0,C.Qt.AlignVCenter)
+        self.name = None
+        library.changed.connect(self.refresh)
+        library.hints_changed.connect(self.refresh)
+        self.refresh()
+
+    def title(self):
+        """The collection's name for the window title, or ''."""
+        return self.name or ''
+
+    def kind(self):
+        lib,s = self.library,self.library.snapshot
+        if lib.loading or not self.name:
+            return None
+        if lib.disk_changes:
+            return 'alert'
+        if lib.pending_inputs():
+            return 'info'
+        if s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous:
+            return 'warning'
+        return 'success' if s.search_ready else None
+
+    def refresh(self):
+        lib = self.library
+        applied = lib.applied
+        self.name = collection_name(applied['mapping_folder'],applied['mask_folder'])
+        self.run.setProperty('empty',self.name is None)
+        self.run.style().unpolish(self.run)
+        self.run.style().polish(self.run)
+        self.run.set_full_text(self.name or 'No slide collection')
+        kind = self.kind()
+        self.mark.setVisible(kind is not None)
+        if kind:
+            self.mark.setPixmap(ring_pixmap(kind,16,screen=self.screen()))
+        if lib.loading:
+            lines = ['Indexing the slide collection…']
+        elif self.name:
+            lines = ['Slide collection of this window']
+            for key,label in (('image_folder','PNG folder'),('list_file','WSI list'),
+                              ('mask_folder','Mask folder'),('mapping_folder','Mapping folder')):
+                if applied[key]:
+                    lines.append(f'{label}: {applied[key]}')
+            lines.append(lib.status())
+            if lib.pending_inputs():
+                lines.append('Changed inputs are not applied yet: click Reload Collection.')
+            if lib.disk_changes:
+                lines.append(lib.disk_text())
+        else:
+            lines = ['Select the slide sources, Mask Folder and Mapping Folder in the sidebar.']
+        self.setToolTip('\n'.join(lines))

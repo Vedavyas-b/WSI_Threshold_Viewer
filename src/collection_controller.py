@@ -20,6 +20,32 @@ def same_path(first,second):
     return first == second or bool(first and second) and path_identity(first) == path_identity(second)
 
 
+def collection_name(mapping_folder,mask_folder=''):
+    """The run that a collection's results belong to, or None.
+
+    Results are laid out as <run>\\<subset>\\mapping (for example
+    Merck_Coreset_Run_20x_224_40x_224\\Augmentation_WSIs\\mapping): the mapping
+    folder's parent's parent is the run. The subset and the mapping folder's own
+    name (mapping, mapping_500_580_blur_1.0, ...) are left out: the run tells
+    collections apart, and the viewer sets its own thresholds. Without a mapping
+    folder the mask folder is used the same way. Near a drive or share root, the
+    nearest name there is is used.
+    """
+    folder = mapping_folder or mask_folder
+    if not folder:
+        return None
+    text = str(folder).replace('\\','/')
+    names = [part for part in text.split('/') if part]
+    # A drive (Y:) or a server share (\\server\\share) is not a name.
+    if text.startswith('//'):
+        names = names[2:]
+    elif names and names[0].endswith(':'):
+        names = names[1:]
+    if not names:
+        return str(folder)
+    return names[-3] if len(names) >= 3 else names[0]
+
+
 class CollectionController(C.QObject):
     changed = C.Signal()         # the loaded collection, or its loading state, changed
     hints_changed = C.Signal()   # only the changed-input or changed-on-disk marks changed

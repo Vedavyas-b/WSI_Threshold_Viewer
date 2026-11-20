@@ -83,6 +83,8 @@ QWidget { color: #1d2939; font-family: "Segoe UI"; font-size: 13px; }
 QToolBar { background: #ffffff; border: none; border-bottom: 1px solid #e2e8f0; spacing: 4px; padding: 8px 12px; }
 QLabel#brand { font-size: 18px; font-weight: 600; color: #1d2939; padding-right: 12px; }
 QLabel#version { color: #64748b; font-size: 11px; padding: 2px 8px; background: #f1f5f9; border-radius: 8px; }
+QLabel#collectionRun { color: #334155; font-size: 13px; font-weight: 600; }
+QLabel#collectionRun[empty="true"] { color: #94a3b8; font-weight: 400; }
 QToolButton { outline: none; background: transparent; border: none; border-radius: 6px; padding: 6px 8px; }
 QToolButton[keyboardFocus="true"]:focus { border: 1px solid #0f7e87; }
 QToolButton:hover { background: #eef6f7; }

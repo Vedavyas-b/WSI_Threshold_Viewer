@@ -404,6 +404,7 @@ class KeyboardHelpDialog(PaintedTitleBar,W.QDialog):
                 ('Ctrl+S','Save visualization as PNG'),
                 ('Ctrl+E','Export this view as a .wsiview file'),
                 ('Ctrl+O','Open a shared view'),
+                ('Ctrl+Shift+N','New window, with its own slide collection'),
                 ('Ctrl+B','Show / hide sidebar'),
             ]),
             ('Image Navigation',[

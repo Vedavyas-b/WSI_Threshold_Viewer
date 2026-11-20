@@ -23,15 +23,30 @@ with **Edit Your Name…** in **About**.
 
 ## The window
 
-The top bar holds the slide search field, **Menu ▾** and **Help ▾**:
+The top bar holds the window's slide collection, the slide search field, **Menu ▾**
+and **Help ▾**:
 
 | Menu | Items |
 | --- | --- |
-| **Menu ▾** | **New WSI Tab** (Ctrl+T), **Open Saved View…** (Ctrl+O), **Export ▸** (**This View…** Ctrl+E, **All Tabs as CSV…**), **Save Visualization PNG…** (Ctrl+S) |
+| **Menu ▾** | **New WSI Tab** (Ctrl+T), **Open Saved View…** (Ctrl+O), **New Window** (Ctrl+Shift+N), **Export ▸** (**This View…** Ctrl+E, **All Tabs as CSV…**), **Save Visualization PNG…** (Ctrl+S) |
 | **Help ▾** | **Keyboard Help** (F1), **About** |
 
 A **+** at the end of the tab row also opens a new tab. Menu items that cannot
 be used yet are disabled; their shortcuts follow the same rules.
+
+The collection's name appears left of **Menu ▾**: the run folder, the mapping
+folder's parent's parent (for `…\Merck_Coreset_Run_20x_224_40x_224\Augmentation_WSIs\mapping`
+it reads **Merck_Coreset_Run_20x_224_40x_224**), with the same
+✓ / ⓘ / ⚠ mark as the sidebar. Long names are shortened in the middle, keeping
+their start and end. It only shows the collection; hover over it for the loaded
+folders. The window title starts with the same name. The version is in **About**.
+
+Each window has one slide collection, shared by its tabs. To work with another
+collection at the same time, open **Menu ▾ → New Window**: the new window has its
+own collection and tabs, and the taskbar and Alt+Tab show each window's
+collection name. A double-clicked `.wsiview` opens in the window used last. The
+app closes when its last window closes. Each window holds its own slides in
+memory, so several windows with large WSIs need more memory.
 
 The sidebar on the right shows, from the top: **Slide Library (Shared Across
 Tabs)**, **View**, **Current Slide Inputs** (with **Manual Inputs**), **Heatmap**
@@ -50,7 +65,8 @@ shows **No WSI Tabs Open** with how to open one.
   tooltip shows the full name.
 - Right-click a tab for **Copy WSI Name**, **Copy File Paths** (base image,
   tissue mask and mapping CSV), **Duplicate Tab**, **Close Tab** and **Close
-  Other Tabs**. Tabs that are still processing stay open and cannot be duplicated.
+  Other Tabs**. Tabs that are still processing stay open and cannot be duplicated;
+  a short notice says why. A finished duplicate shows **Tab duplicated: *name***.
 - **Duplicate Tab** opens an independent copy beside the chosen tab, keeping
   its loaded inputs, heatmap, thresholds, opacity, Compare settings, zoom/pan
   and sidebar state. You can replace any input or change settings in the copy
@@ -534,6 +550,7 @@ shortcuts.
 | Ctrl+S | Save the visualization as PNG |
 | Ctrl+E | Export this view as a `.wsiview` file |
 | Ctrl+O | Open a shared view |
+| Ctrl+Shift+N | New window, with its own slide collection |
 | Ctrl+B | Show / hide the sidebar |
 | F1 | Open Keyboard Help |
 

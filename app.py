@@ -18,7 +18,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from app_logging import NOTE, setup_logging
 from file_tasks import Job
 from collection_controller import CollectionController as LibraryController
-from collection_controls import CollectionControls
+from collection_controls import CollectionControls, CollectionLabel
 from slide_picker import PaneSlideCard
 from library_search import SearchBox
 from slide_library import path_identity
@@ -43,12 +43,20 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.4.4-dev.5'
+APP_VERSION = '1.4.4-dev.6'
 APP_AUTHOR = 'Vedavyas'
-# Development versions show their version beside the title.
+# Development versions log separately and offer the preview tools.
 IS_DEV_BUILD = '-dev' in APP_VERSION
 KEYBOARD_STEP = 1
 DEFAULT_WINDOW_SIZE = (1400,940)
+# The open windows, the one used last at the end. Each has its own collection.
+WINDOWS = []
+
+
+def target_window():
+    """The window to open files handed over by another launch in: the one used last."""
+    shown = [window for window in WINDOWS if window.isVisible()]
+    return (shown or WINDOWS)[-1] if WINDOWS else None
 
 
 def is_dev_preview():
@@ -98,6 +106,8 @@ def show_preview_window(window,geometry=None):
 class Window(PaintedTitleBar,W.QMainWindow):
     def __init__(self):
         super().__init__()
+        WINDOWS.append(self)
+        self.destroyed.connect(lambda *args,window=self:WINDOWS.remove(window) if window in WINDOWS else None)
         self.analysis_pool = C.QThreadPool(self)
         self.analysis_pool.setMaxThreadCount(1)
         self.library = LibraryController(self)
@@ -138,14 +148,13 @@ class Window(PaintedTitleBar,W.QMainWindow):
         brand = W.QLabel(APP_NAME)
         brand.setObjectName('brand')
         bar.addWidget(brand)
-        if IS_DEV_BUILD:
-            # Only development builds show the version beside the title.
-            version = W.QLabel('v' + APP_VERSION)
-            version.setObjectName('version')
-            bar.addWidget(version)
-        stretch = W.QWidget()
-        stretch.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Preferred)
-        bar.addWidget(stretch)
+        # The window's slide collection fills the space up to Menu (only shown, not
+        # clickable). The version is in About.
+        self.collection_label = CollectionLabel(self.library)
+        bar.addWidget(self.collection_label)
+        self.library.changed.connect(self.update_window_title)
+        self.library.hints_changed.connect(self.update_window_title)
+        self.update_window_title()
         commands = W.QWidget()
         commands.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Fixed)
         command_layout = W.QHBoxLayout(commands)
@@ -225,6 +234,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
         self.main_menu.setObjectName('mainMenu')
         self.new_tab_action = self.menu_action(self.main_menu,'New WSI Tab',self.add,'Ctrl+T')
         self.open_view_action = self.menu_action(self.main_menu,'Open Saved View…',self.open_view_dialog,'Ctrl+O')
+        self.new_window_action = self.menu_action(self.main_menu,'New Window',self.new_window,'Ctrl+Shift+N')
         self.main_menu.addSeparator()
         self.export_menu = self.styled_menu(parent=self.main_menu)
         self.export_menu.setObjectName('exportMenu')
@@ -329,7 +339,13 @@ class Window(PaintedTitleBar,W.QMainWindow):
     def duplicate_tab(self,index):
         """Copy the chosen tab beside itself without reopening or rebuilding its inputs."""
         source = self.tabs.widget(index)
-        if source is None or source.busy or source.importing or source.sidebar_transition:
+        if source is None or source.sidebar_transition:
+            return None   # the sidebar is sliding for a moment; nothing to explain
+        if source.busy or source.importing:
+            # Say why instead of doing nothing.
+            self.copy_notice.notify('Wait for the shared view to open before duplicating the tab'
+                                    if source.importing else
+                                    'Wait for the slide to finish loading before duplicating the tab',4000)
             return None
         tab = WsiTab(self)
         position = self.tabs.insertTab(index+1,tab,'New WSI')
@@ -337,7 +353,39 @@ class Window(PaintedTitleBar,W.QMainWindow):
         tab.copy_from(source)
         self.tabs.setCurrentWidget(tab)
         tab.active_view.setFocus(C.Qt.OtherFocusReason)
+        name = source.wsi_name()
+        # As long as the Save Visualization notice.
+        self.copy_notice.notify(f'Tab duplicated: {name}' if name else 'Tab duplicated',5000)
         return tab
+
+    def update_window_title(self):
+        """The collection's name first, so windows are told apart in the taskbar and Alt+Tab."""
+        name = self.collection_label.title()
+        self.setWindowTitle(f'{name} — {APP_NAME}' if name else APP_NAME)
+
+    def new_window(self):
+        """Another window with its own slide collection and tabs, beside this one."""
+        window = Window()
+        # Closing it frees it; the app ends when the last window closes.
+        window.setAttribute(C.Qt.WA_DeleteOnClose)
+        offset = C.QPoint(32,32)
+        screen = self.screen().availableGeometry() if self.screen() else None
+        position = self.pos()+offset
+        if screen is not None and not screen.contains(C.QRect(position,window.size()).center()):
+            position = screen.topLeft()+offset
+        window.move(position)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+        return window
+
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type() == C.QEvent.ActivationChange and self.isActiveWindow():
+            # Files opened from Explorer go to the window used last.
+            if self in WINDOWS:
+                WINDOWS.remove(self)
+            WINDOWS.append(self)
 
     def empty_workspace(self):
         """Shown in the middle of the workspace when every tab is closed: ways to
@@ -981,10 +1029,11 @@ if __name__=='__main__':
     app.setWindowIcon(G.QIcon(str(resource_path('assets/app_icon.png'))))
     app.setStyle('Fusion')
     window=Window()
-    instance = SingleInstance(channel,window)
+    # Owned by the app, not a window: any window may be closed while others stay open.
+    instance = SingleInstance(channel,app)
     if not instance.listen():
         LOG.log(NOTE,'Another window is still closing; files opened meanwhile start a new window')
-    instance.files_received.connect(window.receive_files)
+    instance.files_received.connect(lambda paths:target_window().receive_files(paths) if target_window() else None)
     show_preview_window(window,preview_options.preview_geometry)
     if files:
         C.QTimer.singleShot(0,lambda:window.open_views(files))
