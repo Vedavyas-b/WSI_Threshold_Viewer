@@ -612,6 +612,14 @@ def scroll_container(widget,event):
     event.accept()
 
 
+def leave_field(field,target):
+    """Move focus out of field: to target (the image) when it can take it, else nowhere."""
+    if target is not None and target.isVisible() and target.isEnabled():
+        target.setFocus(C.Qt.OtherFocusReason)
+    if field.hasFocus():
+        field.clearFocus()
+
+
 class NumberField(W.QDoubleSpinBox):
     def __init__(self):
         super().__init__()
@@ -620,6 +628,12 @@ class NumberField(W.QDoubleSpinBox):
         self.focus_after_enter = None
 
     def keyPressEvent(self,event):
+        if event.key() == C.Qt.Key_Escape:
+            # Esc drops what was typed and leaves the field (to the image, like Enter).
+            self.lineEdit().setText(self.prefix()+self.textFromValue(self.value())+self.suffix())
+            leave_field(self,self.focus_after_enter)
+            event.accept()
+            return
         super().keyPressEvent(event)
         if event.key() in (C.Qt.Key_Return,C.Qt.Key_Enter) and self.focus_after_enter is not None:
             # Enter already committed the value; focus loss must not apply it twice.
@@ -1068,6 +1082,12 @@ class ThresholdField(W.QLineEdit):
             self.committed.emit()
 
     def keyPressEvent(self,event):
+        if event.key() == C.Qt.Key_Escape:
+            # Esc drops what was typed and leaves the field (to the image, like Enter).
+            self.setText('' if self.current is None else f'{self.current:g}')
+            leave_field(self,self.focus_after_enter)
+            event.accept()
+            return
         super().keyPressEvent(event)
         if event.key() in (C.Qt.Key_Return,C.Qt.Key_Enter):
             self.commit(force=True)
