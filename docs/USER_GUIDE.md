@@ -410,12 +410,20 @@ slide is independent: changing either tab does not change the other.
 
 ## Results
 
-The **Results** panel shows a small table headed by the WSI name, with its
-**Anomaly** percentage (to two decimals, for example 33.41%) and **Patches**, the
-non-overlapping patch count. In Compare there is one column per image.
+The **Results** panel starts with the WSI name, in full across the panel (a long
+name wraps onto a second line). Below it, a small table shows the **Anomaly %**
+(to two decimals, for example 33.41%), **Anomaly score** (to four decimals, for
+example 0.0511) and **Non-overlapping patches**, the non-overlapping patch count.
+In Compare the panel names both images, as **Left:** and **Right:**, and the
+table has a Left and a Right column.
 
-- The anomaly percentage counts label-0 patches whose normalized score is above
-  the fixed cutoff of 0.25. It is a patch count, not a pixel area.
+- Each label-0 patch gets a normalized score: 0 at or below the lower threshold,
+  1 at or above the upper one, and in proportion between them.
+- The anomaly percentage counts label-0 patches whose score is above the fixed
+  cutoff of 0.25. It is a patch count, not a pixel area.
+- The anomaly score is the mean score of all label-0 patches, from 0 to 1.
+- Both use the same patches and thresholds, so they match the analysis pipeline's
+  `pct_OOD` and `score_OOD` for the same thresholds.
 - Non-overlapping patches are distinct CSV coordinates on a fixed
   224-pixel-spaced subgrid (every second row and column, starting at `1_1`). See
   the [Developer Guide](DEVELOPER_GUIDE.md#results) for the exact rules.
@@ -448,7 +456,8 @@ image's files) and confirms when it is done.
 - The suggested CSV filename is `WSI_Results_YourName_YYYY-MM-DD.csv`; you can
   change it in the save dialog. Unsupported filename characters are replaced.
 - Each CSV row records the thresholds and opacity the shown heatmap was made with,
-  and its results at those settings (`anomaly_percent`, `nonoverlapping_patches`).
+  and its results at those settings (`anomaly_percent`, `anomaly_score`,
+  `nonoverlapping_patches`). Shared views record the same results.
   A threshold typed just before exporting, or one that cannot be used (such as an
   upper threshold below the lower one), is not recorded until its heatmap has
   rendered; the confirmation says when that happened.

@@ -138,7 +138,7 @@ state with `WsiTab.view_state()` and adds the file entries in the background.
 | `analysis` | Patch size, stride, magnifications and anomaly cutoff; must match the app's |
 | `display` | `opacity` (0 to 1), `show_overlay` |
 | `comparison` | `link_zoom_and_pan`, `same_thresholds` (Compare only) |
-| `panes` | One per image: `side`, `files`, `thresholds`, `view` (`fit`, `zoom_percent`, `center` as image fractions), `results` (`anomaly_percent`, `nonoverlapping_patches`), optional `show_overlay` and, for generated masks, `mask_provenance` |
+| `panes` | One per image: `side`, `files`, `thresholds`, `view` (`fit`, `zoom_percent`, `center` as image fractions), `results` (`anomaly_percent`, `anomaly_score` from 1.5.1, `nonoverlapping_patches`), optional `show_overlay` and, for generated masks, `mask_provenance` |
 
 Each of `base`, `mask` and `mapping_csv` in `files` records `share`
 (`\\server\share`), `path` (inside the share, `/`-separated), `as_saved`, `size`

@@ -17,6 +17,12 @@ def anomaly_percentage(distances,labels,lower,upper):
     return 100*np.mean(scores(valid,lower,upper)>ANOMALY_CUTOFF) if len(valid) else None
 
 
+def anomaly_score(distances,labels,lower,upper):
+    """The mean score (0 to 1) of the label-0 patches, or None without any."""
+    valid = distances[labels==0]
+    return float(np.mean(scores(valid,lower,upper))) if len(valid) else None
+
+
 def threshold_label(settings):
     """The thresholds as named in saved files, e.g. LT500_UT580, or
     A_LT500_UT580_B_LT510_UT590 for a comparison. Identical settings are named
@@ -45,11 +51,13 @@ def unique_path(path):
     return candidate
 
 
-def settings_row(paths,setting,lower,upper,opacity,anomaly=None,patches=None,exported_by='',exported_at='',mask_provenance=None):
+def settings_row(paths,setting,lower,upper,opacity,anomaly=None,patches=None,exported_by='',exported_at='',
+                 mask_provenance=None,score=None):
     """One row of the settings CSV: a WSI's inputs, one threshold setting, its results
-    (anomaly percentage and non-overlapping patches) and who exported it when."""
+    (anomaly percentage, anomaly score and non-overlapping patches) and who exported it when."""
     return dict(base=paths['base'],mask=paths.get('mask',''),mapping=paths['csv'],setting=setting,
                 LT=lower,UT=upper,anomaly_percent='' if anomaly is None else round(float(anomaly),4),
+                anomaly_score='' if score is None else round(float(score),4),
                 nonoverlapping_patches='' if patches is None else patches,
                 cutoff=ANOMALY_CUTOFF,opacity=opacity,**MAPPING_PARAMETERS,
                 exported_by=exported_by,exported_at=exported_at,

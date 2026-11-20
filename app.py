@@ -43,7 +43,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.5.1-dev.1'
+APP_VERSION = '1.5.1-dev.2'
 APP_AUTHOR = 'Vedavyas'
 # Development versions log separately and offer the preview tools.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -636,7 +636,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         # and its results at those settings.
         rows = [settings_row(paths,name,lower,upper,opacity,
                              tab.anomaly_percentage(lower,upper,slide) if slide.distances is not None else None,
-                             slide.nonoverlapping_patches,user,stamp,mask_provenance=slide.mask_provenance)
+                             slide.nonoverlapping_patches,user,stamp,mask_provenance=slide.mask_provenance,
+                             score=tab.anomaly_score(lower,upper,slide) if slide.distances is not None else None)
                 for tab in tabs for name,paths,lower,upper,opacity,slide in tab.heatmap_settings()]
         updating = any(not tab.heatmap_up_to_date() for tab in tabs)
         suggested = f'WSI_Results_{filename_part(user)}_{datetime.now():%Y-%m-%d}.csv'
@@ -808,6 +809,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
             line = f'LT {thresholds["lower"]:g} · UT {thresholds["upper"]:g}'
             if isinstance(results.get('anomaly_percent'),(int,float)):
                 line += f' · anomaly {results["anomaly_percent"]:.2f}%'
+            if isinstance(results.get('anomaly_score'),(int,float)):
+                line += f' · score {results["anomaly_score"]:.4f}'
             lines.append('')
             lines.append(f'{pane["side"].capitalize()}: {name}' if compare else name)
             lines.append(line)

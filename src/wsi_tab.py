@@ -25,7 +25,7 @@ from engine import blend, coarse_inputs, reconstruct, render_layer
 from file_tasks import Job, plain_message
 from collection_controls import CollectionControls as LibraryControls
 from slide_picker import PanePlaceholder
-from heatmap_export import anomaly_percentage, save_visualization, threshold_label, unique_path
+from heatmap_export import anomaly_percentage, anomaly_score, save_visualization, threshold_label, unique_path
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
 from native_controls import AdvancedInputs, ZoomField, OpacitySlider, PercentField, ResetButton, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
@@ -1730,6 +1730,7 @@ class WsiTab(W.QWidget):
             slide = self.slides[pane]
             lower,upper = (field.value() for field in self.threshold_fields(pane))
             percent = self.anomaly_percentage(lower,upper,slide)
+            score = self.anomaly_score(lower,upper,slide)
             panes.append({'side':PANE_NAMES[pane],'paths':dict(slide.paths),
                           'mask_provenance':deepcopy(slide.mask_provenance),
                           '_mask_pixels':slide.mask if slide.mask_provenance is not None else None,
@@ -1737,6 +1738,7 @@ class WsiTab(W.QWidget):
                           'view':self.navigation(self.view if pane == 0 else self.view_b),
                           'show_overlay':self.pane_overlays[pane],
                           'results':{'anomaly_percent':None if percent is None else round(float(percent),4),
+                                     'anomaly_score':None if score is None else round(float(score),4),
                                      'nonoverlapping_patches':int(slide.nonoverlapping_patches)}})
         state = {'mode':'compare' if compare else 'single',
                  'active_pane':'right' if compare and self.active_view is self.view_b else 'left',
@@ -2706,6 +2708,13 @@ class WsiTab(W.QWidget):
                  pane=changed_panes[0] if len(changed_panes) == 1 and self.comparing() else None)
 
     def anomaly_percentage(self,lower,upper,slide=None):
+        return self.cached_result('percentage',lower,upper,slide)
+
+    def anomaly_score(self,lower,upper,slide=None):
+        return self.cached_result('score',lower,upper,slide)
+
+    def cached_result(self,kind,lower,upper,slide=None):
+        """The anomaly percentage or score of slide at these thresholds."""
         slide = slide or self.slides[0]
         # Cached per threshold pair for the arrays it was computed from. The cache keeps
         # those arrays and starts over when a rebuild replaces them: comparing memory
@@ -2714,12 +2723,14 @@ class WsiTab(W.QWidget):
         if cached is None or cached[0] is not slide.distances or cached[1] is not slide.labels:
             cached = slide.percentage_cache = (slide.distances,slide.labels,{})
         results = cached[2]
-        if (lower,upper) not in results:
-            # Enough for both Compare settings, without growing with every edit.
-            if len(results) >= 4:
+        if (kind,lower,upper) not in results:
+            # Enough for both kinds at both Compare settings, without growing with every edit.
+            if len(results) >= 8:
                 results.clear()
-            results[lower,upper] = anomaly_percentage(slide.distances,slide.labels,lower,upper)
-        return results[lower,upper]
+            # Looked up at call time, so tests can replace the module functions.
+            function = anomaly_percentage if kind == 'percentage' else anomaly_score
+            results[kind,lower,upper] = function(slide.distances,slide.labels,lower,upper)
+        return results[kind,lower,upper]
 
     def results_tooltip(self):
         lines = ['224 x 224 patches from a fixed non-overlapping CSV subgrid (every second row and column, starting at 1_1).']
@@ -2728,38 +2739,56 @@ class WsiTab(W.QWidget):
                 continue
             side = f'{PANE_NAMES[pane].capitalize()}: ' if self.comparing() and self.right_is_other_wsi() else ''
             lines.append(f'{side}{len(slide.distances):,} total CSV patches; {slide.skipped:,} border patches skipped.')
-        lines.append('Anomaly percentage uses all label-0 CSV patches for each setting.')
+        lines.append('Anomaly percentage and anomaly score use all label-0 CSV patches for each setting. '
+                     'A patch scores 0 at the lower threshold and 1 at the upper one; '
+                     'the percentage counts patches scoring above 0.25, and the score is their mean.')
         return '\n'.join(lines)
 
     def update_results(self):
-        """A table with a column per shown image: its WSI name, anomaly percentage and patch count."""
-        def percentage(pane):
+        """The shown WSI names at full width, then a table with a column per shown image:
+        its anomaly percentage and score, and non-overlapping patch count."""
+        def result(pane,method,text):
             slide = self.slides[pane]
             if slide.distances is None:
                 return 'N/A'
             lower,upper = (field.value() for field in self.threshold_fields(pane))
             if lower is None or upper is None or upper < lower:
                 return '—'
-            value = self.anomaly_percentage(lower,upper,slide)
-            return f'{value:.2f}%' if value is not None else 'N/A'
+            value = method(lower,upper,slide)
+            return text(value) if value is not None else 'N/A'
+        def percentage(pane):
+            return result(pane,self.anomaly_percentage,lambda value:f'{value:.2f}%')
+        def score(pane):
+            return result(pane,self.anomaly_score,lambda value:f'{value:.4f}')
         panes = (0,1) if self.comparing() and self.slides[1] is not None else (0,)
-        metrics = self.status.fontMetrics()
         columns = []
+        compare = len(panes) == 2
+        names = []
         for pane in panes:
             slide = self.slides[pane]
             ready = self.overlay_composite is not None if pane == 0 else self.overlay_b is not None
-            fallback = PANE_NAMES[pane].capitalize() if len(panes) == 2 else 'WSI'
-            name = metrics.elidedText(slide.name() or fallback,C.Qt.ElideMiddle,76 if len(panes) == 2 else 160)
-            columns.append((name,percentage(pane) if ready else '—',
-                            f'{slide.nonoverlapping_patches:,}' if ready else '—'))
-        def row(label,values,weight=400):
-            cells = ''.join(f'<td align="right" style="font-weight:{weight}; padding-left:10px">{escape(value)}</td>'
-                            for value in values)
+            names.append(slide.name() or ('—' if compare else 'WSI'))
+            columns.append((PANE_NAMES[pane].capitalize(),percentage(pane) if ready else '—',
+                            score(pane) if ready else '—',f'{slide.nonoverlapping_patches:,}' if ready else '—'))
+        def row(label,index,weight=400):
+            cells = ''.join(f'<td align="right" style="font-weight:{weight}; padding-left:10px">'
+                            f'{escape(column[index])}</td>' for column in columns)
             return f'<tr><td style="color:#64748b">{label}</td>{cells}</tr>'
-        html = ('<table width="100%" cellspacing="0" cellpadding="2">'
-                + row('',[name for name,_,_ in columns],600)
-                + row('Anomaly',[value for _,value,_ in columns])
-                + row('Patches',[value for _,_,value in columns])
+        # The WSI names get the panel's full width, above the numbers, so long names
+        # wrap instead of being cut short. In Compare they are named Left and Right,
+        # and the table's columns are headed the same way.
+        if compare:
+            heading = '<br>'.join(f'<span style="color:#64748b">{column[0]}:</span> '
+                                  f'<span style="font-weight:600">{escape(name)}</span>'
+                                  for column,name in zip(columns,names))
+        else:
+            heading = f'<span style="font-weight:600">{escape(names[0])}</span>'
+        html = (f'<p style="margin:0 0 6px 0">{heading}</p>'
+                '<table width="100%" cellspacing="0" cellpadding="2">'
+                + (row('',0,600) if compare else '')
+                + row('Anomaly %',1)
+                + row('Anomaly score',2)
+                + row('Non-overlapping patches',3)
                 + '</table>')
         problem = self.threshold_problem()
         if problem:
