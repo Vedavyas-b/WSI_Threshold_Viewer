@@ -1,8 +1,8 @@
 """The slide image view: base image and heatmap layers, zoom, fit, pan and the notice card."""
-import time
 import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from uuid import uuid4
+from native_controls import touchpad_scroll
 from workspace_loading import WorkspaceLoading
 
 # A heatmap appearing fades in a little longer than the loading veil fades out,
@@ -17,9 +17,7 @@ class SlideView(W.QGraphicsView):
     zoom_changed = C.Signal(float)
     navigation_changed = C.Signal()
     activated = C.Signal()
-    # A wheel step shortly after a touchpad step still counts as touchpad, so a
-    # fast two-finger flick that happens to send a whole notch keeps panning.
-    TOUCHPAD_MEMORY = .3   # seconds
+    # When the last touchpad step came (native_controls.touchpad_scroll).
     last_touchpad_scroll = float('-inf')
 
     def __init__(self):
@@ -577,15 +575,7 @@ class SlideView(W.QGraphicsView):
         """Whether a wheel event comes from a touchpad rather than a mouse wheel.
         Windows reports both as wheel events: a mouse wheel moves in whole
         120-unit notches, while touchpads send small or pixel-precise steps."""
-        device = event.device()
-        angle = event.angleDelta()
-        touchpad = ((device is not None and device.type() == G.QInputDevice.DeviceType.TouchPad)
-                    or not event.pixelDelta().isNull() or event.phase() != C.Qt.NoScrollPhase
-                    or angle.x() != 0 or angle.y() % 120 != 0)
-        now = time.monotonic()
-        if touchpad:
-            self.last_touchpad_scroll = now
-        return touchpad or now-self.last_touchpad_scroll < self.TOUCHPAD_MEMORY
+        return touchpad_scroll(event,self)
 
     def wheelEvent(self,event):
         """Mouse wheel zooms; touchpad scrolling pans and zooms with Ctrl.

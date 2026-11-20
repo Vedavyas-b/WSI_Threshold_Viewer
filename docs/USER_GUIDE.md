@@ -263,6 +263,10 @@ show the same value. Opacity changes show at once, while you drag, because the
 heatmap is drawn as a layer over the image: changing opacity never renders the
 heatmap again. In Compare it applies to both images.
 
+A mouse wheel over the opacity slider moves it by 5% per notch. Scrolling with a
+touchpad over it scrolls the sidebar instead, so passing over it never changes
+the opacity.
+
 When a heatmap appears where none was shown (the first one after you enter the
 thresholds, or the first after fixing invalid thresholds), the card over the
 image says **Updating Heatmap** until the heatmap is ready; then the card fades

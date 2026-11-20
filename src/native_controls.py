@@ -1,5 +1,26 @@
 """Small reusable widgets: the toggle switch, number and threshold fields, and the bottom notice."""
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+import time
+
+# A wheel step shortly after a touchpad step still counts as touchpad, so a
+# fast two-finger flick that happens to send a whole notch is treated the same.
+TOUCHPAD_MEMORY = .3   # seconds
+
+
+def touchpad_scroll(event,owner):
+    """Whether a wheel event comes from a touchpad rather than a mouse wheel.
+    Windows reports both as wheel events: a mouse wheel moves in whole 120-unit
+    notches, while touchpads send small or pixel-precise steps. owner remembers
+    when its last touchpad step came (last_touchpad_scroll)."""
+    device = event.device()
+    angle = event.angleDelta()
+    touchpad = ((device is not None and device.type() == G.QInputDevice.DeviceType.TouchPad)
+                or not event.pixelDelta().isNull() or event.phase() != C.Qt.NoScrollPhase
+                or angle.x() != 0 or angle.y() % 120 != 0)
+    now = time.monotonic()
+    if touchpad:
+        owner.last_touchpad_scroll = now
+    return touchpad or now-getattr(owner,'last_touchpad_scroll',float('-inf')) < TOUCHPAD_MEMORY
 
 
 class MenuClosingFade(W.QWidget):
@@ -659,6 +680,19 @@ class OpacitySlider(W.QSlider):
                                                                round(x),span,option.upsideDown))
         # Qt then starts the drag from the handle, which is now under the pointer.
         super().mousePressEvent(event)
+
+    WHEEL_STEP = 5   # percent per mouse wheel notch
+
+    def wheelEvent(self,event):
+        # A touchpad scrolls the sidebar instead: two-finger scrolling past the
+        # slider must not change the opacity. A mouse wheel still adjusts it.
+        if touchpad_scroll(event,self):
+            event.ignore()
+            return
+        notches = event.angleDelta().y()/120
+        if notches:
+            self.setValue(self.value()+round(notches*self.WHEEL_STEP))
+        event.accept()
 
 
 class DisclosureButton(W.QToolButton):
