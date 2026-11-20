@@ -4,22 +4,26 @@
 
 ## Current supplied-mask release
 
-Stable **1.4.3** is on `main` (tag `v1.4.3`), merged from `dev`. The mouse
-wheel now zooms the slide, while touchpad scrolling pans and Ctrl+touchpad
-scroll zooms. 1.4.2 added one threshold naming rule for PNGs and shared views,
-white title bars on Windows 11 and an animated Select Slide Sources dropdown.
+Stable **1.5.0** is on `main` (tag `v1.5.0`), merged from `dev`. The slide
+collection stays as loaded until Reload Collection, with marks for changed
+inputs and files changed on disk, and the toolbar names it by its run folder.
+Overlay opacity is instant, as a percentage with a slider, and one slider holds
+both thresholds with a live preview while dragging. Heatmaps fade in and
+recolour smoothly. Menu > New Window opens a window with its own collection,
+opened shared views can be reset, and an empty window offers the collection
+setup. 1.4.3 made the mouse wheel zoom the slide and touchpad scrolling pan.
 The stable installer is built directly from `main` with **build_windows.bat**
 (see [Build](#build)).
 
 The stable installer is named
-`WSI_Anomaly_Heatmap_Visualizer_Setup_1.4.3.exe`. The script checks dependency
+`WSI_Anomaly_Heatmap_Visualizer_Setup_1.5.0.exe`. The script checks dependency
 imports, frozen modules, OpenSlide files, version metadata and artifact hashes,
 then writes a unique report under `build`. Source selection is session-only;
 final supplied masks are required for both PNG and WSI sources.
 
 Local analysis PNG/TXT files are excluded by the explicit packaging inputs.
 Installer AppId and user settings location remain unchanged. Install the stable
-build, confirm About shows **1.4.3**, and perform installation/upgrade smoke
+build, confirm About shows **1.5.0**, and perform installation/upgrade smoke
 checks. Nothing is published by these scripts.
 
 ## Packaging model

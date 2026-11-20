@@ -23,15 +23,30 @@ with **Edit Your Name…** in **About**.
 
 ## The window
 
-The top bar holds the slide search field, **Menu ▾** and **Help ▾**:
+The top bar holds the window's slide collection, the slide search field, **Menu ▾**
+and **Help ▾**:
 
 | Menu | Items |
 | --- | --- |
-| **Menu ▾** | **New WSI Tab** (Ctrl+T), **Open Saved View…** (Ctrl+O), **Export ▸** (**This View…** Ctrl+E, **All Tabs as CSV…**), **Save Visualization PNG…** (Ctrl+S) |
+| **Menu ▾** | **New WSI Tab** (Ctrl+T), **Open Saved View…** (Ctrl+O), **New Window** (Ctrl+Shift+N), **Export ▸** (**This View…** Ctrl+E, **All Tabs as CSV…**), **Save Visualization PNG…** (Ctrl+S) |
 | **Help ▾** | **Keyboard Help** (F1), **About** |
 
 A **+** at the end of the tab row also opens a new tab. Menu items that cannot
 be used yet are disabled; their shortcuts follow the same rules.
+
+The collection's name appears left of **Menu ▾**: the run folder, the mapping
+folder's parent's parent (for `…\Merck_Coreset_Run_20x_224_40x_224\Augmentation_WSIs\mapping`
+it reads **Merck_Coreset_Run_20x_224_40x_224**), with the same
+✓ / ⓘ / ⚠ mark as the sidebar. Long names are shortened in the middle, keeping
+their start and end. It only shows the collection; hover over it for the loaded
+folders. The window title starts with the same name. The version is in **About**.
+
+Each window has one slide collection, shared by its tabs. To work with another
+collection at the same time, open **Menu ▾ → New Window**: the new window has its
+own collection and tabs, and the taskbar and Alt+Tab show each window's
+collection name. A double-clicked `.wsiview` opens in the window used last. The
+app closes when its last window closes. Each window holds its own slides in
+memory, so several windows with large WSIs need more memory.
 
 The sidebar on the right shows, from the top: **Slide Library (Shared Across
 Tabs)**, **View**, **Current Slide Inputs** (with **Manual Inputs**), **Heatmap**
@@ -50,7 +65,8 @@ shows **No WSI Tabs Open** with how to open one.
   tooltip shows the full name.
 - Right-click a tab for **Copy WSI Name**, **Copy File Paths** (base image,
   tissue mask and mapping CSV), **Duplicate Tab**, **Close Tab** and **Close
-  Other Tabs**. Tabs that are still processing stay open and cannot be duplicated.
+  Other Tabs**. Tabs that are still processing stay open and cannot be duplicated;
+  a short notice says why. A finished duplicate shows **Tab duplicated: *name***.
 - **Duplicate Tab** opens an independent copy beside the chosen tab, keeping
   its loaded inputs, heatmap, thresholds, opacity, Compare settings, zoom/pan
   and sidebar state. You can replace any input or change settings in the copy
@@ -83,8 +99,43 @@ ignore masks are not automatically subtracted.
 Search enables after all selections are indexed. The status reports how many
 views are ready, for example **34/36 views ready to open**. **View Issues**
 shows affected slides; ready slides remain usable. Reload Collection refreshes
-filenames and image headers without decoding full images or opening WSIs.
-Setup is session-only and never changes already loaded slides.
+filenames and image headers without decoding full images or opening WSIs; a
+short notice confirms when it finishes, with the number of views ready.
+Setup is session-only.
+
+### Changes and Reload Collection
+
+While you are still setting up, each selection loads at once. Once the collection
+is complete, it stays as loaded until you click **Reload Collection**:
+
+- **ⓘ on a folder or source button**: you chose a different folder or list, but it
+  is not applied yet. Search and the open views keep using the loaded collection.
+  Hover over it to see the new and the loaded paths. **Remove PNG Folder** and
+  **Remove WSI List** in the source menu apply at once, without Reload.
+- **⚠ (amber triangle) on Reload Collection**: files were added, removed or updated in
+  the loaded folders or WSI list since they were loaded. Hover over it to see how
+  many, then reload to use them. The app checks when you switch back to it and
+  every five minutes; it compares file names, sizes and times (and the WSI list's
+  contents, so an edit that is undone no longer counts).
+- **ⓘ on Reload Collection**: this tab's view uses an older mask or mapping CSV
+  than the collection, for example after a reload in another tab. Each view
+  remembers the contents of its mask and CSV, so if a changed file is put back
+  as it was, the ⓘ clears in every tab that still shows the original.
+
+Reload Collection updates the view of the tab where you click it: a changed
+mask or mapping CSV is swapped in and the distance map rebuilt, keeping the
+image, thresholds and zoom (no WSI is read again). Other tabs keep their views
+unchanged, with the ⓘ, so you can compare the old and new results side by side;
+click Reload Collection in such a tab to update it too. A slide that the reloaded
+collection can no longer open (for example, its CSV is missing in the new mapping
+folder) keeps its current files, and the notice says so.
+
+When every tab is closed, the screen shows the same collection buttons, with
+**New WSI Tab** and **Open Saved View…**. The collection stays loaded, and the top
+search still opens a slide in a new tab. With no views open there is nothing to
+keep as it was, so there is no Reload Collection: a folder or list you choose
+there applies at once, and files changed on disk are picked up by themselves.
+Changes still waiting for Reload are also applied when the last tab closes.
 
 ### Search and opening
 
@@ -139,8 +190,7 @@ covers only that side.
 **Cancel Loading** on the card stops after the current operation; it cannot
 interrupt a native read midway. A failed or cancelled load keeps any inputs that
 were already there, and **Retry WSI Loading** in the sidebar repeats the same
-request. Routine threshold and opacity updates refresh the heatmap without the
-card.
+request. Routine threshold updates refresh the heatmap without the card.
 
 ## Manual Inputs
 
@@ -171,8 +221,8 @@ zoom relative to the analysis image, not microscope magnification.
 
 Anomaly colours are a separate transparent layer above the WSI detail. They keep
 the analysis resolution: zooming does not create finer anomaly predictions.
-Reduce opacity or switch off **Show Overlay** to inspect tissue clearly; opacity 1
-covers masked tissue with opaque anomaly colours. Scores and patch counts do not
+Reduce opacity or switch off **Show Overlay** to inspect tissue clearly; opacity
+100% covers masked tissue with opaque anomaly colours. Scores and patch counts do not
 change. The slide reader's colours can differ slightly from an IFR PNG.
 
 Both panes share a 128 MiB cache of decoded regions. Each pane shows at most 64
@@ -206,11 +256,41 @@ Thresholds Entered** card over the slide explains the next step.
 Changing thresholds recolours the cached map without rerunning inference. Equal
 thresholds give a binary cutoff.
 
-**Overlay Opacity** is applied when you press Enter or leave the field, not on
-each keystroke. **Show Overlay (H)** switches immediately between the cached base
-and heatmap images, without another render. Threshold and opacity changes
-refresh the cached heatmap in the background, even while the overlay is hidden;
-a newly requested heatmap must finish rendering before it can be shown.
+Under the two threshold fields, one slider holds both thresholds: drag either
+handle, or click the track to move the nearer handle there. The handles cannot
+cross, so the thresholds stay valid. While you drag, the fields and the anomaly
+percentage follow, and a quick, coarser heatmap follows the handle; the sharp
+heatmap renders when you let go. The track spans the slide's usual distances
+(its 1st to 99th percentile), widened to include thresholds you type outside it.
+The slider adjusts thresholds; it does not start them. Until both thresholds are
+entered (and the upper is at least the lower), it is greyed out and does nothing.
+Type exact values in the fields as before (Enter applies them); the slider always
+shows the fields' values. In Compare each side has its
+own slider, and **Same Thresholds for Both** uses the left one for both.
+
+**Overlay Opacity** is a percentage from 0% to 100%. Type a number (without the %)
+and press Enter or leave the field; the % appears once it is applied. Or drag the
+slider under it, or click anywhere on its track: the field and the slider always
+show the same value. Opacity changes show at once, while you drag, because the
+heatmap is drawn as a layer over the image: changing opacity never renders the
+heatmap again. In Compare it applies to both images.
+
+A mouse wheel over a slider moves it: 5% of opacity per notch, or about 1% of the
+threshold track for the handle nearer the pointer. Scrolling with a touchpad over
+a slider scrolls the sidebar instead, so passing over it never changes a value.
+
+When a heatmap appears where none was shown (the first one after you enter the
+thresholds, or the first after fixing invalid thresholds), the card over the
+image says **Updating Heatmap** until the heatmap is ready; then the card fades
+out while the heatmap fades in, at the same time, like a newly loaded slide.
+Invalid thresholds work the other way round: the warning card and its shade fade
+in while the heatmap fades out. Other threshold changes recolour the shown
+heatmap with a brief cross-fade (about a tenth of a second) instead of a jump.
+
+**Show Overlay (H)** switches the heatmap layer on and off immediately, without
+another render. Threshold changes refresh the cached heatmap in the background,
+even while the overlay is hidden; a newly requested heatmap must finish
+rendering before it can be shown.
 
 Controls are available only when they can be used:
 
@@ -417,6 +497,12 @@ double-clicked file opens there.
   means **Modified**: settings or inputs differ from the imported or last exported
   view. Returning all settings to that state removes the M. Zoom and pan alone
   are browsing and do not mark it modified.
+- **↺ Reset**, at the right of the **Heatmap** heading, appears only in a tab opened
+  from a shared view. It is usable once something has changed and fades back to
+  disabled when it is not. It returns the thresholds, opacity, overlay, Compare
+  options, zoom and position to the shared view as it was opened (or as you last
+  exported it), and the M goes away. Replacing an input makes the tab an ordinary
+  one, so Reset no longer appears; open the shared view again to get its inputs back.
 - Exporting **This View…** successfully removes the M and records your current
   name in a new copy. CSV and PNG exports do not clear it. Changes made while
   a view export is running remain marked if they were not included in that export.
@@ -471,11 +557,8 @@ shortcuts.
 
 | Input | Action |
 | --- | --- |
-| L / Shift+L | Decrease / increase the lower threshold by 1 |
-| U / Shift+U | Decrease / increase the upper threshold by 1 |
 | H | Show / hide the selected image's overlay |
 | C | Turn Compare on / off |
-| Shift+< / Shift+> | Decrease / increase opacity by 5 percentage points (Shift+comma / Shift+period) |
 | F | Fit the image to the workspace |
 | Mouse wheel | Zoom (with or without Ctrl) |
 | Touchpad two-finger scroll / drag | Pan without changing zoom |
@@ -487,12 +570,9 @@ shortcuts.
 | Ctrl+S | Save the visualization as PNG |
 | Ctrl+E | Export this view as a `.wsiview` file |
 | Ctrl+O | Open a shared view |
+| Ctrl+Shift+N | New window, with its own slide collection |
 | Ctrl+B | Show / hide the sidebar |
 | F1 | Open Keyboard Help |
-
-Opacity shortcuts apply at once, without the 180 ms wait used for typed
-changes. If a calculation is running, the latest requested opacity renders right
-after it finishes, without queuing the values in between.
 
 Buttons do not keep a focus ring after a mouse click or after a popup or dialog
 closes. Keyboard focus (Tab and Shift+Tab) stays visible.

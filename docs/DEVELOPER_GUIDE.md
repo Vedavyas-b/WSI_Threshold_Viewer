@@ -97,9 +97,18 @@ window.
 Image loading, reconstruction and recolouring run in background workers. Each
 window also has a single-worker analysis pool for WSI loading, mask generation
 and library reconstruction, separate from the two-worker detail-tile pool. Each
-tab caches the rendered heatmap of each side together with the settings it was
-made with; unchanged settings reuse it without starting a worker, and
-**All Tabs as CSV** reports those recorded settings.
+tab caches the rendered heatmap of each side together with the thresholds it was
+made with; unchanged thresholds reuse it without starting a worker, and
+**All Tabs as CSV** reports those recorded thresholds.
+
+The heatmap is an RGBA layer (`engine.render_layer`): colours inside the tissue
+mask, clear outside, with no opacity. `SlideView` draws it over the image with
+`QGraphicsItem.setOpacity`, so an opacity change is applied while drawing and
+needs no render or pixmap conversion. **Save Visualization PNG** builds the single
+image with `engine.blend` at the current opacity; it gives the same pixels as the
+earlier combined render (`base*(1-opacity) + heat*opacity` inside the mask).
+The opacity field shows percent; views, saved view files and the settings CSV
+keep it from 0 to 1.
 
 ## Messages
 
@@ -261,4 +270,4 @@ leaves the other side, its thresholds and its mask ownership unchanged.
 [workspace_loading.py](../src/workspace_loading.py) draws the loading card over
 the workspace or one pane, with real stage and step progress and **Cancel
 Loading**. It does not apply graphics effects to large WSI views, and routine
-threshold or opacity renders do not show it.
+threshold renders do not show it.

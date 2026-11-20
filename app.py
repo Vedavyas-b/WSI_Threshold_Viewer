@@ -18,10 +18,12 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from app_logging import NOTE, setup_logging
 from file_tasks import Job
 from collection_controller import CollectionController as LibraryController
+from collection_controls import CollectionControls, CollectionLabel
+from slide_picker import PaneSlideCard
 from library_search import SearchBox
 from slide_library import path_identity
 from heatmap_export import settings_row, unique_path, write_settings_csv
-from native_controls import CopyNotice, ToolbarMenu, TabAddButton
+from native_controls import CopyNotice, DropdownToolButton, ToolbarMenu, TabAddButton
 from native_dialogs import (AboutDialog, ErrorDialog, KeyboardHelpDialog, NameDialog, ask,
                             show_closing_on_outside_click, show_message)
 from preview_defaults import configured_study, find_study, local_setting
@@ -41,12 +43,19 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.4.3'
+APP_VERSION = '1.5.0'
 APP_AUTHOR = 'Vedavyas'
-# Development versions show their version beside the title.
+# Development versions log separately and offer the preview tools.
 IS_DEV_BUILD = '-dev' in APP_VERSION
-KEYBOARD_STEP = 1
 DEFAULT_WINDOW_SIZE = (1400,940)
+# The open windows, the one used last at the end. Each has its own collection.
+WINDOWS = []
+
+
+def target_window():
+    """The window to open files handed over by another launch in: the one used last."""
+    shown = [window for window in WINDOWS if window.isVisible()]
+    return (shown or WINDOWS)[-1] if WINDOWS else None
 
 
 def is_dev_preview():
@@ -96,6 +105,8 @@ def show_preview_window(window,geometry=None):
 class Window(PaintedTitleBar,W.QMainWindow):
     def __init__(self):
         super().__init__()
+        WINDOWS.append(self)
+        self.destroyed.connect(lambda *args,window=self:WINDOWS.remove(window) if window in WINDOWS else None)
         self.analysis_pool = C.QThreadPool(self)
         self.analysis_pool.setMaxThreadCount(1)
         self.library = LibraryController(self)
@@ -136,14 +147,13 @@ class Window(PaintedTitleBar,W.QMainWindow):
         brand = W.QLabel(APP_NAME)
         brand.setObjectName('brand')
         bar.addWidget(brand)
-        if IS_DEV_BUILD:
-            # Only development builds show the version beside the title.
-            version = W.QLabel('v' + APP_VERSION)
-            version.setObjectName('version')
-            bar.addWidget(version)
-        stretch = W.QWidget()
-        stretch.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Preferred)
-        bar.addWidget(stretch)
+        # The window's slide collection fills the space up to Menu (only shown, not
+        # clickable). The version is in About.
+        self.collection_label = CollectionLabel(self.library)
+        bar.addWidget(self.collection_label)
+        self.library.changed.connect(self.update_window_title)
+        self.library.hints_changed.connect(self.update_window_title)
+        self.update_window_title()
         commands = W.QWidget()
         commands.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Fixed)
         command_layout = W.QHBoxLayout(commands)
@@ -186,10 +196,6 @@ class Window(PaintedTitleBar,W.QMainWindow):
             ('Ctrl+W',lambda:self.close_tab(self.tabs.currentIndex()),True),
             ('Ctrl+Tab',lambda:self.cycle_tabs(1),True),
             ('Ctrl+Shift+Tab',lambda:self.cycle_tabs(-1),True),
-            ('L',lambda:self.step_threshold('lower',-1),True),
-            ('Shift+L',lambda:self.step_threshold('lower',1),True),
-            ('U',lambda:self.step_threshold('upper',-1),True),
-            ('Shift+U',lambda:self.step_threshold('upper',1),True),
             ('H',self.toggle_overlay,True),
             ('C',self.toggle_compare,False),
             ('F',self.fit_current,True),
@@ -198,18 +204,6 @@ class Window(PaintedTitleBar,W.QMainWindow):
             shortcut = G.QShortcut(G.QKeySequence(keys),self)
             shortcut.setAutoRepeat(repeat)
             shortcut.activated.connect(callback)
-
-    def keyPressEvent(self,event):
-        # Opacity uses the typed < and > characters rather than Shift+< and Shift+>
-        # shortcuts: Shift already produces them, and Qt does not reliably match
-        # a shortcut naming both. Like the other shortcuts, they are ignored while
-        # a text or number field is being edited.
-        step = {'<':-1,'>':1}.get(event.text())
-        if step is None or isinstance(W.QApplication.focusWidget(),(W.QLineEdit,W.QAbstractSpinBox)):
-            super().keyPressEvent(event)
-            return
-        self.step_opacity(step)
-        event.accept()
 
     def styled_menu(self,button=None,parent=None):
         menu = ToolbarMenu(button,parent or self)
@@ -228,14 +222,14 @@ class Window(PaintedTitleBar,W.QMainWindow):
         return action
 
     def add_main_menus(self,bar):
-        self.menu_button = W.QToolButton()
+        self.menu_button = DropdownToolButton('Menu')   # its ▾ turns while the menu is open
         self.menu_button.setObjectName('mainMenuButton')
-        self.menu_button.setText('Menu ▾')
         self.menu_button.setFixedHeight(40)
         self.main_menu = self.styled_menu(self.menu_button)
         self.main_menu.setObjectName('mainMenu')
         self.new_tab_action = self.menu_action(self.main_menu,'New WSI Tab',self.add,'Ctrl+T')
         self.open_view_action = self.menu_action(self.main_menu,'Open Saved View…',self.open_view_dialog,'Ctrl+O')
+        self.new_window_action = self.menu_action(self.main_menu,'New Window',self.new_window,'Ctrl+Shift+N')
         self.main_menu.addSeparator()
         self.export_menu = self.styled_menu(parent=self.main_menu)
         self.export_menu.setObjectName('exportMenu')
@@ -252,9 +246,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         self.menu_button.setMenu(self.main_menu)
         self.menu_button.setPopupMode(W.QToolButton.InstantPopup)
         bar.addWidget(self.menu_button)
-        self.help_button = W.QToolButton()
+        self.help_button = DropdownToolButton('Help')   # its ▾ turns while the menu is open
         self.help_button.setObjectName('helpMenuButton')
-        self.help_button.setText('Help ▾')
         self.help_button.setFixedHeight(40)
         self.help_menu = self.styled_menu(self.help_button)
         self.help_menu.setObjectName('helpMenu')
@@ -286,7 +279,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
     def search_display_defaults(self):
         tab = self.tabs.currentWidget()
         if tab is not None:
-            return dict(lower=None,upper=None,opacity=float(tab.opacity.value()),
+            return dict(lower=None,upper=None,opacity=tab.opacity_fraction(),
                         overlay=tab.show_overlay.isChecked())
         return dict(self.last_search_defaults,lower=None,upper=None)
 
@@ -341,7 +334,13 @@ class Window(PaintedTitleBar,W.QMainWindow):
     def duplicate_tab(self,index):
         """Copy the chosen tab beside itself without reopening or rebuilding its inputs."""
         source = self.tabs.widget(index)
-        if source is None or source.busy or source.importing or source.sidebar_transition:
+        if source is None or source.sidebar_transition:
+            return None   # the sidebar is sliding for a moment; nothing to explain
+        if source.busy or source.importing:
+            # Say why instead of doing nothing.
+            self.copy_notice.notify('Wait for the shared view to open before duplicating the tab'
+                                    if source.importing else
+                                    'Wait for the slide to finish loading before duplicating the tab',4000)
             return None
         tab = WsiTab(self)
         position = self.tabs.insertTab(index+1,tab,'New WSI')
@@ -349,26 +348,138 @@ class Window(PaintedTitleBar,W.QMainWindow):
         tab.copy_from(source)
         self.tabs.setCurrentWidget(tab)
         tab.active_view.setFocus(C.Qt.OtherFocusReason)
+        name = source.wsi_name()
+        # As long as the Save Visualization notice.
+        self.copy_notice.notify(f'Tab duplicated: {name}' if name else 'Tab duplicated',5000)
         return tab
 
+    def update_window_title(self):
+        """The collection's name first, so windows are told apart in the taskbar and Alt+Tab."""
+        name = self.collection_label.title()
+        self.setWindowTitle(f'{name} — {APP_NAME}' if name else APP_NAME)
+
+    def new_window(self):
+        """Another window with its own slide collection and tabs, beside this one."""
+        window = Window()
+        # Closing it frees it; the app ends when the last window closes.
+        window.setAttribute(C.Qt.WA_DeleteOnClose)
+        offset = C.QPoint(32,32)
+        screen = self.screen().availableGeometry() if self.screen() else None
+        position = self.pos()+offset
+        if screen is not None and not screen.contains(C.QRect(position,window.size()).center()):
+            position = screen.topLeft()+offset
+        window.move(position)
+        window.show()
+        window.raise_()
+        window.activateWindow()
+        return window
+
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type() == C.QEvent.ActivationChange and self.isActiveWindow():
+            # Files opened from Explorer go to the window used last.
+            if self in WINDOWS:
+                WINDOWS.remove(self)
+            WINDOWS.append(self)
+
     def empty_workspace(self):
-        """Shown in the middle of the workspace when every tab is closed."""
+        """Shown in the middle of the workspace when every tab is closed: ways to
+        open a tab, and the window's slide collection, which has no sidebar here."""
         page = W.QWidget()
+        # The page holds focus when it appears, so no button starts with a focus ring.
+        page.setFocusPolicy(C.Qt.ClickFocus)
+        self.empty_page = page
         layout = W.QVBoxLayout(page)
-        layout.setSpacing(8)
-        layout.addStretch()
-        for text,name in (('No WSI Tabs Open','emptyTitle'),
-                          ('Use Menu → New WSI Tab or press Ctrl+T to open a new tab.','emptyHint')):
-            label = W.QLabel(text)
-            label.setObjectName(name)
-            label.setAlignment(C.Qt.AlignCenter)
-            label.setWordWrap(True)
-            layout.addWidget(label)
-        layout.addStretch()
+        layout.setContentsMargins(24,24,24,24)
+        layout.setSpacing(0)
+        layout.addStretch(1)
+        # Reuse the Compare card's visual style, with room for collection controls.
+        card = W.QFrame()
+        card.setObjectName('paneSlideCard')
+        card.setMaximumWidth(440)
+        card.setMinimumWidth(280)
+        card.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Minimum)
+        card_layout = W.QVBoxLayout(card)
+        card_layout.setContentsMargins(24,24,24,24)
+        card_layout.setSizeConstraint(W.QLayout.SetMinimumSize)
+        card_layout.setSpacing(0)
+        title = W.QLabel('No WSI Tabs Open')
+        title.setObjectName('paneCardTitle')
+        title.setWordWrap(True)
+        card_layout.addWidget(title)
+        card_layout.addSpacing(8)
+        self.empty_hint = W.QLabel()
+        self.empty_hint.setObjectName('paneCardHint')
+        self.empty_hint.setWordWrap(True)
+        card_layout.addWidget(self.empty_hint)
+        card_layout.addSpacing(20)
+        # The same controls as the sidebar: one collection for the whole window.
+        section = PaneSlideCard.section('Slide Collection · Shared across tabs')
+        section.setWordWrap(True)
+        card_layout.addWidget(section)
+        card_layout.addSpacing(10)
+        controls = CollectionControls(self.library)
+        controls.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Minimum)
+        controls.layout().setSizeConstraint(W.QLayout.SetMinimumSize)
+        controls.layout().setSpacing(8)
+        for button in (controls.list_button,controls.mask_button,controls.mapping_button,
+                       controls.reload_button,controls.missing_button):
+            button.setMinimumHeight(36)
+        # With no tab open every change applies at once, so there is nothing to reload.
+        controls.reload_button.hide()
+        card_layout.addWidget(controls)
+        card_layout.addSpacing(20)
+        divider = W.QFrame()
+        divider.setObjectName('paneCardDivider')
+        divider.setFixedHeight(1)
+        card_layout.addWidget(divider)
+        card_layout.addSpacing(16)
+        buttons = W.QHBoxLayout()
+        buttons.setContentsMargins(0,0,0,0)
+        buttons.setSpacing(10)
+        new_tab = W.QPushButton('New WSI Tab')
+        new_tab.setObjectName('primary')
+        new_tab.setToolTip('Open an empty tab (Ctrl+T)')
+        new_tab.clicked.connect(self.add)
+        open_view = W.QPushButton('Open Saved View…')
+        open_view.setToolTip('Open a saved view in a new tab (Ctrl+O)')
+        open_view.clicked.connect(self.open_view_dialog)
+        for button in (new_tab,open_view):
+            button.setMinimumHeight(36)
+            button.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed)
+            buttons.addWidget(button,1)
+        card_layout.addLayout(buttons)
+        # Equal stretches either side centre the card; its large stretch lets it
+        # grow to its maximum width first.
+        row = W.QHBoxLayout()
+        row.setContentsMargins(0,0,0,0)
+        row.addStretch(1)
+        row.addWidget(card,1000)
+        row.addStretch(1)
+        layout.addLayout(row)
+        layout.addStretch(1)
+        self.library.changed.connect(self.update_empty_hint)
+        self.update_empty_hint()
         return page
+
+    def update_empty_hint(self):
+        if self.library.snapshot.search_ready and not self.library.loading:
+            text = 'Use the search bar (Ctrl+F) to open a slide, or start a new tab.'
+        else:
+            text = 'Start a new tab, open a saved view, or set up a collection to search your slides.'
+        self.empty_hint.setText(text)
 
     def update_empty_state(self,*args):
         self.tab_stack.setCurrentIndex(0 if self.tabs.count() else 1)
+        self.library.set_apply_at_once(not self.tabs.count())
+        if not self.tabs.count():
+            # Closing the last tab passes focus on as if by Tab, which rings the first
+            # button. After Qt has moved it, take it back to the page.
+            C.QTimer.singleShot(0,self,self.focus_empty_page)
+
+    def focus_empty_page(self):
+        if not self.tabs.count():
+            self.empty_page.setFocus(C.Qt.OtherFocusReason)
 
     def position_new_tab_button(self,*args):
         if not hasattr(self,'new_tab_button'):
@@ -483,22 +594,6 @@ class Window(PaintedTitleBar,W.QMainWindow):
     def cycle_tabs(self,step):
         if self.tabs.count():
             self.tabs.setCurrentIndex((self.tabs.currentIndex()+step)%self.tabs.count())
-
-    def step_threshold(self,which,direction):
-        # L / U act on the setting of the last focused image.
-        tab = self.tabs.currentWidget()
-        if tab is None:
-            return
-        right = tab.compare.isChecked() and tab.active_view is tab.view_b
-        lower,upper = tab.threshold_fields(1 if right else 0)
-        field = lower if which == 'lower' else upper
-        if field.isEnabled() and field.value() is not None:
-            field.setValue(field.value()+KEYBOARD_STEP*direction)
-
-    def step_opacity(self,direction):
-        tab = self.tabs.currentWidget()
-        if tab is not None and tab.opacity.isEnabled():
-            tab.step_opacity(direction)
 
     def toggle_overlay(self):
         tab = self.tabs.currentWidget()
@@ -918,10 +1013,11 @@ if __name__=='__main__':
     app.setWindowIcon(G.QIcon(str(resource_path('assets/app_icon.png'))))
     app.setStyle('Fusion')
     window=Window()
-    instance = SingleInstance(channel,window)
+    # Owned by the app, not a window: any window may be closed while others stay open.
+    instance = SingleInstance(channel,app)
     if not instance.listen():
         LOG.log(NOTE,'Another window is still closing; files opened meanwhile start a new window')
-    instance.files_received.connect(window.receive_files)
+    instance.files_received.connect(lambda paths:target_window().receive_files(paths) if target_window() else None)
     show_preview_window(window,preview_options.preview_geometry)
     if files:
         C.QTimer.singleShot(0,lambda:window.open_views(files))

@@ -1,5 +1,6 @@
 """Supplied-mask collection indexing. Read image headers, never full pixels."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import hashlib
 import ntpath
 import os
 from PIL import Image
@@ -22,15 +23,68 @@ def slide_id(path):
     return name.casefold()
 
 
-def folder_files(folder,extensions):
-    paths = []
+def scan_folder(folder,extensions):
+    """(sorted paths, {name: (size, modified)}) of the folder's files with these extensions.
+    On Windows the sizes and times come with the listing itself, at no extra cost."""
+    paths,state = [],{}
     with os.scandir(folder) as entries:
         for entry in entries:
             if ntpath.splitext(entry.name)[1].casefold() in extensions and entry.is_file():
                 paths.append(entry.path)
                 if len(paths) > MAX_FILES:
                     raise ValueError('Folder exceeds the 100,000-file indexing limit.')
-    return tuple(sorted(paths,key=lambda p:(p.casefold(),p)))
+                info = entry.stat()
+                state[entry.name.casefold()] = (info.st_size,info.st_mtime_ns)
+    return tuple(sorted(paths,key=lambda p:(p.casefold(),p))),state
+
+
+def folder_files(folder,extensions):
+    return scan_folder(folder,extensions)[0]
+
+
+def file_state(path):
+    info = os.stat(path)
+    return info.st_size,info.st_mtime_ns
+
+
+def file_digest(path):
+    with open(path,'rb') as stream:
+        return hashlib.sha256(stream.read()).hexdigest()
+
+
+def list_state(path):
+    """(size, modified, contents hash) of the WSI list. The hash lets an edit that
+    was undone (same contents, new time) count as unchanged."""
+    return (*file_state(path),file_digest(path))
+
+
+# What the disk check looks at, and how its tooltip names each input.
+WATCHED = {'image_folder':('Base images folder',IMAGE_EXTENSIONS),'list_file':('WSI list',None),
+           'mask_folder':('Mask folder',IMAGE_EXTENSIONS),'mapping_folder':('Mapping folder',{'.csv'})}
+
+
+def disk_changes(snapshot):
+    """{input: 'n added, n removed, n updated'} for files changed on disk since the
+    snapshot was built. Only names, sizes and times are read, never the files. An
+    unreachable folder is skipped: the check stays quiet rather than warn."""
+    changes = {}
+    for key,before in snapshot.files.items():
+        path = getattr(snapshot,key)
+        try:
+            if key == 'list_file':
+                # The small list is read again only when its size or time changed.
+                if file_state(path) != before[:2] and file_digest(path) != before[2]:
+                    changes[key] = 'updated'
+                continue
+            now = scan_folder(path,WATCHED[key][1])[1]
+        except (OSError,ValueError):
+            continue
+        counts = ((len(now.keys()-before.keys()),'added'),(len(before.keys()-now.keys()),'removed'),
+                  (sum(now[name] != before[name] for name in now.keys() & before.keys()),'updated'))
+        text = ', '.join(f'{count:,} {word}' for count,word in counts if count)
+        if text:
+            changes[key] = text
+    return changes
 
 
 def mask_id(path):
@@ -99,6 +153,24 @@ class CollectionSnapshot(LibrarySnapshot):
     mask_error: str = ''
     image_error: str = ''
     wsi_error: str = ''
+    # Each loaded input's files as they were on disk: {input: {name: (size, modified)}},
+    # or (size, modified, contents hash) for the WSI list. The disk check compares against it.
+    files: dict = field(default_factory=dict,compare=False,repr=False)
+
+    def find(self,identity):
+        """The slide with this path identity, or None. The lookup is built once."""
+        index = self.__dict__.get('_index')
+        if index is None:
+            index = {slide.identity:slide for slide in self.slides}
+            object.__setattr__(self,'_index',index)
+        return index.get(identity)
+
+    def stamp(self,slide):
+        """Which mask and CSV files the collection names for slide, and their size and
+        time when it was indexed: a view opened from it is current while this matches."""
+        def one(folder,path):
+            return path_identity(path),self.files.get(folder,{}).get(ntpath.basename(path).casefold())
+        return slide.identity,one('mask_folder',slide.mask_path),one('mapping_folder',slide.csv_path)
 
     @property
     def ready(self):
@@ -147,16 +219,21 @@ def build_collection(*,source_mode='images',image_folder='',list_file='',mask_fo
         return kinds[identity]
     image_error = wsi_error = ''
     images,wsis = (),()
+    files = {}
     if image_folder:
         try:
-            images = tuple(p for p in folder_files(image_folder,IMAGE_EXTENSIONS) if kind(p)=='base')
+            found,state = scan_folder(image_folder,IMAGE_EXTENSIONS)
+            images = tuple(p for p in found if kind(p)=='base')
             if not images:
                 raise ValueError('No supported base images found.')
+            files['image_folder'] = state
         except (OSError,ValueError) as exc:
             image_error = f'Base images unavailable: {exc}'
     if list_file:
         try:
+            state = list_state(list_file)
             wsis = read_slide_list(list_file)
+            files['list_file'] = state
         except (OSError,ValueError,UnicodeError) as exc:
             wsi_error = f'WSI list unavailable: {exc}'
     paths = (*images,*wsis)
@@ -164,13 +241,17 @@ def build_collection(*,source_mode='images',image_folder='',list_file='',mask_fo
     source_mode = 'both' if image_folder and list_file else 'wsi' if list_file else 'images'
     if mask_folder:
         try:
-            candidates = (p for p in folder_files(mask_folder,IMAGE_EXTENSIONS) if kind(p) == 'mask')
+            found,state = scan_folder(mask_folder,IMAGE_EXTENSIONS)
+            candidates = (p for p in found if kind(p) == 'mask')
             masks = group_paths(candidates,lambda p:mask_id(p) or slide_id(p))
+            files['mask_folder'] = state
         except (OSError,ValueError) as exc:
             mask_error = f'Mask folder unavailable: {exc}'
     if mapping_folder:
         try:
-            mappings = group_paths(folder_files(mapping_folder,{'.csv'}))
+            found,state = scan_folder(mapping_folder,{'.csv'})
+            mappings = group_paths(found)
+            files['mapping_folder'] = state
         except (OSError,ValueError) as exc:
             mapping_error = f'Mapping folder unavailable: {exc}'
     def representation(path):
@@ -188,4 +269,5 @@ def build_collection(*,source_mode='images',image_folder='',list_file='',mask_fo
         mapping_folder=str(mapping_folder),slides=slides,list_error=source_error,
         mapping_error=mapping_error,source_mode=source_mode,
         image_folder=str(image_folder),
-        mask_folder=str(mask_folder),mask_error=mask_error,image_error=image_error,wsi_error=wsi_error)
+        mask_folder=str(mask_folder),mask_error=mask_error,image_error=image_error,wsi_error=wsi_error,
+        files=files)

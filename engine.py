@@ -130,37 +130,36 @@ def scores(values, lower, upper):
     return np.clip((values-lower)/(upper-lower),0,1)
 
 
-def render(base, mask, distance, blur, lower, upper, opacity, progress=None):
-    """The heatmap over the base image inside the tissue mask.
+def _bands(height):
+    """Row slices for working through a slide in horizontal bands, so progress can
+    be reported and large slides need less memory at once."""
+    step = max(64, math.ceil(height/40))
+    return [slice(top, min(top+step, height)) for top in range(0, height, step)]
 
-    The slide is rendered in horizontal bands so progress can be reported
-    (fraction done, 0 to 1). Every step works pixel by pixel, so the result is
-    identical to rendering the whole slide at once.
+
+def render_layer(mask, distance, blur, lower, upper, progress=None):
+    """The heatmap colours as an RGBA layer: opaque inside the tissue mask, clear
+    outside it. It does not depend on opacity: the view draws it over the base
+    image with the overlay opacity, so changing opacity needs no new render.
+
+    Rendered in horizontal bands so progress can be reported (fraction done,
+    0 to 1). Every step works pixel by pixel, so the result is identical to
+    rendering the whole slide at once.
     """
     if upper < lower:
         raise ValueError('Upper threshold must be at least the lower threshold.')
-    result = base.copy()
-    # WSI display needs colour/alpha independent from the sharp tissue tiles.
-    # Keep the original RGB composite for analysis-resolution PNG exports.
-    layer = None
-    if getattr(base,'wsi_source',None) is not None:
-        layer = result.heatmap_layer = np.empty((*mask.shape,4),np.uint8)
-        result.heatmap_opacity = opacity
+    layer = np.empty((*mask.shape, 4), np.uint8)
     height = distance.shape[0]
-    step = max(64, math.ceil(height/40))
-    for top in range(0, height, step):
-        rows = slice(top, min(top+step, height))
-        result[rows] = _render_rows(result[rows], base[rows], mask[rows], distance[rows], blur[rows],
-                                    lower, upper, opacity, None if layer is None else layer[rows])
+    for rows in _bands(height):
+        _layer_rows(layer[rows], mask[rows], distance[rows], blur[rows], lower, upper)
         if progress is not None:
             progress(rows.stop/height)
-    return result
+    return layer
 
 
-def _render_rows(result, base, mask, distance, blur, lower, upper, opacity, layer=None):
-    # Render without NumPy's costly boolean-indexed RGB blending. Keeping one
-    # reusable floating-point work array and using OpenCV for blending/copying
-    # substantially reduces both time and peak RAM.
+def _layer_rows(layer, mask, distance, blur, lower, upper):
+    # Avoid NumPy's costly boolean-indexed RGB work: one floating-point work
+    # array, and OpenCV for the colour map, keep both time and peak RAM down.
     if upper == lower:
         colour_values = (distance >= upper).astype(np.uint8)
         colour_values *= 255
@@ -171,9 +170,31 @@ def _render_rows(result, base, mask, distance, blur, lower, upper, opacity, laye
         colour_values = scaled.astype(np.uint8)
     heat = cv2.applyColorMap(colour_values, cv2.COLORMAP_JET)
     heat[blur] = (127,127,127)
-    heat = cv2.cvtColor(heat, cv2.COLOR_BGR2RGB)
-    if layer is not None:
-        layer[:,:,:3] = heat
-        layer[:,:,3] = (mask != 0).astype(np.uint8)*255
-    blended = cv2.addWeighted(base, 1-opacity, heat, opacity, 0)
-    return cv2.copyTo(blended, mask, result)
+    layer[:,:,:3] = cv2.cvtColor(heat, cv2.COLOR_BGR2RGB)
+    layer[:,:,3] = (mask != 0).astype(np.uint8)*255
+
+
+def coarse_inputs(mask, distance, blur, pixels=1_500_000):
+    """Every n-th row and column of the mask, distance map and blur map, so that
+    about pixels remain: a quick heatmap while a threshold handle is dragged."""
+    step = max(1, math.ceil(math.sqrt(mask.shape[0]*mask.shape[1]/pixels)))
+    return tuple(np.ascontiguousarray(array[::step, ::step]) for array in (mask, distance, blur))
+
+
+def blend(base, layer, opacity):
+    """The layer over the base image at opacity, as one RGB image: what the view
+    shows, for Save Visualization PNG. Inside the mask each pixel is
+    base*(1-opacity) + heat*opacity; outside it the base is unchanged."""
+    result = base.copy()
+    for rows in _bands(layer.shape[0]):
+        band = layer[rows]
+        heat = np.ascontiguousarray(band[:,:,:3])
+        alpha = np.ascontiguousarray(band[:,:,3])
+        blended = cv2.addWeighted(base[rows], 1-opacity, heat, opacity, 0)
+        result[rows] = cv2.copyTo(blended, alpha, result[rows])
+    return result
+
+
+def render(base, mask, distance, blur, lower, upper, opacity, progress=None):
+    """The heatmap over the base image inside the tissue mask, as one RGB image."""
+    return blend(base, render_layer(mask, distance, blur, lower, upper, progress), opacity)

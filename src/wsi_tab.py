@@ -8,6 +8,7 @@ wsi_data and heatmap_export; this module keeps only their UI.
 import itertools
 import logging
 import os
+import re
 import traceback
 from copy import deepcopy
 import threading
@@ -20,17 +21,19 @@ import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from app_logging import NOTE
-from engine import reconstruct, render
+from engine import blend, coarse_inputs, reconstruct, render_layer
 from file_tasks import Job, plain_message
 from collection_controls import CollectionControls as LibraryControls
 from slide_picker import PanePlaceholder
 from heatmap_export import anomaly_percentage, save_visualization, threshold_label, unique_path
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
-from native_controls import AdvancedInputs, ZoomField, NumberField, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
+from native_controls import AdvancedInputs, ZoomField, OpacitySlider, PercentField, ResetButton, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
 from native_dialogs import ErrorDialog, ask
 from supplied_loading import load_manual_base as load_base, load_supplied_study
 from view_file import verify_generated_mask
+from slide_collection import file_digest
+from slide_library import path_identity
 from slide_view import SlideView
 from workspace_loading import WorkspaceLoading
 from wsi_data import (BASE_FILTER, IMAGE_EXTENSIONS, WSI_EXTENSIONS, MASK_FILTER, INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id,
@@ -53,6 +56,11 @@ SLIDE_SERIALS = itertools.count(1)
 # Narrow enough to leave the images most of the window, wide enough for the threshold rows.
 SIDEBAR_WIDTH = 284
 FIELD_WIDTH = 100
+DEFAULT_OPACITY = .6   # 0 to 1; the field shows it as a percentage
+# The cards over an image waiting for thresholds, and the one shown once valid
+# thresholds are entered until their heatmap is ready.
+UPDATING_CARD = ('Updating Heatmap','Applying the thresholds')
+THRESHOLD_CARDS = ('No Thresholds Entered','Invalid Thresholds',UPDATING_CARD[0])
 # Where the last saved PNG folder is remembered between sessions.
 SETTINGS_NAME = ('WSI Anomaly Heatmap Visualizer','WSI Anomaly Heatmap Visualizer')
 
@@ -71,6 +79,18 @@ def same_file(first,second):
         return os.path.samefile(first,second)
     except OSError:
         return False
+
+
+def collection_digests(record,keys=('mask','csv')):
+    """Contents hashes of a collection slide's mask and CSV (run in a worker). A file
+    that cannot be read is left out, so it later counts as changed."""
+    digests = {}
+    for key in keys:
+        try:
+            digests[key] = file_digest(record.mask_path if key == 'mask' else record.csv_path)
+        except OSError:
+            pass
+    return digests
 
 
 def app_settings():
@@ -101,6 +121,10 @@ class Slide:
         self.input_revision = 0
         self.mask_lease = None
         self.mask_provenance = None
+        # Opened from the collection: which files it named then (CollectionSnapshot.stamp),
+        # and the contents hashes of its mask and CSV ({'mask': hash, 'csv': hash}).
+        self.collection_stamp = None
+        self.collection_digests = {}
 
     def name(self):
         return slide_name(self.paths['base']) if self.paths.get('base') else None
@@ -140,7 +164,20 @@ class Slide:
         copy.base,copy.mask = self.base,self.mask
         copy.mask_provenance = deepcopy(self.mask_provenance)
         copy.mask_lease = self.mask_lease.clone() if self.mask_lease is not None else None
+        copy.collection_stamp = self.collection_stamp
+        copy.collection_digests = dict(self.collection_digests)
         return copy
+
+    def collection_files(self):
+        """The stamp's (base, mask, csv) identities while this Slide still uses the
+        files it was opened with from the collection, else None (never opened from
+        it, or an input was replaced by hand since)."""
+        stamp = self.collection_stamp
+        if stamp is None or self.mask_provenance is not None:
+            return None
+        files = (stamp[0],stamp[1][0],stamp[2][0])
+        current = tuple(path_identity(self.paths.get(key,'')) for key in ('base','mask','csv'))
+        return files if current == files else None
 
     def copy_loaded(self):
         """Independent input state, sharing arrays that the viewer only reads.
@@ -207,6 +244,15 @@ class WsiTab(W.QWidget):
         self.imported = None
         self.import_changed = False
         self.import_baseline = None
+        # Where a shared view was looking when opened (or last exported), for Reset.
+        self.import_navigation = None
+        # The threshold slider whose handle is being dragged: full renders wait for
+        # the release, and a coarse heatmap follows the handle meanwhile.
+        self.threshold_drag = None
+        self.drag_preview_timer = C.QTimer(self)
+        self.drag_preview_timer.setSingleShot(True)
+        self.drag_preview_timer.setInterval(15)   # at most about one coarse render per frame
+        self.drag_preview_timer.timeout.connect(self.render_drag_preview)
         self.importing = None
         layout = W.QHBoxLayout(self)
         layout.setContentsMargins(0,4,0,0)
@@ -284,6 +330,8 @@ class WsiTab(W.QWidget):
         self.section('Slide Collection',scope='Shared Across Tabs')
         self.library_controls = LibraryControls(window.library)
         self.library_controls.selection_finished.connect(self.restore_library_focus,C.Qt.QueuedConnection)
+        self.library_controls.stale_view = self.stale_collection_text
+        self.library_controls.update_view = self.update_from_collection
         self.form.addWidget(self.library_controls)
         self.add_view_section()
         # Manual replacements follow the selected pane in Compare.
@@ -292,13 +340,22 @@ class WsiTab(W.QWidget):
         self.form.addWidget(self.advanced_inputs)
         self.upload_buttons,self.input_ticks = self.load_buttons(None,self.advanced_inputs.form)
         self.mapping_button = self.upload_buttons['csv']  # All three controls stay in Manual Inputs.
-        self.heatmap_section = self.section('Heatmap')
+        # Only in tabs opened from a shared view: back to the view as it was opened.
+        self.reset_button = ResetButton('↺ Reset')
+        self.reset_button.setToolTip('Reset to the shared view: its thresholds, opacity, overlay, '
+                                     'Compare options, zoom and position, as it was opened.')
+        self.reset_button.setAccessibleName('Reset to Shared View')
+        self.reset_button.setEnabled(False)
+        self.reset_button.hide()
+        self.reset_button.clicked.connect(self.reset_to_shared_view)
+        self.heatmap_section = self.section('Heatmap',trailing=self.reset_button)
         self.setting_a_label = W.QLabel('LEFT')
         self.setting_a_label.setObjectName('helpSection')
         self.setting_a_label.hide()
         self.form.addWidget(self.setting_a_label)
         self.lower = self.threshold('Lower Threshold','e.g. 500',1e9)
         self.upper = self.threshold('Upper Threshold','e.g. 580',1e11)
+        self.threshold_slider_a = self.threshold_slider(self.lower,self.upper)
         self.same_thresholds = ToggleSwitch('Same Thresholds for Both')
         self.same_thresholds.setToolTip('Use the left thresholds for the right WSI too')
         self.same_thresholds.hide()
@@ -312,20 +369,35 @@ class WsiTab(W.QWidget):
         self.form.addWidget(self.setting_b_label)
         self.lower_b = self.threshold('Lower Threshold','e.g. 500',1e9)
         self.upper_b = self.threshold('Upper Threshold','e.g. 580',1e11)
+        self.threshold_slider_b = self.threshold_slider(self.lower_b,self.upper_b)
         self.setting_b_widgets = [self.setting_b_label,self.lower_b,self.lower_b.title_label,
-                                  self.upper_b,self.upper_b.title_label]
+                                  self.upper_b,self.upper_b.title_label,self.threshold_slider_b]
         self.show_setting_b(False)
         for spin in (self.lower,self.upper,self.lower_b,self.upper_b):
             spin.focus_after_enter = self.view_b if spin in (self.lower_b,self.upper_b) else self.view
             spin.committed.connect(self.apply_thresholds)
         for first,second in ((self.lower,self.upper),(self.lower_b,self.upper_b)):
             first.partner,second.partner = second,first
-        self.opacity = self.number('Overlay Opacity',.6,0,1,.05)
+        # Overlay opacity in percent, typed (applied on Enter, like zoom) or slid.
+        # The views draw the heatmap layer with it, so a change shows at once.
+        self.opacity = self.add_field('Overlay Opacity',PercentField())
+        self.opacity.setDecimals(0)
+        self.opacity.setRange(0,100)
+        self.opacity.setSingleStep(1)
+        self.opacity.setValue(DEFAULT_OPACITY*100)
         self.opacity.allow_wheel_changes = False
         self.opacity.setKeyboardTracking(False)
         self.opacity.focus_after_enter = self.view
-        self.applied_opacity = self.opacity.value()
-        self.opacity.editingFinished.connect(self.apply_opacity)
+        self.opacity.setAccessibleName('Overlay opacity percentage')
+        self.opacity_slider = OpacitySlider()
+        self.opacity_slider.setValue(round(self.opacity.value()))
+        self.opacity_slider.setAccessibleName('Overlay opacity')
+        # The image takes focus first, so a value still being typed is committed.
+        self.opacity_slider.pressed.connect(self.focus_image)
+        self.opacity_slider.valueChanged.connect(self.opacity.setValue)
+        self.opacity.valueChanged.connect(self.opacity_changed)
+        self.form.addWidget(self.opacity_slider)
+        self.apply_opacity()
         self.form.addSpacing(2)
         self.build_button = W.QPushButton('Build Heatmap')
         self.build_button.setObjectName('primary')
@@ -336,7 +408,6 @@ class WsiTab(W.QWidget):
         self.upper.valueChanged.connect(self.schedule)
         self.lower_b.valueChanged.connect(self.schedule)
         self.upper_b.valueChanged.connect(self.schedule)
-        self.opacity.valueChanged.connect(self.schedule)
         self.show_overlay.toggled.connect(self.toggle_overlay)
         self.timer = C.QTimer(self)
         self.timer.setSingleShot(True)
@@ -410,7 +481,7 @@ class WsiTab(W.QWidget):
                 copies[id(slide)] = slide.copy_loaded()
             self.slides.append(copies[id(slide)] if slide is not None else None)
         controls = (self.compare,self.same_thresholds,self.link_views,self.show_overlay,
-                    self.lower,self.upper,self.lower_b,self.upper_b,self.opacity,*views)
+                    self.lower,self.upper,self.lower_b,self.upper_b,*views)
         blockers = [C.QSignalBlocker(control) for control in controls]
         try:
             for name in ('compare','same_thresholds','link_views','show_overlay'):
@@ -419,8 +490,7 @@ class WsiTab(W.QWidget):
                 field,original = getattr(self,name),getattr(source,name)
                 field.setValue(original.value())
                 field.setText(original.text())
-            self.opacity.setValue(source.opacity.value())
-            self.applied_opacity = source.applied_opacity
+            self.set_opacity_fraction(source.opacity_fraction())
             self.revision,self.overlay_revision = source.revision,source.overlay_revision
             self.composite,self.overlay_composite = source.composite,source.overlay_composite
             self.overlay_b = source.overlay_b
@@ -442,8 +512,9 @@ class WsiTab(W.QWidget):
                     overlay = self.overlay_composite if pane == 0 else self.overlay_b
                     if overlay is not None:
                         pixmap = original.overlay_item.pixmap()
+                        # A copy of a heatmap already shown: it appears at once, without a fade.
                         view.cache_overlay(overlay,original.overlay_item.isVisible(),
-                                           pixmap if not pixmap.isNull() else None)
+                                           pixmap if not pixmap.isNull() else None,fade=False)
                     if pane == 1:
                         self.view_b_source = slide.base
             self.status.setTextFormat(source.status.textFormat())
@@ -745,11 +816,16 @@ class WsiTab(W.QWidget):
             if slide.distance is not None and empty:
                 view.set_notice('No Thresholds Entered','Enter the lower and upper thresholds to build the heatmap')
                 missing.append(pane)
-                view.set_overlay_visible(False)
+                view.set_overlay_visible(False,fade=True)   # fades out as the card fades in
             elif slide.distance is not None and upper.value() < lower.value():
                 view.set_notice('Invalid Thresholds','The upper threshold must be at least the lower threshold')
                 missing.append(pane)
-                view.set_overlay_visible(False)
+                view.set_overlay_visible(False,fade=True)   # fades out as the card fades in
+            elif (slide.distance is not None and view.notice and view.notice[0] in THRESHOLD_CARDS
+                  and self.heatmap_pending() and self.threshold_drag is None):
+                # Valid now, but the heatmap is still rendering: keep the card (saying so)
+                # until it is ready, so the card fades out as the heatmap fades in.
+                view.set_notice(*UPDATING_CARD)
             elif self.comparing() and slide.base is not None and not slide.complete():
                 needed = [lower_first(INPUT_NAMES[key]) for key in INPUT_NAMES if slide.input_path(key) is None]
                 view.set_notice('Inputs Missing','Load the ' + ' and '.join(needed) + ' for this WSI')
@@ -777,6 +853,8 @@ class WsiTab(W.QWidget):
 
     def update_controls(self):
         self.update_sidebar_panes()
+        # The ⓘ on Reload Collection follows this tab's views (it is cheap: at most two).
+        self.library_controls.refresh_reload()
         self.compare.setEnabled(self.library_pending_key is None
                                 and not (self.busy and self.pane_library_request is not None))
         can_link = self.navigation_link_available()
@@ -791,7 +869,11 @@ class WsiTab(W.QWidget):
         right = self.slides[1]
         for control in (self.lower_b,self.upper_b):
             control.setEnabled(right is not None and right.distance is not None)
+        for slider in self.threshold_sliders():
+            self.sync_threshold_slider(slider)
+        self.update_reset_button()
         self.opacity.setEnabled(self.has_heatmap())
+        self.opacity_slider.setEnabled(self.has_heatmap())
         self.show_overlay.setEnabled(self.active_overlay() is not None)
         # Each side offers the other side's WSI only while there is one to use.
         self.same_wsi_button.setVisible(self.base is not None)
@@ -818,14 +900,14 @@ class WsiTab(W.QWidget):
         on = self.comparing()
         left,right = self.pane_has_image(0),self.pane_has_image(1)
         heatmap_visible = not on or left or right
-        for widget in (self.heatmap_section,self.opacity,self.opacity.title_label,self.build_button):
+        for widget in (self.heatmap_section,self.opacity,self.opacity.title_label,self.opacity_slider,self.build_button):
             widget.setVisible(heatmap_visible)
         self.inputs_section.setVisible(not on)
         self.advanced_inputs.setVisible(not on)
         shared = on and left and right and self.uses_same_thresholds()
         self.setting_a_label.setText('LEFT & RIGHT' if shared else 'LEFT')
         self.setting_a_label.setVisible(on and left)
-        for widget in (self.lower,self.lower.title_label,self.upper,self.upper.title_label):
+        for widget in (self.lower,self.lower.title_label,self.upper,self.upper.title_label,self.threshold_slider_a):
             widget.setVisible(not on or left)
         self.same_thresholds.setVisible(on and left and right and self.right_is_other_wsi())
         self.show_setting_b(on and right and not shared)
@@ -1238,7 +1320,8 @@ class WsiTab(W.QWidget):
         blocker = C.QSignalBlocker(self.zoom_field)
         self.zoom_field.setValue(value)
 
-    def section(self,title,scope=None):
+    def section(self,title,scope=None,trailing=None):
+        """A titled group of rows; trailing is a small widget at the right of the title."""
         group = W.QFrame()
         group.setObjectName('section')
         self.form = W.QVBoxLayout(group)
@@ -1250,7 +1333,14 @@ class WsiTab(W.QWidget):
             heading.setWordWrap(True)
             heading.setMinimumWidth(0)
             heading.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
-        self.form.addWidget(heading)
+        if trailing is None:
+            self.form.addWidget(heading)
+        else:
+            row = W.QHBoxLayout()
+            row.setContentsMargins(0,0,0,0)
+            row.addWidget(heading,1,C.Qt.AlignVCenter)
+            row.addWidget(trailing,0,C.Qt.AlignVCenter)
+            self.form.addLayout(row)
         self.panel_layout.addWidget(group)
         return group
 
@@ -1272,17 +1362,167 @@ class WsiTab(W.QWidget):
         self.form.addLayout(row)
         return field
 
-    def number(self,title,value,minimum,maximum,step):
-        spin = NumberField()
-        spin.setDecimals(3)
-        spin.setRange(minimum,maximum)
-        spin.setSingleStep(step)
-        spin.setValue(value)
-        return self.add_field(title,spin)
-
     def threshold(self,title,placeholder,maximum):
         # Thresholds start empty and show an example as placeholder.
         return self.add_field(title,ThresholdField(placeholder,maximum))
+
+    # ----- threshold sliders
+
+    def threshold_slider(self,lower,upper):
+        """One track with both thresholds under their fields; the fields and the
+        slider always show the same values, whichever is changed."""
+        def example(field):
+            # The number in a placeholder such as 'e.g. 500' (not the dots of 'e.g.').
+            found = re.search(r'\d+(?:\.\d+)?',field.placeholderText())
+            return float(found.group()) if found else 0.
+        slider = ThresholdSlider((example(lower),example(upper)))
+        slider.fields = (lower,upper)
+        slider.setAccessibleName('Lower and upper thresholds')
+        slider.setToolTip('Drag either handle, or click the track. Type exact values in the fields above.')
+        # The image takes focus first, so a value still being typed is committed.
+        slider.pressed.connect(self.focus_image)
+        slider.moved.connect(lambda low,high,slider=slider:self.threshold_slider_moved(slider,low,high))
+        slider.released.connect(lambda slider=slider:self.threshold_slider_released(slider))
+        for field in (lower,upper):
+            field.valueChanged.connect(lambda *args,slider=slider:self.sync_threshold_slider(slider))
+        self.form.addWidget(slider)
+        return slider
+
+    def threshold_sliders(self):
+        return (self.threshold_slider_a,self.threshold_slider_b)
+
+    def slider_panes(self,slider):
+        """(pane, Slide) shown with the thresholds of slider's fields."""
+        return [(pane,slide) for pane,slide in self.shown_slides()
+                if slide is not None and self.threshold_fields(pane)[0] is slider.fields[0]]
+
+    @staticmethod
+    def distance_range(slide):
+        """The 1st and 99th percentile of the slide's patch distances (cached per CSV),
+        so the track covers the usual values without a few outliers squashing it."""
+        distances = slide.distances
+        cached = getattr(slide,'slider_range',None)
+        if cached is not None and cached[0] is distances:
+            return cached[1]
+        values = np.asarray(distances,dtype=float)
+        values = values[np.isfinite(values)]
+        found = (float(np.percentile(values,1)),float(np.percentile(values,99))) if values.size else None
+        slide.slider_range = (distances,found)
+        return found
+
+    def update_slider_range(self,slider):
+        """The track: the slides' usual distances, widened to include thresholds
+        typed or opened outside them. It does not change while a handle moves."""
+        if slider.dragging:
+            return
+        ranges = [self.distance_range(slide) for _,slide in self.slider_panes(slider)
+                  if slide.distances is not None]
+        ranges = [found for found in ranges if found is not None]
+        if not ranges:
+            return
+        low = min(found[0] for found in ranges)
+        high = max(found[1] for found in ranges)
+        values = [field.value() for field in slider.fields if field.value() is not None]
+        low,high = min([low,*values]),max([high,*values])
+        slider.set_range(np.floor(low),np.ceil(high))
+
+    def sync_threshold_slider(self,slider):
+        """Show the fields' thresholds. The slider adjusts thresholds once both are
+        entered (and valid); it does not start them, so until then it is disabled."""
+        lower,upper = slider.fields
+        low,high = lower.value(),upper.value()
+        slider.set_values(low,high)
+        has_map = any(slide.distance is not None for _,slide in self.slider_panes(slider))
+        slider.setEnabled(has_map and lower.isEnabled() and low is not None and high is not None and low <= high)
+        self.update_slider_range(slider)
+
+    def threshold_slider_moved(self,slider,low,high):
+        """A handle moved (dragged, clicked or wheeled): the fields follow."""
+        lower,upper = slider.fields
+        if slider.dragging:
+            self.threshold_drag = slider
+        # The fields' own changes schedule the render; during a drag it waits for the release.
+        for field,value in ((lower,low),(upper,high)):
+            if field.value() != value:
+                field.setValue(value)
+        if slider.dragging:
+            self.drag_preview_timer.start()
+
+    def threshold_slider_released(self,slider):
+        self.threshold_drag = None
+        self.drag_preview_timer.stop()
+        self.update_slider_range(slider)
+        self.apply_thresholds()   # the full-resolution heatmap, at once
+
+    def render_drag_preview(self):
+        """A coarse heatmap for the dragged thresholds, about 1.5 megapixels, drawn
+        over the slide until the full-resolution heatmap arrives on release."""
+        slider = self.threshold_drag
+        if slider is None:
+            return
+        low,high = (field.value() for field in slider.fields)
+        if low is None or high is None or high < low:
+            return
+        layers = {}
+        for pane,slide in self.slider_panes(slider):
+            if slide.distance is None or slide.mask is None or slide.blur is None:
+                continue
+            if id(slide) not in layers:
+                cached = getattr(slide,'coarse',None)
+                if cached is None or cached[0] is not slide.distance or cached[1] is not slide.mask:
+                    cached = slide.coarse = (slide.distance,slide.mask,coarse_inputs(slide.mask,slide.distance,slide.blur))
+                layers[id(slide)] = render_layer(*cached[2],low,high)
+            view = self.view if pane == 0 else self.view_b
+            view.show_drag_preview(layers[id(slide)],(slide.mask.shape[1],slide.mask.shape[0]),
+                                   self.pane_overlays[pane])
+        if self.has_heatmap():
+            self.update_results()   # the anomaly percentage follows the handles too
+
+    # ----- reset an opened shared view
+
+    def update_reset_button(self):
+        """Only an opened shared view shows Reset; it is usable once something changed."""
+        if not hasattr(self,'reset_button'):
+            return   # the sidebar is still being built
+        shown = bool(self.imported) and self.import_baseline is not None
+        self.reset_button.setVisible(shown)
+        self.reset_button.setEnabled(shown and self.import_changed and not self.busy and not self.importing)
+
+    def reset_to_shared_view(self):
+        """Back to the shared view as it was opened (or last exported): thresholds,
+        opacity, overlay, Compare options, then zoom and position."""
+        base = self.import_baseline
+        if base is None or not self.import_changed or self.busy or self.importing:
+            return
+        self.focus_image()
+        if self.comparing() != base['compare']:
+            self.compare.setChecked(base['compare'])
+        if base['compare']:
+            self.same_thresholds.setChecked(base['same_thresholds'] and self.right_is_other_wsi())
+            self.link_views.setChecked(base['linked'] and self.navigation_link_available())
+        for pane,saved in enumerate(base['panes']):
+            for field,value in zip(self.threshold_fields(pane),saved['thresholds']):
+                field.setValue(value)
+        self.opacity.setValue(base['opacity'])
+        for pane,shown in enumerate(base['overlay']):
+            self.pane_overlays[pane] = shown
+        self.set_active_view(self.active_view)   # the Show Overlay switch follows
+        self.apply_thresholds()
+        navigation = self.import_navigation
+        if navigation is not None:
+            def restore():
+                self.syncing_views = True
+                try:
+                    for saved,view in zip(navigation['panes'],(self.view,self.view_b)):
+                        self.restore_navigation(view,saved)
+                finally:
+                    self.syncing_views = False
+                self.set_active_view(self.view_b if navigation['active'] == 'right' and self.comparing() else self.view)
+                self.sync_zoom_percentage(self.active_view.transform().m11()*100)
+            # After the layout has settled, as when the view was opened.
+            C.QTimer.singleShot(0,self,restore)
+        self.note_change()
+        self.window.copy_notice.notify('Reset to the shared view')
 
     def apply_thresholds(self):
         # Enter or focus loss commits typed values.
@@ -1290,27 +1530,38 @@ class WsiTab(W.QWidget):
         self.preview()
 
     def schedule(self,*args):
-        self.update_threshold_prompts()
         self.revision += 1
         self.timer.start()
+        # After starting the timer, so the prompts know a heatmap is on its way.
+        self.update_threshold_prompts()
 
-    def step_opacity(self,direction):
-        previous = self.opacity.value()
-        self.opacity.setValue(round(previous+direction*.05,3))
-        if self.opacity.value() == previous:
-            return
+    def heatmap_pending(self):
+        """Whether a heatmap for the current thresholds is still on its way."""
+        return self.busy or self.timer.isActive() or self.immediate_preview_pending
+
+    def opacity_fraction(self):
+        """The overlay opacity from 0 to 1, as views, saved views and exports use it."""
+        return self.opacity.value()/100
+
+    def set_opacity_fraction(self,fraction):
+        """Set the opacity without counting it as an edit (restoring or opening a view)."""
+        blocker = C.QSignalBlocker(self.opacity)
+        self.opacity.setValue(fraction*100)
+        del blocker
+        self.opacity_changed(self.opacity.value())
+
+    def opacity_changed(self,value):
+        """The field and the slider always show the same value; the heatmaps follow at once."""
+        if self.opacity_slider.value() != round(value):
+            blocker = C.QSignalBlocker(self.opacity_slider)
+            self.opacity_slider.setValue(round(value))
+            del blocker
         self.apply_opacity()
 
     def apply_opacity(self):
-        # Qt reports every focus loss as finished editing, e.g. when a click or shortcut moves focus
-        # to the image. An unchanged value with nothing pending needs no new render.
-        if self.opacity.value() == self.applied_opacity and not self.timer.isActive():
-            return
-        self.applied_opacity = self.opacity.value()
-        self.timer.stop()
-        self.immediate_preview_pending = True
-        if not self.busy:
-            self.preview()
+        # Both views draw their heatmap layer at this opacity: no render, no waiting.
+        for view in (self.view,self.view_b):
+            view.set_overlay_opacity(self.opacity_fraction())
 
     def active_pane(self):
         return 1 if self.comparing() and self.active_view is self.view_b else 0
@@ -1383,6 +1634,7 @@ class WsiTab(W.QWidget):
             self.window.tabs.setTabToolTip(index,tooltip)
             self.window.tabs.tabBar().update_buttons()
             self.window.tabs.tabBar().update()
+        self.update_reset_button()
 
     def set_tab_name(self,base_path=None):
         self.update_tab_name()
@@ -1400,9 +1652,10 @@ class WsiTab(W.QWidget):
         """(setting, paths, lower, upper, opacity, slide) for each image showing a heatmap:
         A, and B in Compare.
 
-        The values are those the shown heatmap was rendered with (kept in its cache key),
-        not the fields: after a change the fields may hold newer, or not yet valid, values
-        whose heatmap is still waiting to render.
+        The thresholds are those the shown heatmap was rendered with (kept in its cache
+        key), not the fields: after a change the fields may hold newer, or not yet valid,
+        values whose heatmap is still waiting to render. Opacity is always the current
+        one: the views apply it at once.
         """
         shown = [('A',self.slides[0],self.overlay_composite,self.cache_key_a)]
         if self.comparing() and self.slides[1] is not None:
@@ -1410,8 +1663,8 @@ class WsiTab(W.QWidget):
         rows = []
         for name,slide,overlay,key in shown:
             if overlay is not None and key is not None:
-                *_,lower,upper,opacity = key
-                rows.append((name,slide.paths,lower,upper,opacity,slide))
+                *_,lower,upper = key
+                rows.append((name,slide.paths,lower,upper,self.opacity_fraction(),slide))
         return rows
 
     def heatmap_up_to_date(self):
@@ -1464,7 +1717,7 @@ class WsiTab(W.QWidget):
                                      'nonoverlapping_patches':int(slide.nonoverlapping_patches)}})
         state = {'mode':'compare' if compare else 'single',
                  'active_pane':'right' if compare and self.active_view is self.view_b else 'left',
-                 'display':{'opacity':round(float(self.opacity.value()),4),
+                 'display':{'opacity':round(self.opacity_fraction(),4),
                             'show_overlay':self.pane_overlays[0]},
                  'panes':panes}
         if compare:
@@ -1565,8 +1818,7 @@ class WsiTab(W.QWidget):
                 self.lower_b.setValue(panes[1]['thresholds']['lower'])
                 self.upper_b.setValue(panes[1]['thresholds']['upper'])
             self.link_views.setChecked(comparison['link_zoom_and_pan'] and self.navigation_link_available())
-        self.opacity.setValue(display['opacity'])
-        self.applied_opacity = self.opacity.value()
+        self.set_opacity_fraction(display['opacity'])
         self.pane_overlays = [pane.get('show_overlay',display['show_overlay']) for pane in panes]
         if not compare:
             self.pane_overlays.append(self.pane_overlays[0])
@@ -1589,6 +1841,8 @@ class WsiTab(W.QWidget):
         self.sidebar.setEnabled(True)
         self.import_baseline = self.editable_state()
         self.import_changed = False
+        self.import_navigation = {'panes':[shared['view'] for shared in data['panes']],
+                                  'active':data['active_pane']}
         for pane,shared in enumerate(data['panes']):
             recorded = (shared.get('results') or {}).get('anomaly_percent')
             lower,upper = (field.value() for field in self.threshold_fields(pane))
@@ -1634,6 +1888,9 @@ class WsiTab(W.QWidget):
         """Only the exported snapshot becomes clean; subsequent edits stay modified."""
         if self.import_baseline is not None:
             self.import_baseline = state
+            # Reset now returns to this exported view, including where it was looking.
+            self.import_navigation = {'panes':[self.navigation(self.view),self.navigation(self.view_b)],
+                                      'active':'right' if self.comparing() and self.active_view is self.view_b else 'left'}
             self.note_change()
 
     def drop_import_mark(self):
@@ -1846,8 +2103,12 @@ class WsiTab(W.QWidget):
         self.load_generation += 1
         generation = self.load_generation
         cancel = self.load_cancel = threading.Event()
+        stamp = self.window.library.snapshot.stamp(record)
+        digests = {}
         def read(stage,progress):
-            return load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
+            result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
+            digests.update(collection_digests(record))
+            return result
         def current():
             return (not cancel.is_set() and generation == self.load_generation and self.comparing()
                     and self.slides[pane] is original
@@ -1865,6 +2126,7 @@ class WsiTab(W.QWidget):
             candidate = Slide()
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
+            self.adopt_collection_files(candidate,stamp,digests)
             self.slides[pane] = candidate
             if original is not None and original not in self.slides:
                 original.release_mask()
@@ -1917,16 +2179,17 @@ class WsiTab(W.QWidget):
             blocker = C.QSignalBlocker(field)
             field.setValue(value)
         del blocker
-        blocker = C.QSignalBlocker(self.opacity)
-        self.opacity.setValue(defaults.get('opacity',.6))
-        del blocker
-        self.applied_opacity = self.opacity.value()
+        self.set_opacity_fraction(defaults.get('opacity',DEFAULT_OPACITY))
         blocker = C.QSignalBlocker(self.show_overlay)
         self.pane_overlays[0] = defaults.get('overlay',True)
         self.show_overlay.setChecked(self.pane_overlays[0])
         del blocker
+        stamp = self.window.library.snapshot.stamp(record)
+        digests = {}
         def read(stage,progress):
-            return load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
+            result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
+            digests.update(collection_digests(record))
+            return result
         def loaded(result):
             self.finish_processing()
             self.busy = False
@@ -1941,6 +2204,7 @@ class WsiTab(W.QWidget):
             candidate = Slide()
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
+            self.adopt_collection_files(candidate,stamp,digests)
             original.release_mask()
             self.slides[0] = candidate
             self.invalidate(candidate)
@@ -1958,6 +2222,139 @@ class WsiTab(W.QWidget):
                  progress=True,stages=True,pool=self.window.analysis_pool)
         self.update_controls()
         self.update_tab_name()
+
+    # ----- keeping a collection view up to date
+
+    def collection_updates(self,unknown_changed=False):
+        """What Reload Collection would change in this tab's views.
+
+        updates: (Slide, record, stamp, {'mask'/'csv': path}) for each shown Slide
+        opened from the collection whose mask or CSV the collection now names
+        differently, or which changed on disk since it was opened.
+        kept: (Slide, record or None) for such a Slide the collection can no longer
+        open (removed from the sources, or its mask or CSV missing).
+        unknown_changed: a file whose contents are not compared yet counts as changed
+        (Reload does not wait; it reads the file again anyway)."""
+        library = self.window.library
+        updates,kept,seen = [],[],set()
+        if library.loading:
+            return updates,kept
+        snapshot = library.snapshot
+        for _,slide in self.shown_slides():
+            if slide is None or id(slide) in seen:
+                continue
+            seen.add(id(slide))
+            files = slide.collection_files()
+            if files is None:
+                continue
+            record = snapshot.find(files[0])
+            if record is None or not record.open_ready:
+                kept.append((slide,record))
+                continue
+            stamp = snapshot.stamp(record)
+            old = slide.collection_stamp
+            changes,same = {},list(old)
+            for index,key,path in ((1,'mask',record.mask_path),(2,'csv',record.csv_path)):
+                new,before = stamp[index],old[index]
+                if new == before:
+                    continue
+                if new[0] == before[0] and key in slide.collection_digests:
+                    # Same file with a new time: compare contents (worked out in the background).
+                    digest = library.digest(path,new[1])
+                    if digest is None and not unknown_changed:
+                        continue   # not known yet; decided when it is
+                    if digest == slide.collection_digests[key]:
+                        same[index] = new   # an edit that was undone: still the same file
+                        continue
+                changes[key] = path
+            if changes:
+                updates.append((slide,record,stamp,changes))
+            elif tuple(same) != old:
+                slide.collection_stamp = tuple(same)
+        return updates,kept
+
+    def adopt_collection_files(self,slide,stamp,digests):
+        """Record which collection files slide now uses, and share their hashes."""
+        slide.collection_stamp = stamp
+        slide.collection_digests.update(digests)
+        for index,key in ((1,'mask'),(2,'csv')):
+            if key in digests and stamp[index][1] is not None:
+                self.window.library.remember_digest(slide.paths.get(key,''),stamp[index][1],digests[key])
+
+    @staticmethod
+    def collection_change_text(changes):
+        return 'new '+' and '.join(('tissue mask' if key == 'mask' else 'mapping CSV') for key in changes)
+
+    def stale_collection_text(self):
+        """For the ⓘ on Reload Collection: this tab's views that are older than the collection."""
+        if self.busy:
+            return ''
+        updates,_ = self.collection_updates()
+        if not updates:
+            return ''
+        return ('This view uses older files than the collection:\n'
+                +'\n'.join(f'{record.name}: {self.collection_change_text(changes)}'
+                           for _,record,_,changes in updates))
+
+    def update_from_collection(self):
+        """After Reload Collection in this tab: swap in the views' new mask or CSV and
+        rebuild, keeping the image (no WSI is read again), the thresholds and the zoom.
+        Returns a note for the reload notice."""
+        updates,kept = self.collection_updates(unknown_changed=True)
+        notes = [f'{record.name if record is not None else slide.name()} kept its current files: '
+                 +(record.collection_status if record is not None else 'not in the collection')
+                 for slide,record in kept]
+        if updates and (self.busy or self.importing):
+            notes.append('This view is busy. Click Reload Collection again to update it.')
+            updates = []
+        if not updates:
+            return '\n'.join(notes)
+        revisions = [(slide,slide.input_revision) for slide,*_ in updates]
+        def read():
+            masks = []
+            for slide,record,_,changes in updates:
+                if 'csv' in changes:
+                    validate_mapping_csv(changes['csv'])
+                mask = None
+                if 'mask' in changes:
+                    mask = read_image(changes['mask'],'L')
+                    if mask.ndim != 2 or mask.size == 0 or np.any((mask != 0) & (mask != 255)):
+                        raise ValueError(f'The new tissue mask of {record.name} must contain only '
+                                         'black (0) and white (255) pixels.')
+                    if slide.base is not None and slide.base.shape[:2] != mask.shape:
+                        raise ValueError(f'The new tissue mask of {record.name} does not match its image size. '
+                                         'The mask will not be resized.')
+                masks.append(mask)
+                digests.append(collection_digests(record,tuple(changes)))
+            return masks
+        digests = []
+        def loaded(masks):
+            self.finish_processing()
+            self.busy = False
+            if any(slide not in self.slides or slide.input_revision != revision for slide,revision in revisions):
+                self.set_status('Inputs changed while updating; this view was kept as it was.')
+                self.update_controls()
+                return
+            for (slide,record,stamp,changes),mask,hashes in zip(updates,masks,digests):
+                if mask is not None:
+                    slide.release_mask()
+                    slide.mask_provenance = None
+                    slide.mask = mask
+                slide.paths.update(changes)
+                self.adopt_collection_files(slide,stamp,hashes)
+                LOAD_LOG.info('Updated %s from the reloaded collection: %s\n%s',record.name,
+                              self.collection_change_text(changes),'\n'.join(changes.values()))
+                self.invalidate(slide)
+            self.drop_import_mark()
+            self.update_inputs()
+            self.update_controls()
+            self.build()
+        self.timer.stop()
+        self.run(read,loaded,'Updating this view from the reloaded collection',LOAD_LOG)
+        self.update_controls()
+        notes.insert(0,'Updating this view: '+'; '.join(f'{record.name}, {self.collection_change_text(changes)}'
+                                                         for _,record,_,changes in updates))
+        return '\n'.join(notes)
 
     def start_wsi_load(self,pane,path,stale,explicit_mask):
         self.pane_library_request = None
@@ -2119,6 +2516,8 @@ class WsiTab(W.QWidget):
         log.error(message + ('\n'+details.rstrip() if details else ''))
         loading_wsi = self.load_cancel is not None
         self.busy = False
+        for view in (self.view,self.view_b):
+            view.clear_drag_preview()   # no heatmap is coming to replace it
         self.load_cancel = None
         self.library_pending_key = None
         self.immediate_preview_pending = False
@@ -2217,6 +2616,8 @@ class WsiTab(W.QWidget):
     # ----- rendering
 
     def preview(self):
+        if self.threshold_drag is not None:
+            return   # a handle is being dragged: its release renders the heatmap
         if self.busy:
             self.timer.start()
             return
@@ -2239,14 +2640,14 @@ class WsiTab(W.QWidget):
                 self.threshold_status_active = True
             return
         rev = self.revision
-        opacity = self.opacity.value()
         cached = {0:(self.cache_key_a,self.overlay_composite),1:(self.cache_key_b,self.overlay_b)}
         work = []
         for pane,slide,lower,upper in panes:
-            key = (slide.serial,slide.input_revision,lower,upper,opacity)
+            # Opacity is not part of the key: the views apply it while drawing.
+            key = (slide.serial,slide.input_revision,lower,upper)
             cached_key,array = cached[pane]
             changed = key != cached_key or array is None
-            inputs = (slide.base,slide.mask,slide.distance,slide.blur,lower,upper) if changed else None
+            inputs = (slide.mask,slide.distance,slide.blur,lower,upper) if changed else None
             work.append((pane,key,inputs,array))
         # Only changed settings are rendered; an identical right setting shares the left array.
         def reuses_left(pane,key):
@@ -2268,10 +2669,10 @@ class WsiTab(W.QWidget):
                     if reuses_left(pane,key):
                         array = images[0][0]
                     else:
-                        base,mask,distance,blur,lower,upper = inputs
+                        mask,distance,blur,lower,upper = inputs
                         # Progress across all heatmaps being rendered.
-                        array = render(base,mask,distance,blur,lower,upper,opacity,
-                                       progress=lambda fraction,done=done:progress((done+fraction)/renders))
+                        array = render_layer(mask,distance,blur,lower,upper,
+                                             progress=lambda fraction,done=done:progress((done+fraction)/renders))
                         done += 1
                 images[pane] = (array,key)
             return rev,images
@@ -2370,7 +2771,7 @@ class WsiTab(W.QWidget):
         chosen = 1 if self.comparing() and self.active_view is self.view_b else 0
         if chosen in images:
             key = images[chosen][1]
-            self.window.last_search_defaults = dict(lower=key[-3],upper=key[-2],opacity=key[-1],
+            self.window.last_search_defaults = dict(lower=key[-2],upper=key[-1],opacity=self.opacity_fraction(),
                                                    overlay=self.show_overlay.isChecked())
         if 1 in images:
             self.overlay_b,self.cache_key_b = images[1]
@@ -2398,10 +2799,16 @@ class WsiTab(W.QWidget):
                 or (right and (self.overlay_b is None or not current))):
             self.set_status('Wait for a valid heatmap preview before saving.')
             return
-        panes = [(self.slides[0],self.lower.value(),self.upper.value(),self.composite)] if left else []
+        # The views draw the heatmap layer over the image; the PNG gets the same
+        # picture as one image, blended at the current opacity.
+        opacity = self.opacity_fraction()
+        def picture(slide,layer,shown):
+            return blend(slide.base,layer,opacity) if shown and layer is not None else slide.base
+        panes = [(self.slides[0],self.lower.value(),self.upper.value(),
+                  picture(self.slides[0],self.overlay_composite,self.pane_overlays[0]))] if left else []
         if right:
             lower,upper = (field.value() for field in self.threshold_fields(1))
-            panes.append((self.slides[1],lower,upper,self.overlay_b if self.pane_overlays[1] else self.slides[1].base))
+            panes.append((self.slides[1],lower,upper,picture(self.slides[1],self.overlay_b,self.pane_overlays[1])))
         settings = [(lower,upper) for _,lower,upper,_ in panes]
         names = []
         for slide,*_ in panes:

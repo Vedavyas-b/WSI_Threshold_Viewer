@@ -394,17 +394,15 @@ class KeyboardHelpDialog(PaintedTitleBar,W.QDialog):
             groups.addWidget(column_widget,1)
         sections = [
             ('Heatmap',[
-                ('L / Shift+L','Lower threshold: decrease / increase by 1'),
-                ('U / Shift+U','Upper threshold: decrease / increase by 1'),
                 ('H','Show / hide selected image overlay'),
                 ('C','Turn Compare on / off'),
-                ('Shift+< / Shift+>','Overlay opacity: decrease / increase by 5 percentage points'),
             ]),
             ('Application',[
                 ('F1','Open Keyboard Help'),
                 ('Ctrl+S','Save visualization as PNG'),
                 ('Ctrl+E','Export this view as a .wsiview file'),
                 ('Ctrl+O','Open a shared view'),
+                ('Ctrl+Shift+N','New window, with its own slide collection'),
                 ('Ctrl+B','Show / hide sidebar'),
             ]),
             ('Image Navigation',[

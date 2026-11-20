@@ -1,10 +1,31 @@
 """Small reusable widgets: the toggle switch, number and threshold fields, and the bottom notice."""
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+import time
+
+# A wheel step shortly after a touchpad step still counts as touchpad, so a
+# fast two-finger flick that happens to send a whole notch is treated the same.
+TOUCHPAD_MEMORY = .3   # seconds
+
+
+def touchpad_scroll(event,owner):
+    """Whether a wheel event comes from a touchpad rather than a mouse wheel.
+    Windows reports both as wheel events: a mouse wheel moves in whole 120-unit
+    notches, while touchpads send small or pixel-precise steps. owner remembers
+    when its last touchpad step came (last_touchpad_scroll)."""
+    device = event.device()
+    angle = event.angleDelta()
+    touchpad = ((device is not None and device.type() == G.QInputDevice.DeviceType.TouchPad)
+                or not event.pixelDelta().isNull() or event.phase() != C.Qt.NoScrollPhase
+                or angle.x() != 0 or angle.y() % 120 != 0)
+    now = time.monotonic()
+    if touchpad:
+        owner.last_touchpad_scroll = now
+    return touchpad or now-getattr(owner,'last_touchpad_scroll',float('-inf')) < TOUCHPAD_MEMORY
 
 
 class MenuClosingFade(W.QWidget):
     """Noninteractive snapshot: let the native menu release focus immediately."""
-    def __init__(self,parent):
+    def __init__(self,parent,duration,curve):
         super().__init__(parent,C.Qt.ToolTip | C.Qt.FramelessWindowHint
                          | C.Qt.NoDropShadowWindowHint | C.Qt.WindowTransparentForInput
                          | C.Qt.WindowDoesNotAcceptFocus)
@@ -14,8 +35,8 @@ class MenuClosingFade(W.QWidget):
         self.setFocusPolicy(C.Qt.NoFocus)
         self.snapshot = G.QPixmap()
         self.fade = C.QPropertyAnimation(self,b'windowOpacity',self)
-        self.fade.setDuration(110)
-        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.setDuration(duration)
+        self.fade.setEasingCurve(curve)
         self.fade.finished.connect(self.stop)
 
     def start(self,snapshot,geometry,opacity):
@@ -53,17 +74,24 @@ def paint_panel_shadow(widget):
 
 
 class ToolbarMenu(W.QMenu):
-    """Softly opening menu; root menus align below a button, submenus keep Qt's placement."""
+    """Softly opening menu; root menus align below a button, submenus have a panel gap."""
+    BUTTON_TRANSITION_MS = 360
+    BUTTON_TRANSITION_CURVE = C.QEasingCurve.InOutCubic
+    OPEN_MS = CLOSE_MS = BUTTON_TRANSITION_MS
+    OPEN_CURVE = CLOSE_CURVE = BUTTON_TRANSITION_CURVE
+    PANEL_MARGIN = 6
+    PANEL_GAP = 4
+
     def __init__(self,button,parent=None):
         super().__init__(parent)
         self.anchor_button = button
         self.setProperty('toolbarPopup',True)
         self.closing_fade = None
         self.fade = C.QPropertyAnimation(self,b'windowOpacity',self)
-        self.fade.setDuration(140)
+        self.fade.setDuration(self.OPEN_MS)
         self.fade.setStartValue(0.)
         self.fade.setEndValue(1.)
-        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.setEasingCurve(self.OPEN_CURVE)
 
     def showEvent(self,event):
         if self.closing_fade is not None:
@@ -75,12 +103,25 @@ class ToolbarMenu(W.QMenu):
         super().showEvent(event)
         button = self.anchor_button
         if button is None:
+            parent_menu = self.parentWidget()
+            if isinstance(parent_menu,W.QMenu) and self.screen() is not None:
+                # Both windows include 6 px of transparent shadow margin.
+                # Space the visible panels while retaining Qt's vertical placement.
+                panel_margin,gap = self.PANEL_MARGIN,self.PANEL_GAP
+                bounds = parent_menu.geometry()
+                available = self.screen().availableGeometry().adjusted(8,8,-8,-8)
+                right = bounds.right()+1-2*panel_margin+gap
+                left = bounds.left()-self.width()+2*panel_margin-gap
+                x = right if right+self.width() <= available.right()+1 else left
+                x = max(available.left(),min(x,available.right()-self.width()+1))
+                self.move(x,self.y())
             self.fade.start()
             return
         # Six transparent pixels around the rounded panel hold the soft shadow.
         # Align the panel, rather than the shadow's outer edge, with the button.
-        panel_margin = 6
-        position = button.mapToGlobal(C.QPoint(-panel_margin,button.height()-2))
+        panel_margin = self.PANEL_MARGIN
+        position = button.mapToGlobal(C.QPoint(-panel_margin,
+                                               button.height()+self.PANEL_GAP-panel_margin))
         screen = button.screen()
         if screen is not None:
             available = screen.availableGeometry().adjusted(8,8,-8,-8)
@@ -89,13 +130,15 @@ class ToolbarMenu(W.QMenu):
             available = available.intersected(host_bounds)
             position.setX(max(available.left(),min(position.x(),available.right()-self.width()+1)))
             if position.y()+self.height() > available.bottom()+1:
-                position.setY(button.mapToGlobal(C.QPoint(0,-self.height()+2)).y())
+                position.setY(button.mapToGlobal(C.QPoint(0,
+                    -self.height()+panel_margin-self.PANEL_GAP)).y())
             position.setY(max(available.top(),position.y()))
         self.move(position)
         self.fade.start()
 
     def paintEvent(self,event):
-        paint_panel_shadow(self)
+        if self.objectName() != 'exportMenu':
+            paint_panel_shadow(self)
         super().paintEvent(event)
 
     def hideEvent(self,event):
@@ -106,10 +149,115 @@ class ToolbarMenu(W.QMenu):
         if (host is not None and host.isVisible() and host.isActiveWindow()
                 and not C.QCoreApplication.closingDown() and self.windowOpacity() > 0):
             if self.closing_fade is None:
-                self.closing_fade = MenuClosingFade(host)
+                self.closing_fade = MenuClosingFade(host,self.CLOSE_MS,self.CLOSE_CURVE)
             self.closing_fade.start(self.grab(),self.geometry(),self.windowOpacity())
         super().hideEvent(event)
         self.setWindowOpacity(1.)
+
+
+class DropdownArrow(C.QObject):
+    """A small chevron (⌄) that turns to ⌃ while its dropdown is open, and back.
+    By default it turns for SLOWER times the dropdown duration with a soft stop.
+    Buttons can override the duration and easing without changing the dropdown."""
+    SLOWER = 2.
+
+    def __init__(self,widget,*,duration_ms=None,easing=C.QEasingCurve.OutCubic):
+        super().__init__(widget)
+        self.widget = widget
+        self.duration_ms = duration_ms
+        self.easing = easing
+        self.angle = 0.
+        self.timing = {True:140,False:110}   # replaced by follow() with the dropdown's own
+        self.turn = C.QVariantAnimation(self)
+        self.turn.valueChanged.connect(self.set_angle)
+
+    def set_angle(self,angle):
+        self.angle = float(angle)
+        self.widget.update()
+
+    def set_open(self,opened):
+        target = 180. if opened else 0.
+        # A popup can report closing twice (fade start, then hidden): never restart a turn.
+        running = self.turn.state() == C.QAbstractAnimation.Running
+        if (running and self.turn.endValue() == target) or (not running and self.angle == target):
+            return
+        self.turn.stop()
+        self.turn.setDuration(self.duration_ms if self.duration_ms is not None
+                              else round(self.timing[opened]*self.SLOWER))
+        self.turn.setEasingCurve(self.easing)
+        self.turn.setStartValue(self.angle)
+        self.turn.setEndValue(target)
+        self.turn.start()
+
+    def follow(self,popup):
+        """Turn with a popup that has aboutToShow and aboutToHide signals, timed by its own."""
+        self.timing = {True:popup.OPEN_MS,False:popup.CLOSE_MS}
+        popup.aboutToShow.connect(lambda:self.set_open(True))
+        popup.aboutToHide.connect(lambda:self.set_open(False))
+        if hasattr(popup,'closingStarted'):   # a fading popup: turn back as the fade starts
+            popup.closingStarted.connect(lambda:self.set_open(False))
+
+    def paint(self,painter,center,width,color):
+        """An outline chevron width wide, centred on center, turned by the current angle."""
+        height = width*.5
+        painter.save()
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.translate(center)
+        painter.rotate(self.angle)
+        pen = G.QPen(G.QColor(color),1.5)
+        pen.setCapStyle(C.Qt.RoundCap)
+        pen.setJoinStyle(C.Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(C.Qt.NoBrush)
+        painter.drawPolyline(G.QPolygonF([C.QPointF(-width/2,-height/2),C.QPointF(0,height/2),
+                                          C.QPointF(width/2,-height/2)]))
+        painter.restore()
+
+
+class DropdownToolButton(W.QToolButton):
+    """A toolbar button whose ▾ follows its text and turns while its menu is open.
+    The text and arrow are centred together."""
+    GAP = 6
+    ARROW_COLOR = '#1d2939'   # the toolbar buttons' text colour
+
+    def __init__(self,text,parent=None):
+        super().__init__(parent)
+        self.setText(text)
+        # Fade the menu and turn its arrow with the same timing and easing.
+        self.arrow = DropdownArrow(self,duration_ms=ToolbarMenu.BUTTON_TRANSITION_MS,
+                                   easing=ToolbarMenu.BUTTON_TRANSITION_CURVE)
+
+    def setMenu(self,menu):
+        super().setMenu(menu)
+        self.arrow.follow(menu)
+
+    def arrow_width(self):
+        return max(8.,self.fontMetrics().capHeight()*.9)
+
+    def sizeHint(self):
+        return super().sizeHint()+C.QSize(round(self.arrow_width())+self.GAP,0)
+
+    def minimumSizeHint(self):
+        return super().minimumSizeHint()+C.QSize(round(self.arrow_width())+self.GAP,0)
+
+    def paintEvent(self,event):
+        option = W.QStyleOptionToolButton()
+        self.initStyleOption(option)
+        text,option.text = option.text,''
+        painter = W.QStylePainter(self)
+        painter.drawComplexControl(W.QStyle.CC_ToolButton,option)
+        width = self.arrow_width()
+        shift = (width+self.GAP)/2
+        label = W.QStyleOptionToolButton(option)
+        label.text = text
+        label.rect = option.rect.translated(-round(shift),0)
+        painter.drawControl(W.QStyle.CE_ToolButtonLabel,label)
+        metrics = self.fontMetrics()
+        right = (self.width()+metrics.horizontalAdvance(text))/2-round(shift)
+        # On the middle of the letters, like the symbol on Reload Collection.
+        baseline = self.height()/2+(metrics.ascent()-metrics.descent())/2
+        self.arrow.paint(painter,C.QPointF(right+self.GAP+width/2,baseline-metrics.capHeight()/2),
+                         width,self.ARROW_COLOR)
 
 
 class TabAddButton(W.QToolButton):
@@ -447,6 +595,31 @@ class ToggleSwitch(W.QCheckBox):
         painter.end()
 
 
+def scroll_container(widget,event):
+    """Hand a wheel event to the scroll area holding widget (the sidebar), so
+    scrolling over a field scrolls the sidebar instead of stopping at it."""
+    area = widget.parentWidget()
+    while area is not None and not isinstance(area,W.QAbstractScrollArea):
+        area = area.parentWidget()
+    if area is None:
+        event.ignore()
+        return
+    viewport = area.viewport()
+    forwarded = G.QWheelEvent(viewport.mapFromGlobal(event.globalPosition()),event.globalPosition(),
+                              event.pixelDelta(),event.angleDelta(),event.buttons(),event.modifiers(),
+                              event.phase(),event.inverted())
+    W.QApplication.sendEvent(viewport,forwarded)
+    event.accept()
+
+
+def leave_field(field,target):
+    """Move focus out of field: to target (the image) when it can take it, else nowhere."""
+    if target is not None and target.isVisible() and target.isEnabled():
+        target.setFocus(C.Qt.OtherFocusReason)
+    if field.hasFocus():
+        field.clearFocus()
+
+
 class NumberField(W.QDoubleSpinBox):
     def __init__(self):
         super().__init__()
@@ -455,6 +628,12 @@ class NumberField(W.QDoubleSpinBox):
         self.focus_after_enter = None
 
     def keyPressEvent(self,event):
+        if event.key() == C.Qt.Key_Escape:
+            # Esc drops what was typed and leaves the field (to the image, like Enter).
+            self.lineEdit().setText(self.prefix()+self.textFromValue(self.value())+self.suffix())
+            leave_field(self,self.focus_after_enter)
+            event.accept()
+            return
         super().keyPressEvent(event)
         if event.key() in (C.Qt.Key_Return,C.Qt.Key_Enter) and self.focus_after_enter is not None:
             # Enter already committed the value; focus loss must not apply it twice.
@@ -463,7 +642,8 @@ class NumberField(W.QDoubleSpinBox):
 
     def wheelEvent(self,event):
         if not self.allow_wheel_changes:
-            event.ignore()
+            # Scroll the sidebar, as over the threshold fields; the value stays.
+            scroll_container(self,event)
             return
         super().wheelEvent(event)
 
@@ -477,12 +657,16 @@ class NumberField(W.QDoubleSpinBox):
         self.lineEdit().setGeometry(self.rect().adjusted(10,5,-10,-5))
 
 
-class ZoomField(NumberField):
+class PercentField(NumberField):
     """Edit a plain number; display the percentage unit after committing."""
     def __init__(self):
         super().__init__()
         self.setSuffix('%')
         self.editingFinished.connect(lambda:self.display_unit('%'))
+        # Spin boxes take focus from the wheel by default: scrolling over the field
+        # (mouse or touchpad) would start editing it, dropping the % and selecting
+        # the number. Only a click or Tab starts editing.
+        self.setFocusPolicy(C.Qt.StrongFocus)
 
     def display_unit(self,suffix):
         if self.suffix() != suffix:
@@ -494,8 +678,271 @@ class ZoomField(NumberField):
         self.display_unit('')
         super().focusInEvent(event)
 
+
+class ZoomField(PercentField):
+    def __init__(self):
+        super().__init__()
+        # The wheel never changes the zoom here; it scrolls the sidebar instead.
+        self.allow_wheel_changes = False
+
+
+class OpacitySlider(W.QSlider):
+    """The overlay opacity in whole percent, 0 to 100, moving smoothly.
+
+    A click on the track jumps straight to that point (Qt would only step by a page),
+    then dragging continues from there. It never takes focus, so it has no focus
+    outline; pressed() lets the owner commit a typed value first.
+    """
+    pressed = C.Signal()
+
+    def __init__(self,parent=None):
+        super().__init__(C.Qt.Horizontal,parent)
+        self.setObjectName('opacitySlider')
+        self.setRange(0,100)
+        self.setSingleStep(1)
+        self.setPageStep(10)
+        self.setFocusPolicy(C.Qt.NoFocus)
+        self.setCursor(C.Qt.PointingHandCursor)
+
+    def mousePressEvent(self,event):
+        if event.button() == C.Qt.LeftButton:
+            self.pressed.emit()
+            option = W.QStyleOptionSlider()
+            self.initStyleOption(option)
+            handle = self.style().subControlRect(W.QStyle.CC_Slider,option,W.QStyle.SC_SliderHandle,self)
+            if not handle.contains(event.position().toPoint()):
+                groove = self.style().subControlRect(W.QStyle.CC_Slider,option,W.QStyle.SC_SliderGroove,self)
+                x = event.position().x()-groove.x()-handle.width()/2
+                span = max(1,groove.width()-handle.width())
+                self.setValue(W.QStyle.sliderValueFromPosition(self.minimum(),self.maximum(),
+                                                               round(x),span,option.upsideDown))
+        # Qt then starts the drag from the handle, which is now under the pointer.
+        super().mousePressEvent(event)
+
+    WHEEL_STEP = 5   # percent per mouse wheel notch
+
     def wheelEvent(self,event):
-        event.accept()  # Neither zoom nor the containing card should scroll.
+        # A touchpad scrolls the sidebar instead: two-finger scrolling past the
+        # slider must not change the opacity. A mouse wheel still adjusts it.
+        if touchpad_scroll(event,self):
+            event.ignore()
+            return
+        notches = event.angleDelta().y()/120
+        if notches:
+            self.setValue(self.value()+round(notches*self.WHEEL_STEP))
+        event.accept()
+
+
+class ThresholdSlider(W.QWidget):
+    """The lower and upper thresholds on one track: two handles that cannot cross,
+    so the thresholds the slider makes are always valid (equal is allowed).
+
+    The track spans the slide's usual distances (set_range). Dragging sends
+    moved(lower, upper) on every step and released() at the end; a click on the
+    track moves the nearer handle there and keeps dragging it. Empty thresholds
+    show hollow handles at the example values; moving either fills both. A mouse
+    wheel moves the handle nearer the pointer (moved, with dragging False); a
+    touchpad scrolls the sidebar instead. It never takes focus.
+    """
+    pressed = C.Signal()
+    moved = C.Signal(float,float)
+    released = C.Signal()
+    HANDLE = 16
+    TRACK = 4
+    TEAL,TRACK_COLOR,DISABLED = G.QColor('#0f7e87'),G.QColor('#e2e8f0'),G.QColor('#cbd5e1')
+
+    def __init__(self,placeholder=(500.,580.),parent=None):
+        super().__init__(parent)
+        self.setObjectName('thresholdSlider')
+        self.setFocusPolicy(C.Qt.NoFocus)
+        self.setMouseTracking(True)   # the handle under the pointer lights up
+        self.setCursor(C.Qt.PointingHandCursor)
+        self.setFixedHeight(22)
+        self.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed)
+        self.minimum,self.maximum = 0.,1000.
+        self.lower = self.upper = None
+        self.placeholder = placeholder
+        self.dragging = None   # 'lower' or 'upper' while a handle is dragged
+        self.hovered = None
+
+    # ----- values
+
+    def set_range(self,minimum,maximum):
+        minimum,maximum = float(minimum),float(maximum)
+        if maximum <= minimum:
+            maximum = minimum+1
+        if (minimum,maximum) != (self.minimum,self.maximum):
+            self.minimum,self.maximum = minimum,maximum
+            self.update()
+
+    def set_values(self,lower,upper):
+        """Show the fields' thresholds (None when empty); sends nothing."""
+        if (lower,upper) != (self.lower,self.upper):
+            self.lower,self.upper = lower,upper
+            self.update()
+
+    def shown(self):
+        """The handle positions: the thresholds, or the examples while one is empty."""
+        if self.lower is None or self.upper is None:
+            return tuple(float(value) for value in self.placeholder)
+        return self.lower,self.upper
+
+    def wheel_step(self):
+        """About 1% of the track per notch, in whole numbers."""
+        return max(1,round((self.maximum-self.minimum)/100))
+
+    # ----- geometry
+
+    def span(self):
+        left = self.HANDLE/2+1
+        return left,max(1.,self.width()-self.HANDLE-2)
+
+    def x_of(self,value):
+        left,width = self.span()
+        fraction = (min(max(value,self.minimum),self.maximum)-self.minimum)/(self.maximum-self.minimum)
+        return left+fraction*width
+
+    def value_at(self,x):
+        left,width = self.span()
+        fraction = min(max((x-left)/width,0.),1.)
+        return float(round(self.minimum+fraction*(self.maximum-self.minimum)))
+
+    def nearer(self,x):
+        lower,upper = self.shown()
+        a,b = self.x_of(lower),self.x_of(upper)
+        if abs(a-b) < .5:
+            # Handles on top of each other: go the way the pointer is.
+            return 'upper' if x > a else 'lower'
+        return 'lower' if abs(x-a) <= abs(x-b) else 'upper'
+
+    def move_handle(self,handle,value):
+        lower,upper = self.shown()
+        if handle == 'lower':
+            lower = min(value,upper)
+        else:
+            upper = max(value,lower)
+        if (lower,upper) != (self.lower,self.upper):
+            self.lower,self.upper = lower,upper
+            self.update()
+            self.moved.emit(lower,upper)
+
+    # ----- input
+
+    def mousePressEvent(self,event):
+        if event.button() != C.Qt.LeftButton or not self.isEnabled():
+            return super().mousePressEvent(event)
+        self.pressed.emit()
+        x = event.position().x()
+        self.dragging = self.nearer(x)
+        self.move_handle(self.dragging,self.value_at(x))
+        event.accept()
+
+    def mouseMoveEvent(self,event):
+        x = event.position().x()
+        if self.dragging:
+            self.move_handle(self.dragging,self.value_at(x))
+        else:
+            hovered = self.nearer(x)
+            if hovered != self.hovered:
+                self.hovered = hovered
+                self.update()
+        event.accept()
+
+    def mouseReleaseEvent(self,event):
+        if self.dragging and event.button() == C.Qt.LeftButton:
+            self.dragging = None
+            self.update()
+            self.released.emit()
+        event.accept()
+
+    def leaveEvent(self,event):
+        self.hovered = None
+        self.update()
+        super().leaveEvent(event)
+
+    def wheelEvent(self,event):
+        # Like the opacity slider: a touchpad scrolls the sidebar, a mouse wheel
+        # moves the handle nearer the pointer.
+        if touchpad_scroll(event,self) or not self.isEnabled():
+            event.ignore()
+            return
+        notches = event.angleDelta().y()/120
+        if notches:
+            handle = self.nearer(event.position().x())
+            value = self.shown()[0 if handle == 'lower' else 1]
+            self.move_handle(handle,float(round(value+notches*self.wheel_step())))
+        event.accept()
+
+    # ----- drawing
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        middle = self.height()/2
+        left,width = self.span()
+        painter.setPen(C.Qt.NoPen)
+        painter.setBrush(self.TRACK_COLOR)
+        painter.drawRoundedRect(C.QRectF(left,middle-self.TRACK/2,width,self.TRACK),2,2)
+        enabled = self.isEnabled()
+        empty = self.lower is None or self.upper is None
+        accent = self.TEAL if enabled and not empty else self.DISABLED
+        lower,upper = self.shown()
+        a,b = self.x_of(lower),self.x_of(upper)
+        if not empty:
+            painter.setBrush(accent)
+            painter.drawRoundedRect(C.QRectF(a,middle-self.TRACK/2,max(0.,b-a),self.TRACK),2,2)
+        radius = self.HANDLE/2-.5
+        for name,x in (('lower',a),('upper',b)):
+            active = enabled and (self.dragging == name or (not self.dragging and self.hovered == name))
+            painter.setPen(G.QPen(accent if not empty else (self.TEAL if enabled else self.DISABLED),1))
+            painter.setBrush(G.QColor('#eef8f8') if active else G.QColor('#f8fafc' if not enabled else '#ffffff'))
+            painter.drawEllipse(C.QPointF(x,middle),radius,radius)
+        painter.end()
+
+
+class ResetButton(W.QPushButton):
+    """A small button whose enabled and disabled looks change with a short fade,
+    rather than at once. It is always drawn in its enabled style; a pale veil
+    over it fades in when it is disabled. Clicks follow isEnabled() at once."""
+    FADE_MS = 160
+
+    def __init__(self,text,parent=None):
+        super().__init__(text,parent)
+        self.setObjectName('resetViewButton')
+        self.veil = 0. if self.isEnabled() else 1.
+        self.fade = C.QVariantAnimation(self)
+        self.fade.setDuration(self.FADE_MS)
+        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.valueChanged.connect(self.set_veil)
+
+    def set_veil(self,value):
+        self.veil = float(value)
+        self.update()
+
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type() == C.QEvent.EnabledChange:
+            target = 0. if self.isEnabled() else 1.
+            self.fade.stop()
+            if not self.isVisible():
+                self.set_veil(target)
+                return
+            self.fade.setStartValue(self.veil)
+            self.fade.setEndValue(target)
+            self.fade.start()
+
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        if self.veil <= .001:
+            return
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setPen(C.Qt.NoPen)
+        color = G.QColor('#f8fafc')
+        color.setAlphaF(.72*self.veil)
+        painter.setBrush(color)
+        painter.drawRoundedRect(C.QRectF(self.rect()),11,11)
+        painter.end()
 
 
 class DisclosureButton(W.QToolButton):
@@ -635,6 +1082,12 @@ class ThresholdField(W.QLineEdit):
             self.committed.emit()
 
     def keyPressEvent(self,event):
+        if event.key() == C.Qt.Key_Escape:
+            # Esc drops what was typed and leaves the field (to the image, like Enter).
+            self.setText('' if self.current is None else f'{self.current:g}')
+            leave_field(self,self.focus_after_enter)
+            event.accept()
+            return
         super().keyPressEvent(event)
         if event.key() in (C.Qt.Key_Return,C.Qt.Key_Enter):
             self.commit(force=True)
