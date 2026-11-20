@@ -247,6 +247,14 @@ show the same value. Opacity changes show at once, while you drag, because the
 heatmap is drawn as a layer over the image: changing opacity never renders the
 heatmap again. In Compare it applies to both images.
 
+When a heatmap appears where none was shown (the first one after you enter the
+thresholds, or the first after fixing invalid thresholds), the card over the
+image says **Updating Heatmap** until the heatmap is ready; then the card fades
+out while the heatmap fades in, at the same time, like a newly loaded slide.
+Invalid thresholds work the other way round: the warning card and its shade fade
+in while the heatmap fades out. Other threshold changes recolour the shown
+heatmap with a brief cross-fade (about a tenth of a second) instead of a jump.
+
 **Show Overlay (H)** switches the heatmap layer on and off immediately, without
 another render. Threshold changes refresh the cached heatmap in the background,
 even while the overlay is hidden; a newly requested heatmap must finish

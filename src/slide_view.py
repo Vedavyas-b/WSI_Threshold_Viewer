@@ -3,6 +3,14 @@ import time
 import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from uuid import uuid4
+from workspace_loading import WorkspaceLoading
+
+# A heatmap appearing fades in a little longer than the loading veil fades out,
+# so the colours settle in after the slide is revealed.
+HEATMAP_FADE_IN_MS = 220
+# New thresholds recolour the shown heatmap over a brief cross-fade: just enough
+# not to be an instant jump, short enough never to feel like waiting.
+RECOLOUR_MS = 120
 
 
 class SlideView(W.QGraphicsView):
@@ -38,6 +46,30 @@ class SlideView(W.QGraphicsView):
             item.setTransformationMode(C.Qt.SmoothTransformation)
         self.overlay_item.setZValue(1)
         self.overlay_source = None
+        # The overlay opacity chosen in the sidebar; a fade-in ends at it.
+        self.overlay_opacity = 1.
+        self.overlay_fade = C.QVariantAnimation(self)
+        self.overlay_fade.setDuration(HEATMAP_FADE_IN_MS)
+        self.overlay_fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.overlay_fade.valueChanged.connect(lambda value:self.overlay_item.setOpacity(float(value)))
+        self.overlay_fade.finished.connect(self.finish_overlay_fade)
+        self.overlay_hiding = False   # fading out under a threshold card, then hidden
+        # New thresholds: a short cross-fade from the old colours (old item, new child).
+        self.recolour_items = None
+        self.recolour_fade = C.QVariantAnimation(self)
+        self.recolour_fade.setDuration(RECOLOUR_MS)
+        self.recolour_fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.recolour_fade.setStartValue(0.)
+        self.recolour_fade.setEndValue(1.)
+        self.recolour_fade.valueChanged.connect(self.set_recolour_progress)
+        self.recolour_fade.finished.connect(self.finish_recolour)
+        # Notice cards fade in and out with the timing of the loading veil.
+        self.fading_notice = None
+        self.notice_alpha = 1.
+        self.notice_fade = C.QVariantAnimation(self)
+        self.notice_fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.notice_fade.valueChanged.connect(self.set_notice_alpha)
+        self.notice_fade.finished.connect(self.finish_notice_fade)
         self.wsi_source = None
         self.tile_items = {}
         self.tile_requests = {}
@@ -289,7 +321,9 @@ class SlideView(W.QGraphicsView):
             painter.drawText(rect.adjusted(20,18,-20,18),C.Qt.AlignCenter,'Load a base image, tissue mask and mapping CSV to begin.')
             painter.end()
         elif self.notice:
-            self.paint_notice(*self.notice)
+            self.paint_notice(*self.notice,self.notice_alpha)
+        elif self.fading_notice:
+            self.paint_notice(*self.fading_notice,self.notice_alpha)
         elif self.detail_error or self.detail_notice:
             painter = G.QPainter(self.viewport())
             painter.fillRect(C.QRect(8,8,min(self.viewport().width()-16,480),36),G.QColor('#fff4d6'))
@@ -300,13 +334,48 @@ class SlideView(W.QGraphicsView):
 
     def set_notice(self,title=None,text=None):
         """Show a centred card over a lightly shaded slide, or clear it."""
+        """Show a centred card over a lightly shaded slide, or clear it. Like the
+        loading veil, the card and its shade fade in and out; a card replacing
+        another only changes its text."""
         notice = (title,text) if title else None
-        if notice != self.notice:
-            self.notice = notice
-            self.viewport().update()
+        if notice == self.notice:
+            return
+        previous = self.notice
+        self.notice = notice
+        if notice is None:
+            self.fading_notice = previous
+            self.animate_notice(0.,WorkspaceLoading.FADE_OUT_MS)
+        elif previous is None:
+            # From nothing, or from a card still fading out (continue from its alpha).
+            if self.fading_notice is None:
+                self.notice_alpha = 0.
+            self.fading_notice = None
+            self.animate_notice(1.,WorkspaceLoading.FADE_IN_MS)
+        self.viewport().update()
 
-    def paint_notice(self,title,text):
+    def animate_notice(self,target,duration):
+        self.notice_fade.stop()
+        if not self.isVisible():
+            self.set_notice_alpha(target)
+            self.finish_notice_fade()
+            return
+        self.notice_fade.setDuration(duration)
+        self.notice_fade.setStartValue(self.notice_alpha)
+        self.notice_fade.setEndValue(target)
+        self.notice_fade.start()
+
+    def set_notice_alpha(self,value):
+        self.notice_alpha = float(value)
+        self.viewport().update()
+
+    def finish_notice_fade(self):
+        if self.notice is None:
+            self.fading_notice = None
+        self.viewport().update()
+
+    def paint_notice(self,title,text,alpha=1.):
         painter = G.QPainter(self.viewport())
+        painter.setOpacity(alpha)
         painter.setRenderHint(G.QPainter.Antialiasing)
         rect = self.viewport().rect()
         painter.fillRect(rect,G.QColor(29,41,57,46))
@@ -361,28 +430,125 @@ class SlideView(W.QGraphicsView):
         self.viewport().update()
 
     def clear_overlay(self):
+        self.finish_recolour()
         self.overlay_item.setPixmap(G.QPixmap())
         self.overlay_source = None
         self.set_overlay_visible(False)
 
-    def cache_overlay(self,layer,visible,pixmap=None):
+    def cache_overlay(self,layer,visible,pixmap=None,fade=True):
         """Show an RGBA heatmap layer (engine.render_layer) over the image. Convert it
-        only when the layer changed; pixmap shares an existing conversion."""
+        only when the layer changed; pixmap shares an existing conversion.
+
+        A heatmap appearing where none was shown fades in, like a loaded slide: the
+        first one for a slide, or the first after a threshold card hid it (invalid
+        thresholds) or a rebuild cleared it. A shown heatmap recoloured by new
+        thresholds changes over a short cross-fade instead of at once."""
+        appearing = (self.overlay_source is None or self.overlay_item.pixmap().isNull()
+                     or not self.overlay_item.isVisible() or self.overlay_hiding)
         if layer is not self.overlay_source or self.overlay_item.pixmap().isNull():
+            self.finish_recolour()
+            previous = self.overlay_item.pixmap()
             self.overlay_item.setPixmap(pixmap if pixmap is not None else self.pixmap_from(layer))
             self.overlay_source = layer
-        self.set_overlay_visible(visible)
+            if (fade and not appearing and visible and self.isVisible() and not previous.isNull()
+                    and self.overlay_fade.state() != C.QAbstractAnimation.Running):
+                self.start_recolour(previous)
+                return
+        if fade and appearing and visible and self.isVisible():
+            self.fade_overlay(True)
+        else:
+            self.set_overlay_visible(visible)
+
+    def start_recolour(self,previous):
+        """Cross-fade from the previous colours to the new ones.
+
+        The old layer is drawn at full strength with the new one on top fading in,
+        and that pair is shown at the overlay opacity as one image (an opacity
+        effect). Both layers share the tissue mask, so every frame is exactly the
+        picture between the old and the new heatmap, with no dip in strength. Qt
+        draws the effect only for the visible part of the slide."""
+        old = W.QGraphicsPixmapItem(previous)
+        new = W.QGraphicsPixmapItem(self.overlay_item.pixmap(),old)   # a child draws above its parent
+        for item in (old,new):
+            item.setShapeMode(W.QGraphicsPixmapItem.BoundingRectShape)
+            item.setTransformationMode(C.Qt.SmoothTransformation)
+        old.setZValue(self.overlay_item.zValue()+.1)
+        new.setOpacity(0.)
+        effect = W.QGraphicsOpacityEffect()
+        effect.setOpacity(self.overlay_opacity)
+        old.setGraphicsEffect(effect)
+        self.scene().addItem(old)
+        self.recolour_items = (old,new)
+        # The real overlay waits underneath, unseen, with the new colours.
+        self.overlay_item.setOpacity(0.)
+        self.recolour_fade.start()
+
+    def finish_recolour(self):
+        """End a cross-fade at once: only the new heatmap remains, as usual."""
+        if self.recolour_items is None:
+            return
+        self.recolour_fade.stop()
+        old,_ = self.recolour_items
+        self.recolour_items = None
+        self.scene().removeItem(old)   # its child and effect go with it
+        self.overlay_item.setOpacity(self.overlay_opacity)
+
+    def set_recolour_progress(self,value):
+        if self.recolour_items is not None:
+            self.recolour_items[1].setOpacity(float(value))
 
     def set_overlay_opacity(self,opacity):
         """Qt blends the layer over the image while drawing, and only the visible
-        part: changing opacity needs no new render and no pixmap conversion."""
+        part: changing opacity needs no new render and no pixmap conversion.
+        A change during a fade ends it at once."""
+        self.overlay_opacity = opacity
+        self.finish_recolour()
+        if self.overlay_fade.state() == C.QAbstractAnimation.Running:
+            self.overlay_fade.stop()
+            self.finish_overlay_fade()
         if self.overlay_item.opacity() != opacity:
             self.overlay_item.setOpacity(opacity)
 
-    def set_overlay_visible(self,visible):
-        # The layer is clear outside the tissue mask, so the image (and a WSI's
-        # sharper tiles) always stays drawn underneath it.
-        self.overlay_item.setVisible(visible and not self.overlay_item.pixmap().isNull())
+    def set_overlay_visible(self,visible,fade=False):
+        """The layer is clear outside the tissue mask, so the image (and a WSI's
+        sharper tiles) always stays drawn underneath it. Show Overlay (H) switches
+        at once; a threshold card hiding the heatmap passes fade=True."""
+        shown = visible and not self.overlay_item.pixmap().isNull()
+        if shown and self.overlay_hiding:
+            self.fade_overlay(True)   # shown again before it had faded out
+            return
+        if not shown and fade and self.overlay_hiding:
+            return   # already fading out: let it finish
+        if shown == self.overlay_item.isVisible() and not self.overlay_hiding:
+            return
+        self.finish_recolour()
+        if not shown and fade and self.overlay_item.isVisible() and self.isVisible():
+            self.fade_overlay(False)
+            return
+        self.overlay_fade.stop()
+        self.overlay_hiding = False
+        self.overlay_item.setOpacity(self.overlay_opacity)
+        self.overlay_item.setVisible(shown)
+
+    def fade_overlay(self,showing):
+        """Fade the layer in to the overlay opacity, or out and then hide it. Either
+        continues from the opacity it has now, so reversing midway does not jump."""
+        self.finish_recolour()
+        start = self.overlay_item.opacity() if self.overlay_item.isVisible() else 0.
+        self.overlay_fade.stop()
+        self.overlay_hiding = not showing
+        self.overlay_fade.setDuration(HEATMAP_FADE_IN_MS if showing else WorkspaceLoading.FADE_IN_MS)
+        self.overlay_fade.setStartValue(start)
+        self.overlay_fade.setEndValue(self.overlay_opacity if showing else 0.)
+        self.overlay_item.setOpacity(start)
+        self.overlay_item.setVisible(True)
+        self.overlay_fade.start()
+
+    def finish_overlay_fade(self):
+        if self.overlay_hiding:
+            self.overlay_hiding = False
+            self.overlay_item.setVisible(False)
+        self.overlay_item.setOpacity(self.overlay_opacity)
 
     def fit(self):
         self.zoom_point = None

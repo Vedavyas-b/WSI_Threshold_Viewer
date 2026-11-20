@@ -56,6 +56,10 @@ SLIDE_SERIALS = itertools.count(1)
 SIDEBAR_WIDTH = 284
 FIELD_WIDTH = 100
 DEFAULT_OPACITY = .6   # 0 to 1; the field shows it as a percentage
+# The cards over an image waiting for thresholds, and the one shown once valid
+# thresholds are entered until their heatmap is ready.
+UPDATING_CARD = ('Updating Heatmap','Applying the thresholds')
+THRESHOLD_CARDS = ('No Thresholds Entered','Invalid Thresholds',UPDATING_CARD[0])
 # Where the last saved PNG folder is remembered between sessions.
 SETTINGS_NAME = ('WSI Anomaly Heatmap Visualizer','WSI Anomaly Heatmap Visualizer')
 
@@ -488,8 +492,9 @@ class WsiTab(W.QWidget):
                     overlay = self.overlay_composite if pane == 0 else self.overlay_b
                     if overlay is not None:
                         pixmap = original.overlay_item.pixmap()
+                        # A copy of a heatmap already shown: it appears at once, without a fade.
                         view.cache_overlay(overlay,original.overlay_item.isVisible(),
-                                           pixmap if not pixmap.isNull() else None)
+                                           pixmap if not pixmap.isNull() else None,fade=False)
                     if pane == 1:
                         self.view_b_source = slide.base
             self.status.setTextFormat(source.status.textFormat())
@@ -791,11 +796,16 @@ class WsiTab(W.QWidget):
             if slide.distance is not None and empty:
                 view.set_notice('No Thresholds Entered','Enter the lower and upper thresholds to build the heatmap')
                 missing.append(pane)
-                view.set_overlay_visible(False)
+                view.set_overlay_visible(False,fade=True)   # fades out as the card fades in
             elif slide.distance is not None and upper.value() < lower.value():
                 view.set_notice('Invalid Thresholds','The upper threshold must be at least the lower threshold')
                 missing.append(pane)
-                view.set_overlay_visible(False)
+                view.set_overlay_visible(False,fade=True)   # fades out as the card fades in
+            elif (slide.distance is not None and view.notice and view.notice[0] in THRESHOLD_CARDS
+                  and self.heatmap_pending()):
+                # Valid now, but the heatmap is still rendering: keep the card (saying so)
+                # until it is ready, so the card fades out as the heatmap fades in.
+                view.set_notice(*UPDATING_CARD)
             elif self.comparing() and slide.base is not None and not slide.complete():
                 needed = [lower_first(INPUT_NAMES[key]) for key in INPUT_NAMES if slide.input_path(key) is None]
                 view.set_notice('Inputs Missing','Load the ' + ' and '.join(needed) + ' for this WSI')
@@ -1331,9 +1341,14 @@ class WsiTab(W.QWidget):
         self.preview()
 
     def schedule(self,*args):
-        self.update_threshold_prompts()
         self.revision += 1
         self.timer.start()
+        # After starting the timer, so the prompts know a heatmap is on its way.
+        self.update_threshold_prompts()
+
+    def heatmap_pending(self):
+        """Whether a heatmap for the current thresholds is still on its way."""
+        return self.busy or self.timer.isActive() or self.immediate_preview_pending
 
     def opacity_fraction(self):
         """The overlay opacity from 0 to 1, as views, saved views and exports use it."""
