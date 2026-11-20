@@ -597,6 +597,20 @@ class SlideView(W.QGraphicsView):
             self.overlay_item.setVisible(False)
         self.overlay_item.setOpacity(self.overlay_opacity)
 
+    def fit_scale(self):
+        """The zoom (as a scale) at which the whole image fits the view, or None
+        without an image. It is the furthest the view zooms out."""
+        # Qt's fitInView leaves a 2 px margin inside the viewport; match it.
+        rect,viewport = self.item.boundingRect(),self.viewport().rect().adjusted(2,2,-2,-2)
+        if rect.isEmpty() or viewport.isEmpty():
+            return None
+        return min(viewport.width()/rect.width(),viewport.height()/rect.height())
+
+    def below_fit(self,scale):
+        """Whether scale would show the image smaller than Fit."""
+        fit = self.fit_scale()
+        return fit is not None and scale < fit*(1-1e-6)
+
     def fit(self):
         self.zoom_point = None
         self.auto_fit = True
@@ -606,6 +620,10 @@ class SlideView(W.QGraphicsView):
 
     def set_zoom_percentage(self,percentage):
         if self.item.pixmap().isNull() or not np.isfinite(percentage) or not .1 <= percentage <= 10000:
+            return
+        if self.below_fit(percentage/100):
+            # Never smaller than the whole image: Fit is as far out as the view goes.
+            self.fit()
             return
         self.auto_fit = False
         self.fit_timer.stop()
@@ -651,6 +669,12 @@ class SlideView(W.QGraphicsView):
             return
         # One mouse notch zooms by 1.2; touchpad steps zoom in proportion to their size.
         factor = 1.2**(event.angleDelta().y()/120)
+        if factor < 1 and self.below_fit(self.transform().m11()*factor):
+            # Zooming out stops at Fit, where the whole image shows.
+            if not self.auto_fit:
+                self.fit()
+            event.accept()
+            return
         if .001 < self.transform().m11()*factor < 100:
             self.auto_fit = False
             self.fit_timer.stop()

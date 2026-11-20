@@ -339,6 +339,8 @@ Pan** (in Compare), then the zoom percentage and **Fit (F)**.
 
 - New images open fitted to the workspace. Fit follows window and tab size
   changes until you zoom; **Fit (F)** restores it.
+- Fit is as far out as the view goes: the mouse wheel stops there, and a typed
+  percentage below it shows the image fitted instead.
 - To zoom to a place, click it in the image, then type a zoom percentage and
   press Enter or leave the field. That place is centred where the image bounds
   allow. Without a selected place, the current view centre is kept. Dragging to
