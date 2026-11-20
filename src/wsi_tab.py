@@ -249,6 +249,9 @@ class WsiTab(W.QWidget):
         # what the next export changed. Kept when an input is replaced: that is an edit.
         self.view_history = None
         self.history_baseline = None
+        # Whether Link Zoom and Pan could be used at the last update: it turns on by
+        # itself when the same WSI first shows on both sides.
+        self.link_was_available = False
         # Where a shared view was looking when opened (or last exported), for Reset.
         self.import_navigation = None
         # The threshold slider whose handle is being dragged: full renders wait for
@@ -497,6 +500,8 @@ class WsiTab(W.QWidget):
         try:
             for name in ('compare','same_thresholds','link_views','show_overlay'):
                 getattr(self,name).setChecked(getattr(source,name).isChecked())
+            # The copy keeps the source's link choice instead of turning it on by default.
+            self.link_was_available = source.link_was_available
             for name in ('lower','upper','lower_b','upper_b'):
                 field,original = getattr(self,name),getattr(source,name)
                 field.setValue(original.value())
@@ -735,8 +740,22 @@ class WsiTab(W.QWidget):
         right = self.slides[1]
         return right is not None and right is not self.slides[0]
 
+    def same_wsi_on_both_sides(self):
+        """Both sides show one WSI: the same inputs, or other inputs (such as another
+        mapping CSV or mask) of a slide with the same name."""
+        left,right = self.slides
+        if left is None or right is None:
+            return False
+        if right is left:
+            return True
+        bases = left.paths.get('base'),right.paths.get('base')
+        return all(bases) and input_slide_id(bases[0],'base') == input_slide_id(bases[1],'base')
+
     def navigation_link_available(self):
-        return self.slides[1] is self.slides[0] and self.base is not None
+        """Zoom and pan can be linked once both sides show the same WSI's image."""
+        right = self.slides[1]
+        return (self.base is not None and self.same_wsi_on_both_sides()
+                and (right is self.slides[0] or right.base is not None))
 
     def uses_same_thresholds(self):
         return self.comparing() and self.right_is_other_wsi() and self.same_thresholds.isChecked()
@@ -869,6 +888,11 @@ class WsiTab(W.QWidget):
         self.compare.setEnabled(self.library_pending_key is None
                                 and not (self.busy and self.pane_library_request is not None))
         can_link = self.navigation_link_available()
+        if can_link and not self.link_was_available and self.comparing():
+            # The same WSI now shows on both sides: link them by default. An opened
+            # view sets its own choice after this, and a later untick is kept.
+            self.link_views.setChecked(True)
+        self.link_was_available = can_link
         self.link_views.setEnabled(self.comparing() and can_link)
         self.link_views.setToolTip('Zoom and pan both images together' if can_link else
                                   'Linked navigation is available when comparing the same WSI.')
@@ -1126,7 +1150,15 @@ class WsiTab(W.QWidget):
         target = self.view_b if source is self.view else self.view
         if target.item.pixmap().isNull():
             return
-        if target.transform() != source.transform() and source.zoom_enabled and not target.zoom_enabled:
+        # Images of one WSI can be saved at different sizes: match the same part of the
+        # slide (positions as fractions of each image), not the same pixels.
+        source_rect,target_rect = source.item.boundingRect(),target.item.boundingRect()
+        ratio = source_rect.width()/target_rect.width() if target_rect.width() else 1.
+        transform = source.transform()
+        if ratio != 1:
+            transform = G.QTransform(transform)
+            transform.scale(ratio,ratio)
+        if target.transform() != transform and source.zoom_enabled and not target.zoom_enabled:
             return
         self.syncing_views = True
         try:
@@ -1135,9 +1167,13 @@ class WsiTab(W.QWidget):
             target.zoom_point = source.zoom_point
             # During a drag only the centre changes. Reapplying the transform
             # needlessly recalculates the target's scrollbars and anchor.
-            if target.transform() != source.transform():
-                target.setTransform(source.transform())
-            target.centerOn(source.mapToScene(source.viewport().rect().center()))
+            if target.transform() != transform:
+                target.setTransform(transform)
+            center = source.mapToScene(source.viewport().rect().center())
+            if ratio != 1 and source_rect.height():
+                center = C.QPointF(center.x()/source_rect.width()*target_rect.width(),
+                                   center.y()/source_rect.height()*target_rect.height())
+            target.centerOn(center)
             target.schedule_tiles()
             self.sync_zoom_percentage(source.transform().m11()*100)
         finally:

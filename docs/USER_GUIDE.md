@@ -393,9 +393,13 @@ slide is independent: changing either tab does not change the other.
   Overlay** and **H** then apply to that image; each side keeps its own overlay
   visibility, which shared views, Duplicate Tab and saved PNGs keep. Opacity is
   shared.
-- **Navigation.** **Link Zoom and Pan** starts on for the same WSI and can be
-  switched off. For different WSIs or an empty side, it is off and disabled,
-  including when opening a shared view. Click a place in either image before
+- **Navigation.** **Link Zoom and Pan** turns on by itself once both sides show
+  the same WSI, judged by its name, also when the sides use other inputs (for
+  example the `mapping` CSV against a `mapping_1.7_1.8_blur_1.0` one). It can be
+  switched off, and stays off until you switch it on again. If the two base images
+  are saved at different sizes, linking matches the same part of the slide. For
+  different WSIs or an empty side, it is off and disabled, including when opening a
+  shared view. Click a place in either image before
   typing a zoom percentage; **Fit (F)** requires valid thresholds for the active
   pane and skips panes without them. The L / U shortcuts act on the
   selected image's thresholds, and Enter in a threshold field returns focus to
