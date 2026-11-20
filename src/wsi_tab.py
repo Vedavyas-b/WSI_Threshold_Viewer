@@ -28,7 +28,7 @@ from slide_picker import PanePlaceholder
 from heatmap_export import anomaly_percentage, save_visualization, threshold_label, unique_path
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
-from native_controls import AdvancedInputs, ZoomField, OpacitySlider, PercentField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
+from native_controls import AdvancedInputs, ZoomField, OpacitySlider, PercentField, ResetButton, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch
 from native_dialogs import ErrorDialog, ask
 from supplied_loading import load_manual_base as load_base, load_supplied_study
 from view_file import verify_generated_mask
@@ -244,6 +244,8 @@ class WsiTab(W.QWidget):
         self.imported = None
         self.import_changed = False
         self.import_baseline = None
+        # Where a shared view was looking when opened (or last exported), for Reset.
+        self.import_navigation = None
         # The threshold slider whose handle is being dragged: full renders wait for
         # the release, and a coarse heatmap follows the handle meanwhile.
         self.threshold_drag = None
@@ -338,7 +340,15 @@ class WsiTab(W.QWidget):
         self.form.addWidget(self.advanced_inputs)
         self.upload_buttons,self.input_ticks = self.load_buttons(None,self.advanced_inputs.form)
         self.mapping_button = self.upload_buttons['csv']  # All three controls stay in Manual Inputs.
-        self.heatmap_section = self.section('Heatmap')
+        # Only in tabs opened from a shared view: back to the view as it was opened.
+        self.reset_button = ResetButton('↺ Reset')
+        self.reset_button.setToolTip('Reset to the shared view: its thresholds, opacity, overlay, '
+                                     'Compare options, zoom and position, as it was opened.')
+        self.reset_button.setAccessibleName('Reset to Shared View')
+        self.reset_button.setEnabled(False)
+        self.reset_button.hide()
+        self.reset_button.clicked.connect(self.reset_to_shared_view)
+        self.heatmap_section = self.section('Heatmap',trailing=self.reset_button)
         self.setting_a_label = W.QLabel('LEFT')
         self.setting_a_label.setObjectName('helpSection')
         self.setting_a_label.hide()
@@ -861,6 +871,7 @@ class WsiTab(W.QWidget):
             control.setEnabled(right is not None and right.distance is not None)
         for slider in self.threshold_sliders():
             self.sync_threshold_slider(slider)
+        self.update_reset_button()
         self.opacity.setEnabled(self.has_heatmap())
         self.opacity_slider.setEnabled(self.has_heatmap())
         self.show_overlay.setEnabled(self.active_overlay() is not None)
@@ -1309,7 +1320,8 @@ class WsiTab(W.QWidget):
         blocker = C.QSignalBlocker(self.zoom_field)
         self.zoom_field.setValue(value)
 
-    def section(self,title,scope=None):
+    def section(self,title,scope=None,trailing=None):
+        """A titled group of rows; trailing is a small widget at the right of the title."""
         group = W.QFrame()
         group.setObjectName('section')
         self.form = W.QVBoxLayout(group)
@@ -1321,7 +1333,14 @@ class WsiTab(W.QWidget):
             heading.setWordWrap(True)
             heading.setMinimumWidth(0)
             heading.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
-        self.form.addWidget(heading)
+        if trailing is None:
+            self.form.addWidget(heading)
+        else:
+            row = W.QHBoxLayout()
+            row.setContentsMargins(0,0,0,0)
+            row.addWidget(heading,1,C.Qt.AlignVCenter)
+            row.addWidget(trailing,0,C.Qt.AlignVCenter)
+            self.form.addLayout(row)
         self.panel_layout.addWidget(group)
         return group
 
@@ -1459,6 +1478,51 @@ class WsiTab(W.QWidget):
         if self.has_heatmap():
             self.update_results()   # the anomaly percentage follows the handles too
 
+    # ----- reset an opened shared view
+
+    def update_reset_button(self):
+        """Only an opened shared view shows Reset; it is usable once something changed."""
+        if not hasattr(self,'reset_button'):
+            return   # the sidebar is still being built
+        shown = bool(self.imported) and self.import_baseline is not None
+        self.reset_button.setVisible(shown)
+        self.reset_button.setEnabled(shown and self.import_changed and not self.busy and not self.importing)
+
+    def reset_to_shared_view(self):
+        """Back to the shared view as it was opened (or last exported): thresholds,
+        opacity, overlay, Compare options, then zoom and position."""
+        base = self.import_baseline
+        if base is None or not self.import_changed or self.busy or self.importing:
+            return
+        self.focus_image()
+        if self.comparing() != base['compare']:
+            self.compare.setChecked(base['compare'])
+        if base['compare']:
+            self.same_thresholds.setChecked(base['same_thresholds'] and self.right_is_other_wsi())
+            self.link_views.setChecked(base['linked'] and self.navigation_link_available())
+        for pane,saved in enumerate(base['panes']):
+            for field,value in zip(self.threshold_fields(pane),saved['thresholds']):
+                field.setValue(value)
+        self.opacity.setValue(base['opacity'])
+        for pane,shown in enumerate(base['overlay']):
+            self.pane_overlays[pane] = shown
+        self.set_active_view(self.active_view)   # the Show Overlay switch follows
+        self.apply_thresholds()
+        navigation = self.import_navigation
+        if navigation is not None:
+            def restore():
+                self.syncing_views = True
+                try:
+                    for saved,view in zip(navigation['panes'],(self.view,self.view_b)):
+                        self.restore_navigation(view,saved)
+                finally:
+                    self.syncing_views = False
+                self.set_active_view(self.view_b if navigation['active'] == 'right' and self.comparing() else self.view)
+                self.sync_zoom_percentage(self.active_view.transform().m11()*100)
+            # After the layout has settled, as when the view was opened.
+            C.QTimer.singleShot(0,self,restore)
+        self.note_change()
+        self.window.copy_notice.notify('Reset to the shared view')
 
     def apply_thresholds(self):
         # Enter or focus loss commits typed values.
@@ -1570,6 +1634,7 @@ class WsiTab(W.QWidget):
             self.window.tabs.setTabToolTip(index,tooltip)
             self.window.tabs.tabBar().update_buttons()
             self.window.tabs.tabBar().update()
+        self.update_reset_button()
 
     def set_tab_name(self,base_path=None):
         self.update_tab_name()
@@ -1776,6 +1841,8 @@ class WsiTab(W.QWidget):
         self.sidebar.setEnabled(True)
         self.import_baseline = self.editable_state()
         self.import_changed = False
+        self.import_navigation = {'panes':[shared['view'] for shared in data['panes']],
+                                  'active':data['active_pane']}
         for pane,shared in enumerate(data['panes']):
             recorded = (shared.get('results') or {}).get('anomaly_percent')
             lower,upper = (field.value() for field in self.threshold_fields(pane))
@@ -1821,6 +1888,9 @@ class WsiTab(W.QWidget):
         """Only the exported snapshot becomes clean; subsequent edits stay modified."""
         if self.import_baseline is not None:
             self.import_baseline = state
+            # Reset now returns to this exported view, including where it was looking.
+            self.import_navigation = {'panes':[self.navigation(self.view),self.navigation(self.view_b)],
+                                      'active':'right' if self.comparing() and self.active_view is self.view_b else 'left'}
             self.note_change()
 
     def drop_import_mark(self):

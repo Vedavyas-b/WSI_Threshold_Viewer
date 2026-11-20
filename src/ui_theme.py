@@ -200,6 +200,10 @@ QSlider#opacitySlider::handle:horizontal { background: #ffffff; border: 1px soli
 QSlider#opacitySlider::handle:horizontal:hover, QSlider#opacitySlider::handle:horizontal:pressed { background: #eef8f8; }
 QSlider#opacitySlider::sub-page:horizontal:disabled { background: #cbd5e1; }
 QSlider#opacitySlider::handle:horizontal:disabled { background: #f8fafc; border-color: #cbd5e1; }
+QPushButton#resetViewButton, QPushButton#resetViewButton:disabled { background: #ffffff; color: #334155; border: 1px solid #cbd5e1; border-radius: 11px; padding: 2px 10px; font-size: 12px; min-height: 16px; }
+QPushButton#resetViewButton:hover { background: #eef6f7; border-color: #b4d8dc; }
+QPushButton#resetViewButton:pressed { background: #dceff0; }
+QPushButton#resetViewButton[keyboardFocus="true"]:focus { border-color: #0f7e87; }
 QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 9px; selection-background-color: #0f7e87; selection-color: #ffffff; }
 QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { min-height: 22px; }
 QDoubleSpinBox:focus, QLineEdit#thresholdField:focus, QLineEdit#nameField:focus { border-color: #0f7e87; background: white; }

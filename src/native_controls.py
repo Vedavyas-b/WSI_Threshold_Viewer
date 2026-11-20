@@ -862,6 +862,51 @@ class ThresholdSlider(W.QWidget):
         painter.end()
 
 
+class ResetButton(W.QPushButton):
+    """A small button whose enabled and disabled looks change with a short fade,
+    rather than at once. It is always drawn in its enabled style; a pale veil
+    over it fades in when it is disabled. Clicks follow isEnabled() at once."""
+    FADE_MS = 160
+
+    def __init__(self,text,parent=None):
+        super().__init__(text,parent)
+        self.setObjectName('resetViewButton')
+        self.veil = 0. if self.isEnabled() else 1.
+        self.fade = C.QVariantAnimation(self)
+        self.fade.setDuration(self.FADE_MS)
+        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.valueChanged.connect(self.set_veil)
+
+    def set_veil(self,value):
+        self.veil = float(value)
+        self.update()
+
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type() == C.QEvent.EnabledChange:
+            target = 0. if self.isEnabled() else 1.
+            self.fade.stop()
+            if not self.isVisible():
+                self.set_veil(target)
+                return
+            self.fade.setStartValue(self.veil)
+            self.fade.setEndValue(target)
+            self.fade.start()
+
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        if self.veil <= .001:
+            return
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setPen(C.Qt.NoPen)
+        color = G.QColor('#f8fafc')
+        color.setAlphaF(.72*self.veil)
+        painter.setBrush(color)
+        painter.drawRoundedRect(C.QRectF(self.rect()),11,11)
+        painter.end()
+
+
 class DisclosureButton(W.QToolButton):
     """A full-width section toggle: a small chevron (right when closed, down when open) and its label."""
     HEIGHT = 30

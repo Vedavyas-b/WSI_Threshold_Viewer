@@ -497,6 +497,12 @@ double-clicked file opens there.
   means **Modified**: settings or inputs differ from the imported or last exported
   view. Returning all settings to that state removes the M. Zoom and pan alone
   are browsing and do not mark it modified.
+- **↺ Reset**, at the right of the **Heatmap** heading, appears only in a tab opened
+  from a shared view. It is usable once something has changed and fades back to
+  disabled when it is not. It returns the thresholds, opacity, overlay, Compare
+  options, zoom and position to the shared view as it was opened (or as you last
+  exported it), and the M goes away. Replacing an input makes the tab an ordinary
+  one, so Reset no longer appears; open the shared view again to get its inputs back.
 - Exporting **This View…** successfully removes the M and records your current
   name in a new copy. CSV and PNG exports do not clear it. Changes made while
   a view export is running remain marked if they were not included in that export.
