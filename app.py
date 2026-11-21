@@ -98,10 +98,12 @@ def view_files(paths):
 
 
 def show_preview_window(window,geometry=None):
+    restored = False
     if geometry and is_dev_preview():
-        if not window.restoreGeometry(C.QByteArray.fromBase64(geometry.encode('ascii'))):
+        restored = window.restoreGeometry(C.QByteArray.fromBase64(geometry.encode('ascii')))
+        if not restored:
             LOG.warning('Could not restore the window size and position after Refresh Preview; using the default size')
-    if window.isMaximized():
+    if not restored or window.isMaximized():
         window.showMaximized()
     else:
         window.show()
@@ -398,7 +400,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
         if screen is not None and not screen.contains(C.QRect(position,window.size()).center()):
             position = screen.topLeft()+offset
         window.move(position)
-        window.show()
+        window.showMaximized()
         window.raise_()
         window.activateWindow()
         return window
