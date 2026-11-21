@@ -3388,6 +3388,45 @@ def elide_tab_name(metrics,text,width):
     return left + COMPARE_JOIN + right
 
 
+class TabScrollOverlay(W.QWidget):
+    """Slide a snapshot of the old tab positions over the newly scrolled strip."""
+    def __init__(self,bar):
+        super().__init__(bar)
+        self.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(C.Qt.WA_OpaquePaintEvent)
+        self.snapshot = G.QPixmap()
+        self.next_snapshot = G.QPixmap()
+        self.offset = 0.
+        self.slide = C.QVariantAnimation(self)
+        self.slide.setDuration(190)
+        self.slide.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.slide.valueChanged.connect(self.move_snapshot)
+        self.slide.finished.connect(self.hide)
+        self.hide()
+
+    def move_snapshot(self,value):
+        self.offset = float(value)
+        self.update()
+
+    def paintEvent(self,event):
+        """The old picture moves by offset; the strip it uncovers comes from the new
+        picture, moving with it (the new picture ends where the old one would be
+        after the whole shift), so the strip scrolls as one piece."""
+        painter = G.QPainter(self)
+        painter.fillRect(self.rect(),self.parentWidget().palette().color(G.QPalette.Window))
+        offset = round(self.offset)
+        shift = round(self.slide.endValue() or 0)
+        if offset < 0:
+            painter.setClipRect(self.width()+offset,0,-offset,self.height())
+        elif offset > 0:
+            painter.setClipRect(0,0,offset,self.height())
+        if offset:
+            painter.drawPixmap(offset-shift,0,self.next_snapshot)
+        painter.setClipping(False)
+        painter.drawPixmap(offset,0,self.snapshot)
+        painter.end()
+
+
 class WsiTabBar(W.QTabBar):
     """WSI tabs: an imported mark, the WSI name with an M badge while an
     imported view has unexported changes, and copy and close buttons.
@@ -3412,6 +3451,73 @@ class WsiTabBar(W.QTabBar):
         self.customContextMenuRequested.connect(self.show_menu)
         self.currentChanged.connect(self.update_buttons)
         self.tabMoved.connect(self.update_buttons)
+        self.scroll_overlay = TabScrollOverlay(self)
+        self.wheel_remainder = 0.
+        self.pending_scroll = 0
+
+    def wheelEvent(self,event):
+        """Move the tab strip with a wheel or touchpad; leave selection alone."""
+        pixels = event.pixelDelta()
+        angles = event.angleDelta()
+        amount = pixels.x() if pixels.x() else pixels.y()
+        if not amount:
+            amount = (angles.x() if angles.x() else angles.y())/3
+        if event.inverted():
+            amount = -amount
+        self.wheel_remainder += amount
+        steps = int(abs(self.wheel_remainder)//40)
+        if steps:
+            direction = -1 if self.wheel_remainder > 0 else 1
+            self.wheel_remainder -= direction*-40*steps
+            self.pending_scroll += direction*steps
+            self.scroll_next()
+        event.accept()
+
+    def strip_snapshot(self,width):
+        """The strip's first width pixels as they look on screen, background included.
+        The tab bar paints only its tabs, so a grab of it alone leaves the gaps
+        between tabs and the space around them black; the window draws them.
+        (self.window is the app window attribute, so Qt's window() is called directly.)"""
+        top = W.QWidget.window(self)
+        return top.grab(C.QRect(self.mapTo(top,C.QPoint(0,0)),C.QSize(width,self.height())))
+
+    def scroll_next(self):
+        if not self.pending_scroll or self.scroll_overlay.slide.state() == C.QAbstractAnimation.Running:
+            return
+        direction = 1 if self.pending_scroll > 0 else -1
+        self.pending_scroll -= direction
+        name = 'ScrollRightButton' if direction > 0 else 'ScrollLeftButton'
+        button = self.findChild(W.QToolButton,name)
+        if button is None or not button.isVisible() or not button.isEnabled():
+            self.pending_scroll = 0
+            return
+        overlay = self.scroll_overlay
+        overlay.hide()
+        # Both arrows sit at the right end; the sliding picture stops before them.
+        arrows = [found for found in (self.findChild(W.QToolButton,'ScrollLeftButton'),
+                                      self.findChild(W.QToolButton,'ScrollRightButton'))
+                  if found is not None and found.isVisible()]
+        clip_width = min([self.width()]+[arrow.x() for arrow in arrows])
+        if clip_width <= 0:
+            return
+        overlay.snapshot = self.strip_snapshot(clip_width)
+        before = self.tabRect(0).x() if self.count() else 0
+        button.click()
+        after = self.tabRect(0).x() if self.count() else 0
+        shift = after-before
+        if shift:
+            overlay.next_snapshot = self.strip_snapshot(clip_width)
+            overlay.setGeometry(0,0,clip_width,self.height())
+            overlay.offset = 0.
+            overlay.slide.stop()
+            overlay.slide.setStartValue(0.)
+            overlay.slide.setEndValue(float(shift))
+            overlay.slide.finished.connect(self.scroll_next,C.Qt.SingleShotConnection)
+            overlay.show()
+            overlay.raise_()
+            overlay.slide.start()
+        else:
+            self.scroll_next()
 
     def add_buttons(self,index,tab):
         """Copy and close buttons on the right of a tab; every tab reserves the same space."""
@@ -3575,6 +3681,11 @@ class WsiTabBar(W.QTabBar):
                       +(self.COMPARE_SPACE if self.comparing(index) else 0)
                       +self.badge_space(index))
         return size
+
+    def minimumTabSizeHint(self,index):
+        """Tabs never shrink to fit the strip (which shortened every name to "Ne…SI");
+        when they do not fit, the strip scrolls instead (wheel, touchpad or arrows)."""
+        return self.tabSizeHint(index)
 
     def tab_text_rect(self,index):
         """A stable title area that never extends beneath either tab button."""

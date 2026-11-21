@@ -520,6 +520,10 @@ class Window(PaintedTitleBar,W.QMainWindow):
         last = bar.tabRect(bar.count()-1)
         after_last = bar.mapTo(self.tabs,C.QPoint(last.right()+7,0)).x()
         limit = self.tabs.width()-self.new_tab_button.width()-3
+        arrow = bar.findChild(W.QToolButton,'ScrollRightButton')
+        if arrow is not None and arrow.isVisible():
+            # The tabs scroll: the arrows end the strip, and + sits in its own space after them.
+            after_last = bar.mapTo(self.tabs,C.QPoint(bar.width(),0)).x()+3
         center_y = bar.mapTo(self.tabs,C.QPoint(0,last.center().y())).y()
         self.new_tab_button.move(max(0,min(after_last,limit)),
                                  max(0,center_y-self.new_tab_button.height()//2))
