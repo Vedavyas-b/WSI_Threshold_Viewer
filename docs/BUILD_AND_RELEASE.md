@@ -4,25 +4,25 @@
 
 ## Current supplied-mask release
 
-Stable **1.6.2** is on `main` (tag `v1.6.2`), merged from `dev`. The threshold
-slider spans zero to the mapping CSV's maximum, and a threshold typed above that
-maximum keeps the field's previous value (or takes the maximum when the field was
-empty), with a short popup saying so. Fit acts on the selected image unless zoom
-and pan are linked, windows open maximized with the second window on its own
-monitor, and saved PNGs and shared views get shorter names. 1.6.1 added captioned
-PNGs and cleared thresholds when the mapping run changes.
+Stable **1.7.0** is on `main` (tag `v1.7.0`), merged from `dev`. Dual is per tab:
+each Compare tab's Dual badge sends only its right image to the second window,
+which lists every Dual tab in the main window's order (clicking one, or Ctrl+Tab
+there, picks it in both windows). On a tab without Dual the second window fades
+the last Dual tab under a card saying what to turn on. Each window's Build Heatmap
+and Overlay Opacity act on its own image, and the second window lines up exactly
+with the main one. 1.6.2 kept typed thresholds within the mapping maximum.
 The stable installer is built directly from `main` with **build_windows.bat**
 (see [Build](#build)).
 
 The stable installer is named
-`WSI_Anomaly_Heatmap_Visualizer_Setup_1.6.2.exe`. The script checks dependency
+`WSI_Anomaly_Heatmap_Visualizer_Setup_1.7.0.exe`. The script checks dependency
 imports, frozen modules, OpenSlide files, version metadata and artifact hashes,
 then writes a unique report under `build`. Source selection is session-only;
 final supplied masks are required for both PNG and WSI sources.
 
 Local analysis PNG/TXT files are excluded by the explicit packaging inputs.
 Installer AppId and user settings location remain unchanged. Install the stable
-build, confirm About shows **1.6.2**, and perform installation/upgrade smoke
+build, confirm About shows **1.7.0**, and perform installation/upgrade smoke
 checks. Nothing is published by these scripts.
 
 ## Packaging model

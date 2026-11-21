@@ -48,7 +48,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.6.2'
+APP_VERSION = '1.7.0'
 APP_AUTHOR = 'Vedavyas'
 # Development versions log separately and offer the preview tools.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -153,7 +153,6 @@ class Window(PaintedTitleBar,W.QMainWindow):
         # current compare tab's right image in a window of its own (CompanionWindow),
         # created when first needed. It opens only when the badge is clicked.
         self.companion = None
-        self.companion_tab = None
         self.global_title = ''
         self.tabs.currentChanged.connect(self.companion_follow_tab)
         application = G.QGuiApplication.instance()
@@ -209,12 +208,15 @@ class Window(PaintedTitleBar,W.QMainWindow):
         Text and number fields keep letter keys, so typing never triggers them.
         target: the window they work in, this one by default; the second-monitor
         window gets the same ones, acting on the current tab."""
+        # In the second window, Ctrl+Tab steps through its own tabs (the Dual tabs),
+        # picking each in this window too; here it steps through every tab.
+        cycle = self.cycle_tabs if target is None or target is self else self.cycle_dual_tabs
         bindings = [
             ('Ctrl+F',self.focus_slide_search,False),
             ('Ctrl+B',self.toggle_sidebar,False),
             ('Ctrl+W',lambda:self.close_tab(self.tabs.currentIndex()),True),
-            ('Ctrl+Tab',lambda:self.cycle_tabs(1),True),
-            ('Ctrl+Shift+Tab',lambda:self.cycle_tabs(-1),True),
+            ('Ctrl+Tab',lambda:cycle(1),True),
+            ('Ctrl+Shift+Tab',lambda:cycle(-1),True),
             ('H',self.toggle_overlay,True),
             ('C',self.toggle_compare,False),
             ('F',self.fit_current,True),
@@ -574,8 +576,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         for tab in tabs:
             index = self.tabs.indexOf(tab)
             if index >= 0 and not tab.busy:
-                if tab is self.companion_tab:
-                    self.end_second_monitor()
+                if tab.right_detached:
+                    self.dual_off(tab)
                 tab.timer.stop()
                 tab.release_inputs()
                 self.tabs.removeTab(index)
@@ -625,6 +627,18 @@ class Window(PaintedTitleBar,W.QMainWindow):
     def cycle_tabs(self,step):
         if self.tabs.count():
             self.tabs.setCurrentIndex((self.tabs.currentIndex()+step)%self.tabs.count())
+
+    def cycle_dual_tabs(self,step):
+        """Ctrl+Tab in the second window: the next Dual tab (step 1) or the previous
+        one (-1) in tab order, wrapping around, picked in both windows. From a tab
+        without Dual, the nearest Dual tab that way."""
+        count = self.tabs.count()
+        current = self.tabs.currentIndex()
+        for offset in range(1,count+1):
+            tab = self.tabs.widget((current+step*offset)%count)
+            if tab is not None and tab.right_detached:
+                self.tabs.setCurrentWidget(tab)
+                return
 
     def toggle_overlay(self):
         tab = self.tabs.currentWidget()
@@ -1025,37 +1039,57 @@ class Window(PaintedTitleBar,W.QMainWindow):
     def second_monitor_active(self):
         return self.companion is not None and self.companion.isVisible()
 
+    @property
+    def companion_tab(self):
+        """The Dual tab whose right image the second window shows now, or None."""
+        return self.companion.current_tab() if self.second_monitor_active() else None
+
+    def dual_tabs(self):
+        """The tabs with Dual on (their right image in the second window), in tab order."""
+        return [tab for tab in (self.tabs.widget(i) for i in range(self.tabs.count()))
+                if tab is not None and tab.right_detached]
+
     def toggle_second_window(self,tab):
-        """The monitors badge beside Compare: the only way the second window opens.
-        Clicked again, the right image comes back beside the left one."""
-        if self.second_monitor_active() and self.companion_tab is tab:
-            self.end_second_monitor()
+        """The Dual badge beside Compare: Dual on or off for tab only."""
+        if tab.right_detached:
+            self.dual_off(tab)
         elif tab.comparing():
             self.start_second_monitor(tab)
 
     def start_second_monitor(self,tab):
-        """Show tab's right image in the second window: on the second monitor, or in
-        a development build on this screen."""
-        newly_shown = self.companion_tab is not tab or not self.second_monitor_active()
+        """Dual on for tab: its right image goes to the second window (on the second
+        monitor, or in a development build on this screen), which opens the first
+        time a tab turns Dual on. Other tabs keep theirs."""
         if self.companion is None:
             self.companion = CompanionWindow(self,f'{APP_NAME} · Right Image',SIDEBAR_WIDTH)
             self.companion.closed.connect(self.companion_closed)
-        if self.companion_tab is not tab:
-            self.companion.show_tab(tab)
-            self.companion_tab = tab
+        newly_shown = tab not in self.companion.pages
+        self.companion.add_tab(tab)
+        self.companion.show_for(self.tabs.currentWidget())
         if not self.companion.isVisible():
             self.companion.open_on(second_screen(self),self)
             LOG.info('Showing the right image on %s',
                      'the second monitor' if second_screen(self) is not None else 'this screen (development build)')
         self.update_second_window_buttons()
         if newly_shown:
-            self.copy_notice.notify('Right image is showing in the companion window',duration_ms=3200)
+            self.copy_notice.notify('This is a Dual tab: its right image is in the second window',duration_ms=3200)
+
+    def dual_off(self,tab):
+        """Dual off for tab: its right image comes back beside the left one. The second
+        window closes with its last Dual tab."""
+        if self.companion is not None:
+            self.companion.remove_tab(tab)
+            if not self.companion.pages:
+                if self.companion.isVisible():
+                    self.companion.hide()
+            elif self.companion.isVisible():
+                self.companion.show_for(self.tabs.currentWidget())
+        self.update_second_window_buttons()
 
     def end_second_monitor(self):
-        """Bring the right image back beside the left one and close the window."""
-        self.companion_tab = None
+        """Dual off for every tab, and the second window closes."""
         if self.companion is not None:
-            self.companion.release_tab()
+            self.companion.release_all()
             if self.companion.isVisible():
                 self.companion.hide()
         self.update_second_window_buttons()
@@ -1065,29 +1099,20 @@ class Window(PaintedTitleBar,W.QMainWindow):
             self.tabs.widget(index).update_monitors_button()
 
     def companion_closed(self):
-        """Closed by the user: the right image comes back beside the left one."""
+        """Closed by the user: Dual off for every tab."""
         self.end_second_monitor()
 
     def companion_follow_tab(self,*_):
-        """While the second window is open it follows the current tab: its right
-        image when it compares, otherwise a short message. It never opens by itself."""
-        tab = self.tabs.currentWidget()
-        if not self.second_monitor_active() or tab is self.companion_tab:
-            return
-        if tab is not None and tab.comparing():
-            self.start_second_monitor(tab)
-        else:
-            self.companion_tab = None
-            self.companion.show_message(tab)
-            self.update_second_window_buttons()
+        """While the second window is open it follows the current tab: its right image
+        when Dual is on for it, otherwise a short message. It never opens by itself."""
+        if self.second_monitor_active():
+            self.companion.show_for(self.tabs.currentWidget())
 
     def compare_turned_on(self,tab):
-        """Compare on: the badge becomes usable. With the second window already open
-        (showing another tab's message), this tab's right image goes there."""
+        """Compare on: the badge becomes usable. Dual stays off until it is clicked."""
+        self.update_second_window_buttons()
         if self.second_monitor_active() and tab is self.tabs.currentWidget():
-            self.start_second_monitor(tab)
-        else:
-            self.update_second_window_buttons()
+            self.companion.show_for(tab)   # the message now says to turn on Dual
 
     def screens_changed(self,*_):
         """A monitor was connected or disconnected (or set to mirror): the badge shows

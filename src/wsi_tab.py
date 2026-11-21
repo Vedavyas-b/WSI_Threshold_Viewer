@@ -439,7 +439,7 @@ class WsiTab(W.QWidget):
         self.build_button = W.QPushButton('Build Heatmap')
         self.build_button.setObjectName('primary')
         self.build_button.setMinimumHeight(24)
-        self.build_button.clicked.connect(lambda:self.build())
+        self.build_button.clicked.connect(self.build_clicked)
         self.form.addWidget(self.build_button)
         self.lower.valueChanged.connect(self.schedule)
         self.upper.valueChanged.connect(self.schedule)
@@ -910,7 +910,15 @@ class WsiTab(W.QWidget):
                 view.set_notice('Inputs Missing','Load the ' + ' and '.join(needed) + ' for this WSI')
             else:
                 view.set_notice()
-        if missing:
+        self.threshold_missing_panes = missing
+        if self.right_detached:
+            # The right image is in the second-monitor window, with its own Build
+            # Heatmap (build_enabled((1,))): this one is for the left image only.
+            self.build_button.setEnabled(self.build_enabled((0,)))
+            self.build_button.setToolTip('' if self.build_button.isEnabled() or 0 not in missing
+                                         else 'Enter the lower and upper thresholds')
+            self.controls_updated.emit()   # the second window's button follows its thresholds
+        elif missing:
             self.build_button.setEnabled(False)
             self.build_button.setToolTip(self.threshold_problem().rstrip('.'))
         else:
@@ -1022,11 +1030,11 @@ class WsiTab(W.QWidget):
         button.setEnabled(self.comparing() and shown)
         if not self.comparing():
             button.setChecked(False)
-            tip = 'Show the right image on a second monitor. Turn on Compare first.'
+            tip = 'Make this a Dual tab: show its right image in the second window. Turn on Compare first.'
         elif button.isChecked():
-            tip = 'The right image is showing in the companion window. Click to bring it back here.'
+            tip = 'This is a Dual tab: its right image is in the second window. Click to bring it back here.'
         else:
-            tip = 'Show the right image on the second monitor'
+            tip = 'Make this a Dual tab: show its right image in the second window'
         button.setToolTip(tip)
 
     def detach_right(self,holder):
@@ -1041,7 +1049,10 @@ class WsiTab(W.QWidget):
         holder.addWidget(frame)
         frame.setVisible(self.comparing())
         self.right_detached = True
+        self.right_opacity = self.opacity.value()   # its own from now on, starting the same
         self.comparison_divider.hide()
+        self.update_threshold_prompts()   # each window's Build Heatmap for its own image
+        self.update_tab_name()            # the Dual icon in place of Compare's
         self.update_results_if_ready()   # each window shows its own image's results
         C.QTimer.singleShot(0,self,self.fit_detached_views)
 
@@ -1055,6 +1066,10 @@ class WsiTab(W.QWidget):
             holder.removeWidget(frame)
         self.image_row.insertWidget(self.right_home,frame,1)   # re-parents it here, without a flash
         self.right_detached = False
+        self.right_opacity = None          # back to the shared opacity
+        self.apply_opacity()
+        self.update_threshold_prompts()
+        self.update_tab_name()             # Compare's icon again
         frame.setVisible(self.comparing())
         self.comparison_divider.setVisible(self.comparing())
         self.update_results_if_ready()
@@ -1197,7 +1212,8 @@ class WsiTab(W.QWidget):
         """The top of the sidebar: the Compare, overlay and link switches, then zoom and Fit."""
         self.section('View')
         self.compare = ToggleSwitch('Compare (C)')
-        self.compare.setToolTip('Show a second WSI, or the same WSI at other thresholds, beside this one (C)')
+        self.compare.setToolTip('Make this a Compare tab: show a second WSI, or the same WSI at other '
+                                'thresholds, beside this one (C)')
         self.compare.toggled.connect(self.set_comparison)
         # Compare, with the second-monitor button at the right end of its row, lined up
         # with the fields and Fit below.
@@ -1207,6 +1223,11 @@ class WsiTab(W.QWidget):
         compare_row.addStretch()
         self.monitors_button = MonitorsButton()
         self.monitors_button.setObjectName('monitorsButton')
+        # Hidden on one monitor, it still keeps its room, so the sidebar is spaced the
+        # same on every computer (and as the second window's, which keeps it too).
+        policy = self.monitors_button.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.monitors_button.setSizePolicy(policy)
         self.monitors_button.setEnabled(False)
         self.monitors_button.clicked.connect(lambda:self.window.toggle_second_window(self))
         compare_row.addWidget(self.monitors_button,0,C.Qt.AlignVCenter)
@@ -1410,8 +1431,9 @@ class WsiTab(W.QWidget):
         # the right thresholds): one cross-fade over all of it.
         crossfade(self.sidebar)
         if not enabled and self.right_detached:
-            # Compare off brings the right image back from the second monitor first.
-            self.window.end_second_monitor()
+            # Compare off turns Dual off for this tab (only): its right image comes
+            # back, hidden with Compare off, and the badge is unusable until Compare.
+            self.window.dual_off(self)
         # Change the pane layout as one operation. Intermediate resize/show
         # events must not refit and synchronize the large pixmaps repeatedly.
         views = (self.view,self.view_b)
@@ -1438,6 +1460,8 @@ class WsiTab(W.QWidget):
         self.update_controls()
         if enabled:
             self.window.compare_turned_on(self)
+        else:
+            self.window.companion_follow_tab()   # an open second window's message says what to turn on
 
     def set_right(self,slide):
         """Put slide on the right: None (empty), the left Slide (same WSI) or its own Slide."""
@@ -1652,7 +1676,10 @@ class WsiTab(W.QWidget):
         name = 'Upper threshold' if field in (self.upper,self.upper_b) else 'Lower threshold'
         limit = field.limit_provider()
         outcome = f'kept {value:g}' if restored else f'set to {value:g}'
-        self.window.copy_notice.hint(f'{name} {entered:g} is above the mapping maximum ({limit:g}): {outcome}.')
+        # In the window that holds the field: the right thresholds move to the
+        # companion window while the right image shows there, on the other monitor.
+        notice = getattr(W.QWidget.window(field),'copy_notice',self.window.copy_notice)
+        notice.hint(f'{name} {entered:g} is above the mapping maximum ({limit:g}): {outcome}.')
 
     def threshold_sliders(self):
         return (self.threshold_slider_a,self.threshold_slider_b)
@@ -1861,10 +1888,23 @@ class WsiTab(W.QWidget):
             del blocker
         self.apply_opacity()
 
+    def pane_opacity(self,pane):
+        """The opacity (0 to 1) pane is drawn at: the shared one, except for the right
+        image while it is in the second-monitor window, which has its own."""
+        if pane == 1 and self.right_detached and getattr(self,'right_opacity',None) is not None:
+            return self.right_opacity/100
+        return self.opacity_fraction()
+
+    def set_right_opacity(self,value):
+        """The second-monitor window's opacity: the right image only."""
+        self.right_opacity = value
+        self.view_b.set_overlay_opacity(self.pane_opacity(1))
+        self.controls_updated.emit()
+
     def apply_opacity(self):
-        # Both views draw their heatmap layer at this opacity: no render, no waiting.
-        for view in (self.view,self.view_b):
-            view.set_overlay_opacity(self.opacity_fraction())
+        # The views draw their heatmap layer at this opacity: no render, no waiting.
+        for pane,view in ((0,self.view),(1,self.view_b)):
+            view.set_overlay_opacity(self.pane_opacity(pane))
 
     def active_pane(self):
         return 1 if self.comparing() and self.active_view is self.view_b else 0
@@ -1922,6 +1962,8 @@ class WsiTab(W.QWidget):
         lines = [f'Left: {names[0]}',f'Right: {names[1]}'] if len(names) == 2 else [text]
         if comparing:
             lines.append('Comparing')
+            if self.right_detached:
+                lines.append('Dual: the right image is in the second window')
         titles = [title for title in self.pane_titles[:2 if comparing else 1] if title]
         if titles:
             lines.append(titles[0])
@@ -1934,7 +1976,8 @@ class WsiTab(W.QWidget):
         if self.import_changed:
             lines.append('Modified — changes have not been exported')
         tooltip = '\n'.join(lines)
-        marks = (comparing,bool(self.imported),self.import_baseline is not None,self.import_changed)
+        marks = (comparing,self.right_detached,bool(self.imported),self.import_baseline is not None,
+                 self.import_changed)
         if (self.window.tabs.tabText(index) != text or getattr(self,'tab_marks',None) != marks
                 or self.window.tabs.tabToolTip(index) != tooltip):
             # Setting the text also resizes the tab for its Compare and imported icons.
@@ -1943,6 +1986,9 @@ class WsiTab(W.QWidget):
             self.window.tabs.setTabToolTip(index,tooltip)
             self.window.tabs.tabBar().update_buttons()
             self.window.tabs.tabBar().update()
+        companion = getattr(self.window,'companion',None)
+        if companion is not None and self in companion.pages:
+            companion.refresh_strip()   # its copy in the second window follows it
         self.update_reset_button()
 
     def set_tab_name(self,base_path=None):
@@ -2878,6 +2924,29 @@ class WsiTab(W.QWidget):
             IMPORT_LOG.log(NOTE,'Removed the tab of the shared view that could not be opened')
             self.window.discard_tab(self)
 
+    def build_enabled(self,panes):
+        """Whether a Build Heatmap acting on panes only can run: one of their WSIs has
+        its inputs, and none with a distance map waits for thresholds."""
+        shown = [(pane,slide) for pane,slide in self.shown_slides() if pane in panes]
+        missing = getattr(self,'threshold_missing_panes',[])
+        if any(pane in missing for pane,_ in shown):
+            return False
+        return any(slide.complete() for _,slide in shown)
+
+    def build_clicked(self):
+        """The main Build Heatmap: both images, or only the left one while the right
+        one is in the second-monitor window (which has its own button)."""
+        if self.right_detached:
+            self.build_pane(0)
+        else:
+            self.build()
+
+    def build_pane(self,pane):
+        """Build Heatmap for one image only (the windows' buttons in dual mode)."""
+        slide = dict(self.shown_slides()).get(pane)
+        if slide is not None and slide.complete():
+            self.build(slide)
+
     def build(self,slide=None):
         """Reconstruct distance maps: slide's, or (from the button) those still missing on
         either side, else rebuild every shown WSI. They are built one after another."""
@@ -3234,14 +3303,14 @@ class WsiTab(W.QWidget):
         right = self.comparing() and self.right_has_image()
         # The views draw the heatmap layer over the image; the PNG gets the same
         # picture as one image, blended at the current opacity.
-        opacity = self.opacity_fraction()
-        def picture(slide,layer,shown):
-            return blend(slide.base,layer,opacity) if shown and layer is not None else slide.base
+        # Each at its own opacity (the right one has its own in the second-monitor window).
+        def picture(slide,layer,shown,pane):
+            return blend(slide.base,layer,self.pane_opacity(pane)) if shown and layer is not None else slide.base
         panes = [(self.slides[0],self.lower.value(),self.upper.value(),
-                  picture(self.slides[0],self.overlay_composite,self.pane_overlays[0]))] if left else []
+                  picture(self.slides[0],self.overlay_composite,self.pane_overlays[0],0))] if left else []
         if right:
             lower,upper = (field.value() for field in self.threshold_fields(1))
-            panes.append((self.slides[1],lower,upper,picture(self.slides[1],self.overlay_b,self.pane_overlays[1])))
+            panes.append((self.slides[1],lower,upper,picture(self.slides[1],self.overlay_b,self.pane_overlays[1],1)))
         # The PNG follows the view: zoomed in, each image saves the part its view shows
         # (enlarged about as on screen); at Fit, the whole slide.
         shown_panes = ([0] if left else [])+([1] if right else [])
@@ -3324,6 +3393,22 @@ def draw_compare(painter,left,middle):
     painter.setBrush(C.Qt.NoBrush)
     for x in (left+.7,left+7.7):
         painter.drawRoundedRect(C.QRectF(x,middle-5,5.6,10),1.4,1.4)
+
+
+def draw_dual(painter,left,middle):
+    """The Dual badge's two monitors on one base, in the Compare icon's place, width,
+    teal and pen: the tab's right image is in the second-monitor window."""
+    painter.save()
+    painter.setPen(G.QPen(G.QColor('#0f7e87'),1.4,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin))
+    painter.setBrush(C.Qt.NoBrush)
+    width,height,gap,stand = 6.,5.6,1.6,1.6
+    top = middle-(height+stand+.8)/2
+    for x in (left+.7,left+.7+width+gap):
+        painter.drawRoundedRect(C.QRectF(x,top,width,height),1.,1.)
+        painter.drawLine(C.QPointF(x+width/2,top+height),C.QPointF(x+width/2,top+height+stand))
+    base = top+height+stand+.8
+    painter.drawLine(C.QPointF(left+.7+width/2-1.6,base),C.QPointF(left+.7+width+gap+width/2+1.6,base))
+    painter.restore()
 
 
 def draw_imported(painter,left,middle):
@@ -3656,6 +3741,11 @@ class WsiTabBar(W.QTabBar):
         tab = self.window.tabs.widget(index)
         return tab is not None and tab.comparing()
 
+    def dual(self,index):
+        """Comparing with the right image in the second-monitor window."""
+        tab = self.window.tabs.widget(index)
+        return tab is not None and tab.comparing() and tab.right_detached
+
     def imported(self,index):
         tab = self.window.tabs.widget(index)
         return tab is not None and bool(tab.imported)
@@ -3763,7 +3853,9 @@ class WsiTabBar(W.QTabBar):
                 draw_imported(painter,text_rect.left(),self.name_middle(text_rect)+.25)
                 text_rect.setLeft(text_rect.left()+self.IMPORT_SPACE)
             if self.comparing(index):
-                draw_compare(painter,text_rect.left(),text_rect.center().y()+1)
+                # Dual instead of Compare while the right image is in the second window.
+                draw = draw_dual if self.dual(index) else draw_compare
+                draw(painter,text_rect.left(),text_rect.center().y()+1)
                 text_rect.setLeft(text_rect.left()+self.COMPARE_SPACE)
             # Keep the same reserved badge area whether M is visible or not.
             # Align its right edge with the button gap instead of leaving the

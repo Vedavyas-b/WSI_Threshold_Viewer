@@ -435,7 +435,8 @@ slide is independent: changing either tab does not change the other.
 - **Keeping work.** The right image keeps its WSI and thresholds when Compare is
   turned off and on. Each WSI builds its own distance map; the same WSI reuses
   one, and identical settings share one render.
-- **Tab.** The tab shows a teal split-view icon before its name and is named
+- **Tab.** The tab shows a teal split-view icon before its name (two monitors
+  while the right image is in the second-monitor window) and is named
   `left vs right` for two WSIs. A long name is shortened in the middle of each
   WSI name (for example `11a639ce…160216 vs 6e3c923e…143918`). Space is reserved
   for the copy and close buttons so hovering and switching tabs keep the title
@@ -444,31 +445,57 @@ slide is independent: changing either tab does not change the other.
 ### Compare across two monitors
 
 With two monitors set to **Extend these displays** in Windows (Win+P, then
-**Extend**), a small monitors badge appears at the end of the **Compare** row.
-With Compare on, click it: the left image stays in the main window and the right
-image (its header, title and view) opens in a second window that fills the other
-monitor. The badge turns teal while that window is open; click it again to bring
-the right image back. The window never opens by itself. On a computer with one
-monitor, or with monitors set to mirror each other, the badge is not shown; it
-appears and disappears as monitors are connected, disconnected or switched.
+**Extend**), a small **Dual** badge appears at the end of the **Compare** row. A tab
+is one of three kinds, shown by the icon before its name:
+
+- **Single-image tab** (no icon): one image; the Dual badge is unusable.
+- **Compare tab** (two panels): Compare is on, both images side by side.
+- **Dual tab** (two monitors): Dual is on as well; the left image stays in the main
+  window and the right image (its header, title and view) is in a second window
+  that fills the other monitor.
+
+Click a Compare tab's badge to make it a Dual tab; the badge turns teal, and
+clicking it again brings that right image back. Dual is per tab: other tabs keep
+both images side by side until their own badge is clicked. The second window opens
+the first time a tab turns Dual on, never by itself, and closes when the last Dual
+tab turns it off. On a computer with one monitor, or with monitors set to mirror
+each other, the badge is not shown (its room is kept, so the sidebar does not
+move); it appears and disappears as monitors are connected, disconnected or
+switched.
 
 The second window is built like the main one, so both images get the same space:
-the same header (with **Menu** and **Help**), a strip naming the tab where the tab
-bar would be, and a sidebar holding the right image's thresholds and the shared
-controls (Slide Collection, Same Thresholds for Both, Overlay Opacity, Build
-Heatmap, Results, Compare, Show Overlay, Link Zoom and Pan, Zoom and Fit). A change
-in either window shows in both at once. Show Overlay, Zoom and Fit in the second
-window act on the right image, and each window's **Results** shows its own image
-only, as without Compare.
+the same header (with **Menu** and **Help**), the Dual tabs where the tab bar would
+be (each the same as its main tab, but without the copy and close buttons; clicking
+one, or Ctrl+Tab there, picks it in both windows, and they keep the main window's
+order), and a sidebar in the main sidebar's order: Slide Collection; View (Compare,
+Show Overlay, Link Zoom and Pan, Zoom and Fit); Heatmap (the right image's
+thresholds, Same Thresholds for Both, Overlay Opacity and Build Heatmap); and
+Results. Each window's controls act on its own image: in the second window, Show
+Overlay, Zoom, Fit, **Overlay Opacity** and **Build Heatmap** act on the right image
+(Compare is shown there but turned off only in the main window), and in the main
+window Overlay Opacity and Build Heatmap act on the left one. Each Build Heatmap is
+available once its own image is ready, so entering the left thresholds does not
+enable the right one. Each window's **Results** shows its own image only, as
+without Compare. When the right image returns beside the left one, both share the
+main window's opacity again.
 
 It is still one comparison: linking, thresholds, Results, PNGs and shared views
 work as before, and clicking either image selects it.
 
-- Turning Compare off, closing the tab, or disconnecting the second monitor (or
-  setting it to mirror the first) puts the right image back beside the left one.
-- Closing the second window does the same; click the badge to open it again.
-- While open, the second window follows the current tab: the right image of a tab
-  that compares; for one that does not, a card with **Turn On Compare** for it.
+- Turning Compare off for a tab turns its Dual off (the badge is unusable until
+  Compare is on again, and Dual stays off then until the badge is clicked).
+  Closing a Dual tab removes it from the second window.
+- Closing the second window, or disconnecting the second monitor (or setting it to
+  mirror the first), turns Dual off for every tab: each right image comes back
+  beside its left one. Click a badge to open the window again.
+- While open, the second window follows the current tab: the right image of a Dual
+  tab. For a tab without Dual it stays open: the last Dual tab's image fades under a
+  card naming the kind of tab selected in the main window (**Compare Tab Selected**:
+  click Dual; **Single-Image Tab Selected**: turn on Compare, then Dual), its
+  sidebar controls fade to disabled, and that tab stays selected in its strip.
+  Going back to a Dual tab fades everything back.
+- A duplicated tab, a newly opened tab and an opened shared view start with Dual
+  off.
 - The two sidebars close and open together (the arrow beside either, or
   **Ctrl+B**), so both images keep the same space.
 
@@ -673,7 +700,7 @@ shortcuts.
 | Shift+wheel or Shift+touchpad scroll | Pan horizontally |
 | Ctrl+F | Search the slide library |
 | Ctrl+T / Ctrl+W | New / close tab |
-| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (in the second window: next / previous Dual tab, picked in both windows) |
 | Ctrl+S | Save the visualization as PNG |
 | Ctrl+E | Export this view as a `.wsiview` file |
 | Ctrl+O | Open a shared view |

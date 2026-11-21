@@ -13,6 +13,29 @@ HEATMAP_FADE_IN_MS = 220
 RECOLOUR_MS = 120
 
 
+# The light shade under a notice card: the slide stays clearly visible.
+NOTICE_SHADE = G.QColor(29,41,57,46)
+
+
+def paint_notice_card(painter,rect,title,text):
+    """The notice card (such as No Thresholds Entered), centred in rect: one drawing
+    for the image views and the second window, so both cards look the same."""
+    font = G.QFont('Segoe UI',11)
+    painter.setFont(font)
+    metrics = G.QFontMetrics(font)
+    width = min(rect.width()-32,max(metrics.horizontalAdvance(title),metrics.horizontalAdvance(text))+56)
+    height = metrics.height()*2+30
+    card = C.QRectF(rect.center().x()-width/2,rect.center().y()-height/2,width,height)
+    painter.setPen(G.QPen(G.QColor('#dce2ea'),1))
+    painter.setBrush(G.QColor(255,255,255,235))
+    painter.drawRoundedRect(card,10,10)
+    text_rect = card.adjusted(12,15,-12,-15)
+    painter.setPen(G.QColor('#334155'))
+    painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignTop,title)
+    painter.setPen(G.QColor('#64748b'))
+    painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignBottom,metrics.elidedText(text,C.Qt.ElideRight,int(text_rect.width())))
+
+
 class SlideView(W.QGraphicsView):
     zoom_changed = C.Signal(float)
     navigation_changed = C.Signal()
@@ -77,6 +100,12 @@ class SlideView(W.QGraphicsView):
         self.notice_fade.setEasingCurve(C.QEasingCurve.OutCubic)
         self.notice_fade.valueChanged.connect(self.set_notice_alpha)
         self.notice_fade.finished.connect(self.finish_notice_fade)
+        # A muted view keeps its card (the tab still decides which is due) but fades it
+        # out, as under the second window's veil, whose card is the only one to read.
+        self.notice_mute = 1.
+        self.mute_fade = C.QVariantAnimation(self)
+        self.mute_fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.mute_fade.valueChanged.connect(self.set_notice_mute)
         self.wsi_source = None
         self.tile_items = {}
         self.tile_requests = {}
@@ -380,26 +409,32 @@ class SlideView(W.QGraphicsView):
             self.fading_notice = None
         self.viewport().update()
 
+    def mute_notice(self,muted):
+        """Fade this view's card (and its shade) out, or back in, without changing it."""
+        target = 0. if muted else 1.
+        self.mute_fade.stop()
+        if not self.isVisible():
+            self.set_notice_mute(target)
+            return
+        self.mute_fade.setDuration(WorkspaceLoading.FADE_OUT_MS if muted else WorkspaceLoading.FADE_IN_MS)
+        self.mute_fade.setStartValue(self.notice_mute)
+        self.mute_fade.setEndValue(target)
+        self.mute_fade.start()
+
+    def set_notice_mute(self,value):
+        self.notice_mute = float(value)
+        self.viewport().update()
+
     def paint_notice(self,title,text,alpha=1.):
+        alpha *= self.notice_mute
+        if alpha <= 0:
+            return
         painter = G.QPainter(self.viewport())
         painter.setOpacity(alpha)
         painter.setRenderHint(G.QPainter.Antialiasing)
         rect = self.viewport().rect()
-        painter.fillRect(rect,G.QColor(29,41,57,46))
-        font = G.QFont('Segoe UI',11)
-        painter.setFont(font)
-        metrics = G.QFontMetrics(font)
-        width = min(rect.width()-32,max(metrics.horizontalAdvance(title),metrics.horizontalAdvance(text))+56)
-        height = metrics.height()*2+30
-        card = C.QRectF(rect.center().x()-width/2,rect.center().y()-height/2,width,height)
-        painter.setPen(G.QPen(G.QColor('#dce2ea'),1))
-        painter.setBrush(G.QColor(255,255,255,235))
-        painter.drawRoundedRect(card,10,10)
-        text_rect = card.adjusted(12,15,-12,-15)
-        painter.setPen(G.QColor('#334155'))
-        painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignTop,title)
-        painter.setPen(G.QColor('#64748b'))
-        painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignBottom,metrics.elidedText(text,C.Qt.ElideRight,int(text_rect.width())))
+        painter.fillRect(rect,NOTICE_SHADE)
+        paint_notice_card(painter,rect,title,text)
         painter.end()
 
     @staticmethod
