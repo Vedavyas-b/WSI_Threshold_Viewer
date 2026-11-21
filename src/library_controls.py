@@ -2,6 +2,7 @@
 from PySide6 import QtCore as C, QtWidgets as W
 from icons import ring_pixmap
 from native_dialogs import MissingMappingsDialog, show_closing_on_outside_click
+from share_paths import shown_path
 
 
 class LibraryControls(W.QWidget):
@@ -80,7 +81,7 @@ class LibraryControls(W.QWidget):
 
     def refresh(self):
         lib, snapshot = self.library, self.library.snapshot
-        self.list_button.setToolTip(lib.list_file or 'Select a TXT containing WSI paths.')
+        self.list_button.setToolTip(shown_path(lib.list_file) or 'Select a TXT containing WSI paths.')
         list_ready = snapshot.ready and not lib.loading
         self.set_loaded(self.list_button,list_ready)
         self.list_indicator.setVisible(list_ready)

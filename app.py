@@ -31,6 +31,7 @@ from native_dialogs import (AboutDialog, ErrorDialog, KeyboardHelpDialog, NameDi
 from preview_defaults import configured_study, find_study, local_setting
 from single_instance import SingleInstance, channel_name, send_to_running
 from title_bar import PaintedTitleBar
+from share_paths import shown_path
 from ui_theme import STYLE, use_button_pointer
 from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, analysis_settings, check,
                        clean_name, describe_changes, described, file_entry, filename_part, history_lines,
@@ -46,7 +47,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.6.0'
+APP_VERSION = '1.6.1-dev.1'
 APP_AUTHOR = 'Vedavyas'
 # Development versions log separately and offer the preview tools.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -792,7 +793,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
             show_message(self,'warning','Export This View','Some Files Are Only on This Computer',
                          'The view was saved, but these files are not on a network share, so others '
                          'cannot open them. Move them to the shared drive and export again to share it.',
-                         '\n'.join(local))
+                         '\n'.join(shown_path(file) for file in local))
 
     def open_view_dialog(self):
         path,_ = W.QFileDialog.getOpenFileName(self,'Open View',last_view_folder(),
@@ -872,7 +873,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
             tab = self.tabs.currentWidget()
             if tab is None or not tab.can_import_in_place():
                 tab = self.add()
-            warnings = [f'Changed since it was shared: {changed_path}' for changed_path in changed]
+            warnings = [f'Changed since it was shared: {shown_path(changed_path)}' for changed_path in changed]
             tab.start_import(data,located,path,warnings)
         self.open_next_view()
 
@@ -977,7 +978,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
             return
         if paths is None:
             LOAD_LOG.log(NOTE,'No preview sample found\n%s',folder)
-            tab.status.setText(f'No preview sample found in {folder}. Load the inputs manually.')
+            tab.status.setText(f'No preview sample found in {shown_path(folder)}. Load the inputs manually.')
             return
         try:
             tab.load_study(paths)

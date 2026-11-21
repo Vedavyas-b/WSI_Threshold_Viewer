@@ -38,6 +38,7 @@ from view_file import history_lines, history_of, verify_generated_mask
 from slide_collection import file_digest
 from slide_library import path_identity
 from slide_view import SlideView
+from share_paths import shown_path
 from workspace_loading import WorkspaceLoading
 from wsi_data import (BASE_FILTER, IMAGE_EXTENSIONS, WSI_EXTENSIONS, MASK_FILTER, INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id,
                       is_wsi, read_base_image, read_image, read_study_images, slide_name,
@@ -1111,12 +1112,12 @@ class WsiTab(W.QWidget):
                 chip.setProperty('loaded',path is not None)
                 name = f'{"WSI" if direct_wsi else lower_first(INPUT_NAMES[key])} for the {PANE_NAMES[pane]} image'
                 if direct_wsi:
-                    chip.setToolTip(f'Loaded WSI: {path}\nClick to replace the slide source.')
+                    chip.setToolTip(f'Loaded WSI: {shown_path(path)}\nClick to replace the slide source.')
                 elif generated:
                     chip.setToolTip(f'Saved tissue mask asset for the {PANE_NAMES[pane]} image.\n'
                                     'Click to replace it with a supplied tissue mask.')
                 else:
-                    chip.setToolTip(f'Click to replace the {name}\nLoaded: {path}' if path
+                    chip.setToolTip(f'Click to replace the {name}\nLoaded: {shown_path(path)}' if path
                                     else f'Click to load the {name}')
                 chip.style().unpolish(chip)
                 chip.style().polish(chip)
@@ -1161,10 +1162,11 @@ class WsiTab(W.QWidget):
             # Drawn for this screen's scaling, so it stays sharp at 16 px.
             tick.setPixmap(ring_pixmap('success',16,screen=button.screen()))
         tick.setVisible(path is not None)
-        if button.property('loaded') == (path is not None) and button.toolTip() == ('Loaded: ' + path if path else ''):
+        tip = 'Loaded: ' + shown_path(path) if path else ''
+        if button.property('loaded') == (path is not None) and button.toolTip() == tip:
             return
         button.setProperty('loaded',path is not None)
-        button.setToolTip('Loaded: ' + path if path else '')
+        button.setToolTip(tip)
         button.setAccessibleName(button.text() + (': file loaded successfully' if path else ': no file loaded'))
         button.style().unpolish(button)
         button.style().polish(button)
@@ -1897,7 +1899,8 @@ class WsiTab(W.QWidget):
     def input_lines(self):
         """The loaded file paths, one per line; grouped by side when Compare shows another WSI."""
         def lines(slide):
-            return [f'{INPUT_NAMES[key]}: {slide.input_path(key)}' for key in INPUT_NAMES if slide.input_path(key)]
+            return [f'{INPUT_NAMES[key]}: {shown_path(slide.input_path(key))}' for key in INPUT_NAMES
+                    if slide.input_path(key)]
         if not (self.comparing() and self.right_is_other_wsi() and self.slides[1].paths):
             return '\n'.join(lines(self.slides[0]))
         return '\n\n'.join(f'{PANE_NAMES[pane].capitalize()}\n' + '\n'.join(lines(slide))
