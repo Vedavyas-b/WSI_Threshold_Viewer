@@ -1430,8 +1430,9 @@ class WsiTab(W.QWidget):
         # the right thresholds): one cross-fade over all of it.
         crossfade(self.sidebar)
         if not enabled and self.right_detached:
-            # Compare off brings the right image back from the second monitor first.
-            self.window.end_second_monitor()
+            # Compare off turns Dual off for this tab (only): its right image comes
+            # back, hidden with Compare off, and the badge is unusable until Compare.
+            self.window.dual_off(self)
         # Change the pane layout as one operation. Intermediate resize/show
         # events must not refit and synchronize the large pixmaps repeatedly.
         views = (self.view,self.view_b)
@@ -1458,6 +1459,8 @@ class WsiTab(W.QWidget):
         self.update_controls()
         if enabled:
             self.window.compare_turned_on(self)
+        else:
+            self.window.companion_follow_tab()   # an open second window's message says what to turn on
 
     def set_right(self,slide):
         """Put slide on the right: None (empty), the left Slide (same WSI) or its own Slide."""
@@ -1981,7 +1984,7 @@ class WsiTab(W.QWidget):
             self.window.tabs.tabBar().update_buttons()
             self.window.tabs.tabBar().update()
         companion = getattr(self.window,'companion',None)
-        if companion is not None and self.right_detached:
+        if companion is not None and self.right_detached and companion.current_tab() is self:
             companion.strip.set_tab(text,tooltip,(self.window.tabs.tabBar(),self))   # its copy follows it
         self.update_reset_button()
 

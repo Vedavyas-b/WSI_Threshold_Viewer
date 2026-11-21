@@ -20,6 +20,7 @@ from collection_controls import CollectionControls
 from native_controls import (CopyNotice, DropdownToolButton, MonitorsButton, OpacitySlider, PercentField,
                              SidebarCard, SidebarDrawer, ToggleSwitch, ZoomField)
 from title_bar import PaintedTitleBar
+from slide_view import paint_notice_card
 from wsi_tab import WsiTabBar, draw_dual, draw_imported, elide_tab_name
 
 
@@ -80,6 +81,7 @@ class CompanionSidebar(W.QWidget):
         compare_row = W.QHBoxLayout()
         compare_row.setContentsMargins(0,0,0,0)
         self.compare = self.copy_toggle(compare_row,tab.compare)
+        self.compare.setToolTip('Turn Compare off in the main window')
         compare_row.addStretch()
         # Only its space: never shown, so the row is as tall as the main one.
         self.dual = MonitorsButton()
@@ -279,6 +281,9 @@ class CompanionSidebar(W.QWidget):
                 copy.setChecked(copy.source.isChecked())
                 copy.setVisible(not copy.source.isHidden())
                 copy.setEnabled(copy.source.isEnabled())
+            # Compare is always on for a tab shown here; it is turned off in the main
+            # window (which would also take the image out of this one).
+            self.compare.setEnabled(False)
             self.overlay.setChecked(tab.pane_overlays[1])
             self.overlay.setEnabled(tab.overlay_b is not None)
             right = tab.pane_opacity(1)*100
@@ -433,8 +438,59 @@ class CompanionStrip(W.QWidget):
         self.row.setContentsMargins(bar.geometry().left(),bar.geometry().top(),0,0)
 
 
+class NoticePage(W.QFrame):
+    """The image area with a notice card, drawn as the image views draw theirs."""
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('imageWorkspace')
+        self.title = self.text = ''
+
+    def set_notice(self,title,text):
+        self.title,self.text = title,text
+        self.update()
+
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        if self.title:
+            painter = G.QPainter(self)
+            painter.setRenderHint(G.QPainter.Antialiasing)
+            paint_notice_card(painter,self.rect(),self.title,self.text)
+            painter.end()
+
+
+class CompanionPage(W.QWidget):
+    """One Dual tab's page: its right image and its sidebar, laid out exactly as the
+    tab's own image area and sidebar in the main window. The page keeps them while
+    another tab is shown, so each Dual tab's right image stays here until Dual is
+    turned off for it."""
+    def __init__(self,tab,library,width):
+        super().__init__()
+        self.tab = tab
+        layout = W.QHBoxLayout(self)
+        layout.setContentsMargins(0,4,0,0)   # as WsiTab's layout
+        layout.setSpacing(4)
+        frame = W.QFrame()
+        frame.setObjectName('imageWorkspace')
+        self.holder = W.QHBoxLayout(frame)
+        self.holder.setContentsMargins(6,6,6,6)
+        layout.addWidget(frame,1)
+        tab.detach_right(self.holder)
+        self.sidebar = CompanionSidebar(tab,library,width)
+        layout.addWidget(self.sidebar.drawer)
+
+    def release(self):
+        """Give the right image and the moved rows back to the tab."""
+        sidebar = self.sidebar
+        sidebar.restore()
+        self.layout().removeWidget(sidebar.drawer)
+        sidebar.drawer.hide()
+        sidebar.drawer.deleteLater()
+        self.tab.attach_right()
+
+
 class CompanionWindow(PaintedTitleBar,W.QMainWindow):
-    """The window; closing it brings the right image back (see closed)."""
+    """The window of the Dual tabs' right images; closing it turns Dual off for all
+    of them (see closed)."""
     closed = C.Signal()
 
     def __init__(self,main,title,sidebar_width):
@@ -447,7 +503,7 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         main.destroyed.connect(self.deleteLater)
         self.main = main
         self.sidebar_width = sidebar_width
-        self.sidebar = None
+        self.pages = {}   # WsiTab: CompanionPage, one for each Dual tab
         self.setObjectName('companionWindow')
         self.setWindowTitle(title)
         self.setWindowIcon(main.windowIcon())
@@ -461,18 +517,8 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         # Where the main window has its tab bar: the tab this window shows.
         self.strip = CompanionStrip()
         layout.addWidget(self.strip)
-        self.stack = W.QStackedWidget()
+        self.stack = W.QStackedWidget()   # the Dual tabs' pages and the message
         layout.addWidget(self.stack,1)
-        page = W.QWidget()
-        self.page_layout = W.QHBoxLayout(page)
-        self.page_layout.setContentsMargins(0,4,0,0)   # as WsiTab's layout
-        self.page_layout.setSpacing(4)
-        frame = W.QFrame()
-        frame.setObjectName('imageWorkspace')
-        self.holder = W.QHBoxLayout(frame)
-        self.holder.setContentsMargins(6,6,6,6)
-        self.page_layout.addWidget(frame,1)
-        self.stack.addWidget(page)
         self.message = self.not_comparing_page()
         self.stack.addWidget(self.message)
         self.setCentralWidget(workspace)
@@ -485,47 +531,9 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         self.copy_notice.reposition()
 
     def not_comparing_page(self):
-        """For a tab that is not comparing: the image area with a card, in the style
-        of the empty sides of Compare, and Turn On Compare for the current tab."""
-        page = W.QFrame()
-        page.setObjectName('imageWorkspace')
-        outer = W.QVBoxLayout(page)
-        outer.setContentsMargins(24,24,24,24)
-        outer.addStretch()
-        card = W.QFrame()
-        card.setObjectName('paneSlideCard')
-        card.setMaximumWidth(440)
-        layout = W.QVBoxLayout(card)
-        layout.setContentsMargins(24,22,24,22)
-        layout.setSpacing(6)
-        title = W.QLabel('Nothing to Compare in This Tab')
-        title.setObjectName('paneCardTitle')
-        title.setWordWrap(True)
-        layout.addWidget(title)
-        hint = W.QLabel('This window shows the right image of a compare tab. Turn on Compare '
-                        'for this tab, or switch to a tab that compares two images.')
-        hint.setObjectName('paneCardHint')
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-        layout.addSpacing(14)
-        self.compare_button = W.QPushButton('Turn On Compare')
-        self.compare_button.setObjectName('primary')
-        self.compare_button.setFocusPolicy(C.Qt.TabFocus)
-        self.compare_button.setMinimumHeight(32)
-        self.compare_button.clicked.connect(self.turn_on_compare)
-        layout.addWidget(self.compare_button)
-        row = W.QHBoxLayout()
-        row.addStretch()
-        row.addWidget(card,1)
-        row.addStretch()
-        outer.addLayout(row)
-        outer.addStretch()
-        return page
-
-    def turn_on_compare(self):
-        tab = self.main.tabs.currentWidget()
-        if tab is not None and tab.compare.isEnabled():
-            tab.compare.setChecked(True)
+        """For a tab without Dual: the image area with the notice card of the image
+        views (such as No Thresholds Entered), saying what to turn on."""
+        return NoticePage()
 
     def add_header(self):
         """The main window's header: app name, collection, Menu and Help, with the
@@ -556,35 +564,59 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
             row.addWidget(button)
         bar.addWidget(commands)
 
-    # ----- the tab shown
+    # ----- the Dual tabs
 
-    def show_tab(self,tab):
-        """Take tab's right image and build its sidebar."""
-        self.release_tab()
-        tab.detach_right(self.holder)
-        self.sidebar = CompanionSidebar(tab,self.main.library,self.sidebar_width)
-        self.page_layout.addWidget(self.sidebar.drawer)
+    @property
+    def sidebar(self):
+        """The sidebar of the tab shown, or None."""
+        page = self.stack.currentWidget()
+        return page.sidebar if isinstance(page,CompanionPage) else None
+
+    def current_tab(self):
+        """The Dual tab whose right image is shown, or None."""
+        page = self.stack.currentWidget()
+        return page.tab if isinstance(page,CompanionPage) else None
+
+    def add_tab(self,tab):
+        """Take tab's right image and build its sidebar, on a page of its own."""
+        if tab not in self.pages:
+            page = CompanionPage(tab,self.main.library,self.sidebar_width)
+            self.pages[tab] = page
+            self.stack.addWidget(page)
+
+    def remove_tab(self,tab):
+        """Give tab's right image and rows back to it and drop its page."""
+        page = self.pages.pop(tab,None)
+        if page is not None:
+            page.release()
+            self.stack.removeWidget(page)
+            page.deleteLater()
+
+    def release_all(self):
+        for tab in list(self.pages):
+            self.remove_tab(tab)
+
+    def show_for(self,tab):
+        """Show tab: its right image when Dual is on for it, otherwise the message."""
+        page = self.pages.get(tab)
+        if page is None:
+            self.show_message(tab)
+            return
+        self.stack.setCurrentWidget(page)
         index = self.main.tabs.indexOf(tab)
         self.strip.set_tab(tab_name(self.main,tab),self.main.tabs.tabToolTip(index) if index >= 0 else '',
                            (self.main.tabs.tabBar(),tab))
-        self.stack.setCurrentIndex(0)
-
-    def release_tab(self):
-        """Give the right image and the moved rows back to the tab shown."""
-        if self.sidebar is not None:
-            sidebar,self.sidebar = self.sidebar,None
-            owner = sidebar.tab
-            sidebar.restore()
-            self.page_layout.removeWidget(sidebar.drawer)
-            sidebar.drawer.hide()
-            sidebar.drawer.deleteLater()
-            owner.attach_right()
 
     def show_message(self,tab):
-        self.release_tab()
+        """A tab without Dual: what to turn on to show its right image here."""
         self.strip.set_tab('')   # the card says it; a tab here would only repeat the tab bar
-        self.compare_button.setEnabled(tab is not None and tab.compare.isEnabled())
-        self.stack.setCurrentIndex(1)
+        if tab is not None and tab.comparing():
+            self.message.set_notice('Dual Is Off for This Tab',
+                                    'Turn on Dual for this tab to show its right image here')
+        else:
+            self.message.set_notice('Compare Is Off for This Tab',
+                                    'Turn on Compare, then Dual, to show its right image here')
+        self.stack.setCurrentWidget(self.message)
 
     def open_on(self,screen,main):
         """Fill screen (the second monitor), or in the one-screen preview of a

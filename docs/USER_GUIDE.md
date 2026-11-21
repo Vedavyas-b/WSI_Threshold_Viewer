@@ -446,10 +446,13 @@ slide is independent: changing either tab does not change the other.
 
 With two monitors set to **Extend these displays** in Windows (Win+P, then
 **Extend**), a small monitors badge appears at the end of the **Compare** row.
-With Compare on, click it: the left image stays in the main window and the right
-image (its header, title and view) opens in a second window that fills the other
-monitor. The badge turns teal while that window is open; click it again to bring
-the right image back. The window never opens by itself. On a computer with one
+With Compare on, click it to turn on **Dual** for that tab: the left image stays in
+the main window and the right image (its header, title and view) moves to a second
+window that fills the other monitor. Dual is per tab: each tab's badge sends only
+that tab's right image, and other tabs keep both images side by side until their
+own badge is clicked. The badge turns teal while Dual is on for its tab; click it
+again to bring that right image back. The second window opens the first time a tab
+turns Dual on, never by itself, and closes when the last Dual tab turns it off. On a computer with one
 monitor, or with monitors set to mirror each other, the badge is not shown; it
 appears and disappears as monitors are connected, disconnected or switched.
 
@@ -461,7 +464,8 @@ sidebar's order: Slide Collection; View (Compare, Show Overlay, Link Zoom and Pa
 Zoom and Fit); Heatmap (the right image's thresholds, Same Thresholds for Both,
 Overlay Opacity and Build Heatmap); and Results. Each window's controls act on its
 own image: in the second window, Show Overlay, Zoom, Fit, **Overlay Opacity** and
-**Build Heatmap** act on the right image, and in the main window Overlay Opacity
+**Build Heatmap** act on the right image (Compare is shown there but turned off only
+in the main window), and in the main window Overlay Opacity
 and Build Heatmap act on the left one. Each Build Heatmap is available once its
 own image is ready, so entering the left thresholds does not enable the right one.
 Each window's **Results** shows its own image only, as without Compare. When the
@@ -471,11 +475,17 @@ again.
 It is still one comparison: linking, thresholds, Results, PNGs and shared views
 work as before, and clicking either image selects it.
 
-- Turning Compare off, closing the tab, or disconnecting the second monitor (or
-  setting it to mirror the first) puts the right image back beside the left one.
-- Closing the second window does the same; click the badge to open it again.
-- While open, the second window follows the current tab: the right image of a tab
-  that compares; for one that does not, a card with **Turn On Compare** for it.
+- Turning Compare off for a tab turns its Dual off (the badge is unusable until
+  Compare is on again, and Dual stays off then until the badge is clicked).
+  Closing a Dual tab removes it from the second window.
+- Closing the second window, or disconnecting the second monitor (or setting it to
+  mirror the first), turns Dual off for every tab: each right image comes back
+  beside its left one. Click a badge to open the window again.
+- While open, the second window follows the current tab: the right image of a Dual
+  tab; for a tab that compares without Dual, a card saying to turn on Dual; for one
+  that does not compare, a card saying to turn on Compare, then Dual.
+- A duplicated tab, a newly opened tab and an opened shared view start with Dual
+  off.
 - The two sidebars close and open together (the arrow beside either, or
   **Ctrl+B**), so both images keep the same space.
 

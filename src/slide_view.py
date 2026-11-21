@@ -13,6 +13,25 @@ HEATMAP_FADE_IN_MS = 220
 RECOLOUR_MS = 120
 
 
+def paint_notice_card(painter,rect,title,text):
+    """The notice card (such as No Thresholds Entered), centred in rect: one drawing
+    for the image views and the second window, so both cards look the same."""
+    font = G.QFont('Segoe UI',11)
+    painter.setFont(font)
+    metrics = G.QFontMetrics(font)
+    width = min(rect.width()-32,max(metrics.horizontalAdvance(title),metrics.horizontalAdvance(text))+56)
+    height = metrics.height()*2+30
+    card = C.QRectF(rect.center().x()-width/2,rect.center().y()-height/2,width,height)
+    painter.setPen(G.QPen(G.QColor('#dce2ea'),1))
+    painter.setBrush(G.QColor(255,255,255,235))
+    painter.drawRoundedRect(card,10,10)
+    text_rect = card.adjusted(12,15,-12,-15)
+    painter.setPen(G.QColor('#334155'))
+    painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignTop,title)
+    painter.setPen(G.QColor('#64748b'))
+    painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignBottom,metrics.elidedText(text,C.Qt.ElideRight,int(text_rect.width())))
+
+
 class SlideView(W.QGraphicsView):
     zoom_changed = C.Signal(float)
     navigation_changed = C.Signal()
@@ -386,20 +405,7 @@ class SlideView(W.QGraphicsView):
         painter.setRenderHint(G.QPainter.Antialiasing)
         rect = self.viewport().rect()
         painter.fillRect(rect,G.QColor(29,41,57,46))
-        font = G.QFont('Segoe UI',11)
-        painter.setFont(font)
-        metrics = G.QFontMetrics(font)
-        width = min(rect.width()-32,max(metrics.horizontalAdvance(title),metrics.horizontalAdvance(text))+56)
-        height = metrics.height()*2+30
-        card = C.QRectF(rect.center().x()-width/2,rect.center().y()-height/2,width,height)
-        painter.setPen(G.QPen(G.QColor('#dce2ea'),1))
-        painter.setBrush(G.QColor(255,255,255,235))
-        painter.drawRoundedRect(card,10,10)
-        text_rect = card.adjusted(12,15,-12,-15)
-        painter.setPen(G.QColor('#334155'))
-        painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignTop,title)
-        painter.setPen(G.QColor('#64748b'))
-        painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignBottom,metrics.elidedText(text,C.Qt.ElideRight,int(text_rect.width())))
+        paint_notice_card(painter,rect,title,text)
         painter.end()
 
     @staticmethod
