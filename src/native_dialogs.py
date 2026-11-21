@@ -6,6 +6,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from icons import WARNING_COLOR, ring_pixmap
 from title_bar import PaintedTitleBar
+from share_paths import shown_path
 from view_file import MAX_NAME_LENGTH, clean_name
 
 LOG = logging.getLogger('app')
@@ -322,14 +323,14 @@ class MissingMappingsDialog(PaintedTitleBar,W.QDialog):
             status.setMaximumWidth(220)
             heading.addWidget(status,0,C.Qt.AlignTop)
             column.addLayout(heading)
-            path = W.QLabel(slide.path)
+            path = W.QLabel(shown_path(slide.path))
             path.setObjectName('mappingIssuePath')
             path.setTextFormat(C.Qt.PlainText)
             path.setWordWrap(True)
             path.setMinimumWidth(0)
             path.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
             path.setTextInteractionFlags(C.Qt.TextSelectableByMouse)
-            path.setToolTip(slide.path)
+            path.setToolTip(shown_path(slide.path))
             column.addWidget(path)
             rows.addWidget(card)
         rows.addStretch()

@@ -30,7 +30,7 @@ from heatmap_export import (anomaly_percentage, anomaly_score, matched_height, s
                             zoomed_region)
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
-from pane_info import PaneInfoBar, clean_title, inputs_line
+from pane_info import PaneInfoBar, clean_title
 from native_controls import AdvancedInputs, MonitorsButton, ZoomField, OpacitySlider, PercentField, ResetButton, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
 from native_dialogs import ErrorDialog, ask
 from supplied_loading import load_manual_base as load_base, load_supplied_study
@@ -38,6 +38,7 @@ from view_file import history_lines, history_of, verify_generated_mask
 from slide_collection import file_digest
 from slide_library import path_identity
 from slide_view import SlideView
+from share_paths import shown_path
 from workspace_loading import WorkspaceLoading
 from wsi_data import (BASE_FILTER, IMAGE_EXTENSIONS, WSI_EXTENSIONS, MASK_FILTER, INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id,
                       is_wsi, read_base_image, read_image, read_study_images, slide_name,
@@ -128,6 +129,9 @@ class Slide:
         # and the contents hashes of its mask and CSV ({'mask': hash, 'csv': hash}).
         self.collection_stamp = None
         self.collection_digests = {}
+        # The collection's Mapping Folder when it was opened from there: thresholds are
+        # only meaningful for distances from the same mapping run (raw or normalized).
+        self.mapping_folder = None
 
     def name(self):
         return slide_name(self.paths['base']) if self.paths.get('base') else None
@@ -169,6 +173,7 @@ class Slide:
         copy.mask_lease = self.mask_lease.clone() if self.mask_lease is not None else None
         copy.collection_stamp = self.collection_stamp
         copy.collection_digests = dict(self.collection_digests)
+        copy.mapping_folder = self.mapping_folder
         return copy
 
     def collection_files(self):
@@ -274,9 +279,9 @@ class WsiTab(W.QWidget):
         self.view_b = SlideView()
         self.active_view = self.view
         self.pane_overlays = [True,True]
-        # Each image's optional title (pane_info): a label for this tab, kept in saved
-        # PNGs and shared views, but not an edit of the view.
-        self.pane_titles = ['','']
+        # The window-wide title is saved in each pane's existing view format.
+        self.pane_titles = [window.global_title,window.global_title]
+        self.right_title_independent = False
         self.info_bars = []
         self.syncing_overlay_control = False
         workspace_frame = W.QFrame()
@@ -506,7 +511,10 @@ class WsiTab(W.QWidget):
         # Preserve sharing within a same-WSI comparison, never between tabs'
         # mutable Slide objects or path dictionaries.
         self.pane_overlays = list(source.pane_overlays)
-        self.pane_titles = list(source.pane_titles)
+        self.right_title_independent = source.right_title_independent
+        self.pane_titles = ([self.window.global_title,source.pane_titles[1]]
+                            if self.right_title_independent else
+                            [self.window.global_title,self.window.global_title])
         copies = {}
         self.slides = []
         for slide in source.slides:
@@ -785,6 +793,27 @@ class WsiTab(W.QWidget):
             return self.lower,self.upper
         return self.lower_b,self.upper_b
 
+    def clear_thresholds_of(self,slide):
+        """Empty the thresholds of each image showing slide: its distances now come
+        from another mapping run, where old values would mean something else (raw
+        500 against normalized 1.4) and stretch the slider across both scales.
+        Returns whether any were cleared."""
+        cleared = False
+        for pane,shown in self.shown_slides():
+            if shown is not slide:
+                continue
+            fields = self.threshold_fields(pane)
+            if any(field.value() is not None for field in fields):
+                cleared = True
+            blockers = [C.QSignalBlocker(field) for field in fields]
+            for field in fields:
+                field.setValue(None)
+            del blockers
+            for slider in self.threshold_sliders():
+                if slider.fields[0] is fields[0]:
+                    self.sync_threshold_slider(slider)   # the track goes back to this slide's distances
+        return cleared
+
     def shown_slides(self):
         """(pane, Slide) for the left image and, with Compare on, a loaded right image."""
         shown = [(0,self.slides[0])]
@@ -942,13 +971,24 @@ class WsiTab(W.QWidget):
     # ----- titles and the info bars over the images
 
     def set_pane_title(self,pane,title):
-        """A title typed in an image's bar. It is a label, not an edit of the view:
-        an imported view does not become modified."""
-        title = clean_title(title)
-        if self.pane_titles[pane] != title:
-            self.pane_titles[pane] = title
-            self.update_tab_name()
-            self.update_results_if_ready()
+        """Imported titles and an explicitly separate right title stay local."""
+        if self.imported or self.importing or (pane == 1 and self.right_title_independent):
+            title = clean_title(title)
+            if self.pane_titles[pane] != title:
+                self.pane_titles[pane] = title
+                self.update_info_bars()
+                self.update_tab_name()
+                self.update_results_if_ready()
+        else:
+            self.window.set_global_title(title)
+
+    def apply_global_title(self,title):
+        self.pane_titles[0] = title
+        if not self.right_title_independent:
+            self.pane_titles[1] = title
+        self.update_info_bars()
+        self.update_tab_name()
+        self.update_results_if_ready()
 
     def pane_label(self,pane):
         """How an image is named where both sides are: its title, or Left / Right."""
@@ -1085,13 +1125,11 @@ class WsiTab(W.QWidget):
                 chip.setIcon(ring_icon('success') if path else G.QIcon())
                 chip.setProperty('loaded',path is not None)
                 name = f'{"WSI" if direct_wsi else lower_first(INPUT_NAMES[key])} for the {PANE_NAMES[pane]} image'
-                if direct_wsi:
-                    chip.setToolTip(f'Loaded WSI: {path}\nClick to replace the slide source.')
-                elif generated:
+                if generated:
                     chip.setToolTip(f'Saved tissue mask asset for the {PANE_NAMES[pane]} image.\n'
                                     'Click to replace it with a supplied tissue mask.')
                 else:
-                    chip.setToolTip(f'Click to replace the {name}\nLoaded: {path}' if path
+                    chip.setToolTip(f'Click to replace the {name}\nLoaded: {shown_path(path)}' if path
                                     else f'Click to load the {name}')
                 chip.style().unpolish(chip)
                 chip.style().polish(chip)
@@ -1136,10 +1174,11 @@ class WsiTab(W.QWidget):
             # Drawn for this screen's scaling, so it stays sharp at 16 px.
             tick.setPixmap(ring_pixmap('success',16,screen=button.screen()))
         tick.setVisible(path is not None)
-        if button.property('loaded') == (path is not None) and button.toolTip() == ('Loaded: ' + path if path else ''):
+        tip = 'Loaded: ' + shown_path(path) if path else ''
+        if button.property('loaded') == (path is not None) and button.toolTip() == tip:
             return
         button.setProperty('loaded',path is not None)
-        button.setToolTip('Loaded: ' + path if path else '')
+        button.setToolTip(tip)
         button.setAccessibleName(button.text() + (': file loaded successfully' if path else ': no file loaded'))
         button.style().unpolish(button)
         button.style().polish(button)
@@ -1414,7 +1453,10 @@ class WsiTab(W.QWidget):
     def use_same_wsi(self):
         if self.busy or self.base is None:
             return
+        self.right_title_independent = True
+        self.pane_titles[1] = ''
         self.set_right(self.slides[0])
+        self.update_info_bars()
         self.update_results_if_ready()
         self.focus_image()
 
@@ -1614,16 +1656,27 @@ class WsiTab(W.QWidget):
         """The track: the slides' usual distances, widened to include thresholds
         typed or opened outside them. Its step suits its width, so normalized
         distances (about 1-2) move in hundredths. It does not change while a
-        handle moves. The fields' examples follow the track."""
+        handle moves. Keep any expanded bounds for the same mapping data so a
+        release cannot move the handle by shrinking the track around its value.
+        A different mapping starts with its own range. The examples follow it."""
         if slider.dragging:
             return
         ranges = self.slider_ranges(slider)
         if not ranges:
+            slider.range_sources = ()
             return
+        sources = tuple(slide.distances for _,slide in self.slider_panes(slider)
+                        if slide.distances is not None)
+        previous = getattr(slider,'range_sources',())
+        same_sources = (len(sources) == len(previous)
+                        and all(a is b for a,b in zip(sources,previous)))
         low = min(found[0] for found in ranges)
         high = max(found[1] for found in ranges)
         values = [field.value() for field in slider.fields if field.value() is not None]
         low,high = min([low,*values]),max([high,*values])
+        if same_sources:
+            low,high = min(low,slider.minimum),max(high,slider.maximum)
+        slider.range_sources = sources
         slider.set_range(low,high)
         for field,example in zip(slider.fields,slider.examples()):
             field.setPlaceholderText(f'e.g. {example:g}')
@@ -1833,8 +1886,7 @@ class WsiTab(W.QWidget):
             lines.append('Comparing')
         titles = [title for title in self.pane_titles[:2 if comparing else 1] if title]
         if titles:
-            lines.append(' vs '.join(self.pane_label(pane) for pane in range(2 if comparing else 1))
-                         if comparing else titles[0])
+            lines.append(titles[0])
         if self.imported:
             lines.append(f'Imported from {self.imported["file"]}')
         if self.view_history:
@@ -1861,7 +1913,8 @@ class WsiTab(W.QWidget):
     def input_lines(self):
         """The loaded file paths, one per line; grouped by side when Compare shows another WSI."""
         def lines(slide):
-            return [f'{INPUT_NAMES[key]}: {slide.input_path(key)}' for key in INPUT_NAMES if slide.input_path(key)]
+            return [f'{INPUT_NAMES[key]}: {shown_path(slide.input_path(key))}' for key in INPUT_NAMES
+                    if slide.input_path(key)]
         if not (self.comparing() and self.right_is_other_wsi() and self.slides[1].paths):
             return '\n'.join(lines(self.slides[0]))
         return '\n\n'.join(f'{PANE_NAMES[pane].capitalize()}\n' + '\n'.join(lines(slide))
@@ -2125,6 +2178,7 @@ class WsiTab(W.QWidget):
         """Replacing or clearing an input makes an imported view an ordinary tab."""
         if self.imported:
             self.imported = None
+            self.apply_global_title(self.window.global_title)
             self.update_tab_name()
 
     # ----- loading
@@ -2332,6 +2386,7 @@ class WsiTab(W.QWidget):
         generation = self.load_generation
         cancel = self.load_cancel = threading.Event()
         stamp = self.window.library.snapshot.stamp(record)
+        mapping_folder = self.window.library.applied['mapping_folder']
         digests = {}
         def read(stage,progress):
             result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
@@ -2355,6 +2410,7 @@ class WsiTab(W.QWidget):
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
             self.adopt_collection_files(candidate,stamp,digests)
+            candidate.mapping_folder = mapping_folder
             self.slides[pane] = candidate
             if original is not None and original not in self.slides:
                 original.release_mask()
@@ -2413,6 +2469,7 @@ class WsiTab(W.QWidget):
         self.show_overlay.setChecked(self.pane_overlays[0])
         del blocker
         stamp = self.window.library.snapshot.stamp(record)
+        mapping_folder = self.window.library.applied['mapping_folder']
         digests = {}
         def read(stage,progress):
             result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
@@ -2433,11 +2490,17 @@ class WsiTab(W.QWidget):
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
             self.adopt_collection_files(candidate,stamp,digests)
+            candidate.mapping_folder = mapping_folder
+            # Thresholds carry over to the next slide of the same mapping run, but not
+            # to one from another Mapping Folder (raw and normalized distances differ).
+            other_run = original.distances is not None and original.mapping_folder != mapping_folder
             original.release_mask()
             self.slides[0] = candidate
             self.invalidate(candidate)
             (candidate.distance,candidate.blur,candidate.distances,candidate.labels,
              candidate.skipped,candidate.nonoverlapping_patches) = result.reconstructed
+            if other_run:
+                self.clear_thresholds_of(candidate)
             self.library_request = None
             self.display_base(True)
             self.update_inputs()
@@ -2557,6 +2620,7 @@ class WsiTab(W.QWidget):
             return masks
         digests = []
         def loaded(masks):
+            nonlocal thresholds_cleared
             self.finish_processing()
             self.busy = False
             if any(slide not in self.slides or slide.input_revision != revision for slide,revision in revisions):
@@ -2573,10 +2637,20 @@ class WsiTab(W.QWidget):
                 LOAD_LOG.info('Updated %s from the reloaded collection: %s\n%s',record.name,
                               self.collection_change_text(changes),'\n'.join(changes.values()))
                 self.invalidate(slide)
+                if 'csv' in changes:
+                    # A new mapping CSV: its distances may be on another scale, so the
+                    # old thresholds go and are entered again.
+                    slide.mapping_folder = self.window.library.applied['mapping_folder']
+                    if self.clear_thresholds_of(slide):
+                        thresholds_cleared = True
             self.drop_import_mark()
             self.update_inputs()
             self.update_controls()
             self.build()
+            if thresholds_cleared:
+                self.update_threshold_prompts()
+                self.window.copy_notice.hint('New mapping CSV: enter the thresholds again.')
+        thresholds_cleared = False
         self.timer.stop()
         self.run(read,loaded,'Updating this view from the reloaded collection',LOAD_LOG)
         self.update_controls()
@@ -3161,12 +3235,18 @@ class WsiTab(W.QWidget):
             # An existing file is never replaced: the new one becomes name_1, name_2, ...
             target = unique_path(chosen)
             def caption(pane,slide,lower,upper,image):
-                # With a title, it is the heading and the WSI name moves to the line below.
-                title = self.pane_titles[pane]
-                details = ([slide.name() or 'Visualization'] if title else []) + (
-                    [f'Lower threshold {lower:g}  ·  Upper threshold {upper:g}'] if self.pane_overlays[pane] else [])
-                return (image,title or slide.name() or 'Visualization','  ·  '.join(details) or None,
-                        inputs_line(slide.paths,slide.mask_provenance is not None) or None)
+                # Line one: the WSI name (or the image's title, then the name in grey).
+                # Line two, with the heatmap shown: its results and thresholds.
+                title,name = self.pane_titles[pane],slide.name() or 'Visualization'
+                items = None
+                if self.pane_overlays[pane]:
+                    score = self.anomaly_score(lower,upper,slide) if slide.distances is not None else None
+                    percentage = (self.anomaly_percentage(lower,upper,slide)
+                                  if slide.distances is not None else None)
+                    items = [('Anomaly score',f'{score:.4f}' if score is not None else 'N/A'),
+                             ('Anomaly',f'{percentage:.2f}%' if percentage is not None else 'N/A'),
+                             ('LT',f'{lower:g}'),('UT',f'{upper:g}')]
+                return (image,title or name,items,name if title else None)
             output = captioned([caption(pane,*entry) for pane,entry in zip(shown_panes,panes)])
             save_visualization(str(target),output)
             remember_save_folder(target.parent)
@@ -3306,6 +3386,45 @@ def elide_tab_name(metrics,text,width):
     return left + COMPARE_JOIN + right
 
 
+class TabScrollOverlay(W.QWidget):
+    """Slide a snapshot of the old tab positions over the newly scrolled strip."""
+    def __init__(self,bar):
+        super().__init__(bar)
+        self.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(C.Qt.WA_OpaquePaintEvent)
+        self.snapshot = G.QPixmap()
+        self.next_snapshot = G.QPixmap()
+        self.offset = 0.
+        self.slide = C.QVariantAnimation(self)
+        self.slide.setDuration(190)
+        self.slide.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.slide.valueChanged.connect(self.move_snapshot)
+        self.slide.finished.connect(self.hide)
+        self.hide()
+
+    def move_snapshot(self,value):
+        self.offset = float(value)
+        self.update()
+
+    def paintEvent(self,event):
+        """The old picture moves by offset; the strip it uncovers comes from the new
+        picture, moving with it (the new picture ends where the old one would be
+        after the whole shift), so the strip scrolls as one piece."""
+        painter = G.QPainter(self)
+        painter.fillRect(self.rect(),self.parentWidget().palette().color(G.QPalette.Window))
+        offset = round(self.offset)
+        shift = round(self.slide.endValue() or 0)
+        if offset < 0:
+            painter.setClipRect(self.width()+offset,0,-offset,self.height())
+        elif offset > 0:
+            painter.setClipRect(0,0,offset,self.height())
+        if offset:
+            painter.drawPixmap(offset-shift,0,self.next_snapshot)
+        painter.setClipping(False)
+        painter.drawPixmap(offset,0,self.snapshot)
+        painter.end()
+
+
 class WsiTabBar(W.QTabBar):
     """WSI tabs: an imported mark, the WSI name with an M badge while an
     imported view has unexported changes, and copy and close buttons.
@@ -3330,6 +3449,73 @@ class WsiTabBar(W.QTabBar):
         self.customContextMenuRequested.connect(self.show_menu)
         self.currentChanged.connect(self.update_buttons)
         self.tabMoved.connect(self.update_buttons)
+        self.scroll_overlay = TabScrollOverlay(self)
+        self.wheel_remainder = 0.
+        self.pending_scroll = 0
+
+    def wheelEvent(self,event):
+        """Move the tab strip with a wheel or touchpad; leave selection alone."""
+        pixels = event.pixelDelta()
+        angles = event.angleDelta()
+        amount = pixels.x() if pixels.x() else pixels.y()
+        if not amount:
+            amount = (angles.x() if angles.x() else angles.y())/3
+        if event.inverted():
+            amount = -amount
+        self.wheel_remainder += amount
+        steps = int(abs(self.wheel_remainder)//40)
+        if steps:
+            direction = -1 if self.wheel_remainder > 0 else 1
+            self.wheel_remainder -= direction*-40*steps
+            self.pending_scroll += direction*steps
+            self.scroll_next()
+        event.accept()
+
+    def strip_snapshot(self,width):
+        """The strip's first width pixels as they look on screen, background included.
+        The tab bar paints only its tabs, so a grab of it alone leaves the gaps
+        between tabs and the space around them black; the window draws them.
+        (self.window is the app window attribute, so Qt's window() is called directly.)"""
+        top = W.QWidget.window(self)
+        return top.grab(C.QRect(self.mapTo(top,C.QPoint(0,0)),C.QSize(width,self.height())))
+
+    def scroll_next(self):
+        if not self.pending_scroll or self.scroll_overlay.slide.state() == C.QAbstractAnimation.Running:
+            return
+        direction = 1 if self.pending_scroll > 0 else -1
+        self.pending_scroll -= direction
+        name = 'ScrollRightButton' if direction > 0 else 'ScrollLeftButton'
+        button = self.findChild(W.QToolButton,name)
+        if button is None or not button.isVisible() or not button.isEnabled():
+            self.pending_scroll = 0
+            return
+        overlay = self.scroll_overlay
+        overlay.hide()
+        # Both arrows sit at the right end; the sliding picture stops before them.
+        arrows = [found for found in (self.findChild(W.QToolButton,'ScrollLeftButton'),
+                                      self.findChild(W.QToolButton,'ScrollRightButton'))
+                  if found is not None and found.isVisible()]
+        clip_width = min([self.width()]+[arrow.x() for arrow in arrows])
+        if clip_width <= 0:
+            return
+        overlay.snapshot = self.strip_snapshot(clip_width)
+        before = self.tabRect(0).x() if self.count() else 0
+        button.click()
+        after = self.tabRect(0).x() if self.count() else 0
+        shift = after-before
+        if shift:
+            overlay.next_snapshot = self.strip_snapshot(clip_width)
+            overlay.setGeometry(0,0,clip_width,self.height())
+            overlay.offset = 0.
+            overlay.slide.stop()
+            overlay.slide.setStartValue(0.)
+            overlay.slide.setEndValue(float(shift))
+            overlay.slide.finished.connect(self.scroll_next,C.Qt.SingleShotConnection)
+            overlay.show()
+            overlay.raise_()
+            overlay.slide.start()
+        else:
+            self.scroll_next()
 
     def add_buttons(self,index,tab):
         """Copy and close buttons on the right of a tab; every tab reserves the same space."""
@@ -3493,6 +3679,11 @@ class WsiTabBar(W.QTabBar):
                       +(self.COMPARE_SPACE if self.comparing(index) else 0)
                       +self.badge_space(index))
         return size
+
+    def minimumTabSizeHint(self,index):
+        """Tabs never shrink to fit the strip (which shortened every name to "Ne…SI");
+        when they do not fit, the strip scrolls instead (wheel, touchpad or arrows)."""
+        return self.tabSizeHint(index)
 
     def tab_text_rect(self,index):
         """A stable title area that never extends beneath either tab button."""

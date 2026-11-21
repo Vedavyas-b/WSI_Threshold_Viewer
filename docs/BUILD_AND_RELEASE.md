@@ -4,25 +4,25 @@
 
 ## Current supplied-mask release
 
-Stable **1.6.0** is on `main` (tag `v1.6.0`), merged from `dev`. With two
-monitors in Extend mode, a badge beside Compare shows the right image in a second
-window on the other monitor, built like the main one. Saved PNGs follow the view
-when zoomed in, shared views record who created and edited them, each image can
-have a title, and zoom and pan link whenever both sides show the same WSI. Save
-and Export explain in a short popup when they cannot run yet. 1.5.0 kept the slide
-collection until Reload Collection and added the threshold slider and New Window.
+Stable **1.6.1** is on `main` (tag `v1.6.1`), merged from `dev`. Saved PNGs
+caption each image with its WSI name and, on a second line, its anomaly score,
+anomaly percentage and thresholds. Thresholds clear when a slide's mapping CSV
+comes from another mapping run, and the threshold slider no longer shifts its
+handles on release. Paths show with Windows backslashes throughout, one image
+title is shared across a window's tabs, and the tab strip scrolls instead of
+shortening every name. 1.6.0 added compare across two monitors and zoomed PNGs.
 The stable installer is built directly from `main` with **build_windows.bat**
 (see [Build](#build)).
 
 The stable installer is named
-`WSI_Anomaly_Heatmap_Visualizer_Setup_1.6.0.exe`. The script checks dependency
+`WSI_Anomaly_Heatmap_Visualizer_Setup_1.6.1.exe`. The script checks dependency
 imports, frozen modules, OpenSlide files, version metadata and artifact hashes,
 then writes a unique report under `build`. Source selection is session-only;
 final supplied masks are required for both PNG and WSI sources.
 
 Local analysis PNG/TXT files are excluded by the explicit packaging inputs.
 Installer AppId and user settings location remain unchanged. Install the stable
-build, confirm About shows **1.6.0**, and perform installation/upgrade smoke
+build, confirm About shows **1.6.1**, and perform installation/upgrade smoke
 checks. Nothing is published by these scripts.
 
 ## Packaging model

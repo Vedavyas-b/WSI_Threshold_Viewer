@@ -15,6 +15,22 @@ import re
 import string
 import sys
 
+def shown_path(path):
+    """path as this computer writes it, for tooltips, messages and the clipboard:
+    one kind of separator, so a Windows path never mixes / and \\
+    (//server/share/folder\\file.csv becomes \\\\server\\share\\folder\\file.csv).
+    Elsewhere paths are shown as they are. Empty stays empty."""
+    if not path:
+        return ''
+    text = str(path)
+    return os.path.normpath(text) if os.sep == '\\' else text
+
+
+def shown_paths(text):
+    """shown_path for each line of text (several folders or files, one per line)."""
+    return '\n'.join(shown_path(line) if line else '' for line in (text or '').split('\n'))
+
+
 UNC = re.compile(r'^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)(?:[\\/]+(.*))?$')
 DRIVE = re.compile(r'^([A-Za-z]):(?:[\\/]+(.*))?$')
 NETWORK_FILESYSTEMS = {'cifs','smb3','smbfs'}

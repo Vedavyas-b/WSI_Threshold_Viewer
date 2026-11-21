@@ -11,6 +11,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from library_search import SuggestionPopup, search_icon, paint_soft_shadow, SHADOW_MARGINS, SOURCE_BADGES
 from native_controls import AdvancedInputs, ToolbarMenu
 from slide_library import LibrarySnapshot
+from share_paths import shown_path
 
 ROW_HEIGHT, HINT_ROW_HEIGHT = 36, 46   # one line; name plus parent-folder hint
 MAX_VISIBLE_ROWS = 7
@@ -58,7 +59,7 @@ class SlideMatches(C.QAbstractListModel):
         if role == C.Qt.UserRole:
             return slide.identity
         if role == C.Qt.ToolTipRole:
-            return slide.name+'\n'+slide.path+'\n'+((slide.source_type+' · ') if hasattr(slide,'source_type') else '')+status_text(slide)
+            return slide.name+'\n'+shown_path(slide.path)+'\n'+((slide.source_type+' · ') if hasattr(slide,'source_type') else '')+status_text(slide)
         return None
 
 
@@ -484,7 +485,7 @@ class OpenTabsPicker(W.QPushButton):
             item.setData(C.Qt.UserRole,record)
             item.setSizeHint(C.QSize(0,self.ROW_HEIGHT))
             slide = record[2]()
-            item.setToolTip(record[3]+'\n'+(slide.paths.get('base','') if slide is not None else ''))
+            item.setToolTip(record[3]+'\n'+(shown_path(slide.paths.get('base','')) if slide is not None else ''))
         self.setEnabled(bool(records))
         self.setText('Use Slide from Tab' if records else 'No Open Tabs Available')
 

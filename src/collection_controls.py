@@ -5,6 +5,7 @@ from library_controls import LibraryControls
 from icons import ring_icon, ring_pixmap
 from native_controls import DropdownArrow, paint_panel_shadow
 from native_dialogs import MissingMappingsDialog, show_closing_on_outside_click
+from share_paths import shown_path, shown_paths
 
 
 class SourceDropdown(W.QFrame):
@@ -443,8 +444,8 @@ class CollectionControls(W.QWidget):
             if changed:
                 # ⓘ: chosen but not applied; the collection still uses what it loaded.
                 kind = 'info'
-                button.setToolTip('Changed, not applied yet.\nNew: '+(path.replace('\n','\nNew: ') or 'none')
-                                  +'\nLoaded: '+(loaded_path.replace('\n','\nLoaded: ') or 'none')
+                button.setToolTip('Changed, not applied yet.\nNew: '+(shown_paths(path).replace('\n','\nNew: ') or 'none')
+                                  +'\nLoaded: '+(shown_paths(loaded_path).replace('\n','\nLoaded: ') or 'none')
                                   +'\nClick Reload Collection to use it.')
             else:
                 kind = ('info' if lib.loading and path else 'warning' if path and (error or issues)
@@ -452,7 +453,7 @@ class CollectionControls(W.QWidget):
                 explanation = error or lib.status()
                 if path and ready and issues:
                     explanation = 'Folder loaded successfully. Some slides have missing or ambiguous matches.\n'+lib.status()
-                button.setToolTip((path+'\n' if path else '')+explanation)
+                button.setToolTip((shown_paths(path)+'\n' if path else '')+explanation)
             self.set_loaded(button,kind=='success')
             indicator.setVisible(kind is not None)
             if kind:
@@ -582,7 +583,7 @@ class CollectionLabel(W.QWidget):
             for key,label in (('image_folder','PNG folder'),('list_file','WSI list'),
                               ('mask_folder','Mask folder'),('mapping_folder','Mapping folder')):
                 if applied[key]:
-                    lines.append(f'{label}: {applied[key]}')
+                    lines.append(f'{label}: {shown_path(applied[key])}')
             lines.append(lib.status())
             if lib.pending_inputs():
                 lines.append('Changed inputs are not applied yet: click Reload Collection.')

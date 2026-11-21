@@ -7,6 +7,7 @@ from html import escape
 import re
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from slide_library import LibrarySnapshot
+from share_paths import shown_path
 
 SHADOW_MARGINS = (10, 4, 10, 14)
 
@@ -128,7 +129,7 @@ class SuggestionRow(W.QFrame):
         self.status.setProperty('mappingState',state)
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)
-        self.setToolTip(slide.name+'\n'+slide.path+'\n'+((kind+' · ') if kind else '')+self.status.text())
+        self.setToolTip(slide.name+'\n'+shown_path(slide.path)+'\n'+((kind+' · ') if kind else '')+self.status.text())
         self.layout_labels()
 
     def update_labels(self):
