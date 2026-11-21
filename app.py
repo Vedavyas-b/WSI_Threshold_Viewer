@@ -39,6 +39,7 @@ from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, anal
                        utc_now, write_view, export_view as write_shared_view)
 from wsi_data import BASE_FILTER, MASK_FILTER, INPUT_NAMES, input_slide_id, slide_name
 from wsi_tab import SIDEBAR_WIDTH, WsiTab, WsiTabBar, app_settings
+from pane_info import clean_title
 
 LOG = logging.getLogger('app')
 LOAD_LOG = logging.getLogger('app.load')
@@ -151,6 +152,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
         # created when first needed. It opens only when the badge is clicked.
         self.companion = None
         self.companion_tab = None
+        self.global_title = ''
         self.tabs.currentChanged.connect(self.companion_follow_tab)
         application = G.QGuiApplication.instance()
         application.screenAdded.connect(self.screens_changed)
@@ -280,6 +282,17 @@ class Window(PaintedTitleBar,W.QMainWindow):
         # Start on the image so letter shortcuts work and no button looks selected.
         tab.view.setFocus(C.Qt.OtherFocusReason)
         return tab
+
+    def set_global_title(self,title):
+        """Use one optional title throughout this window and both Compare panes."""
+        title = clean_title(title)
+        if self.global_title == title:
+            return
+        self.global_title = title
+        for index in range(self.tabs.count()):
+            tab = self.tabs.widget(index)
+            if not tab.imported and not tab.importing:
+                tab.apply_global_title(title)
 
     def focus_slide_search(self):
         self.activateWindow()   # from the second-monitor window too: the search is here

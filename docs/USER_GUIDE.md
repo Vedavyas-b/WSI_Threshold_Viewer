@@ -327,16 +327,16 @@ for the heatmap to finish updating, then save."), and nothing else opens.
 
 ## Titles
 
-A row above each image holds its title (optional, up to 100 characters). Click
-**Add a title (optional)** and type, for example `36 organ v1` and `36 organ v3`
-when comparing two models; in Compare each side has its own title. Enter or Esc
-returns to the image and keeps the title. The row has its own space, so it never
-covers the slide.
+A row above each image holds an optional title (up to 100 characters). Type it
+in any ordinary tab and it appears in all ordinary tabs. Compare normally uses
+the same title on both sides. **Use the Same WSI as Left** opens the right side
+with a blank title, which you can name separately. New tabs use the shared title.
+Enter or Esc returns to the image and keeps
+the title. The row has its own space, so it never covers the slide.
 
-Titles are labels for the tab: they name the images in **Results**, the tab's
-tooltip, saved PNGs, the settings CSV (`title`) and shared views, which restore
-them when opened. Changing a title is not an edit of a shared view: it does not
-mark the tab modified, and Reset leaves titles as they are.
+The title names images in **Results**, tab tooltips, saved PNGs, the settings CSV
+(`title`) and shared views. An imported view keeps its saved title only in that
+tab. Editing its title also stays in that tab and does not mark the view modified.
 
 ## View and zoom
 

@@ -279,9 +279,9 @@ class WsiTab(W.QWidget):
         self.view_b = SlideView()
         self.active_view = self.view
         self.pane_overlays = [True,True]
-        # Each image's optional title (pane_info): a label for this tab, kept in saved
-        # PNGs and shared views, but not an edit of the view.
-        self.pane_titles = ['','']
+        # The window-wide title is saved in each pane's existing view format.
+        self.pane_titles = [window.global_title,window.global_title]
+        self.right_title_independent = False
         self.info_bars = []
         self.syncing_overlay_control = False
         workspace_frame = W.QFrame()
@@ -511,7 +511,10 @@ class WsiTab(W.QWidget):
         # Preserve sharing within a same-WSI comparison, never between tabs'
         # mutable Slide objects or path dictionaries.
         self.pane_overlays = list(source.pane_overlays)
-        self.pane_titles = list(source.pane_titles)
+        self.right_title_independent = source.right_title_independent
+        self.pane_titles = ([self.window.global_title,source.pane_titles[1]]
+                            if self.right_title_independent else
+                            [self.window.global_title,self.window.global_title])
         copies = {}
         self.slides = []
         for slide in source.slides:
@@ -968,13 +971,24 @@ class WsiTab(W.QWidget):
     # ----- titles and the info bars over the images
 
     def set_pane_title(self,pane,title):
-        """A title typed in an image's bar. It is a label, not an edit of the view:
-        an imported view does not become modified."""
-        title = clean_title(title)
-        if self.pane_titles[pane] != title:
-            self.pane_titles[pane] = title
-            self.update_tab_name()
-            self.update_results_if_ready()
+        """Imported titles and an explicitly separate right title stay local."""
+        if self.imported or self.importing or (pane == 1 and self.right_title_independent):
+            title = clean_title(title)
+            if self.pane_titles[pane] != title:
+                self.pane_titles[pane] = title
+                self.update_info_bars()
+                self.update_tab_name()
+                self.update_results_if_ready()
+        else:
+            self.window.set_global_title(title)
+
+    def apply_global_title(self,title):
+        self.pane_titles[0] = title
+        if not self.right_title_independent:
+            self.pane_titles[1] = title
+        self.update_info_bars()
+        self.update_tab_name()
+        self.update_results_if_ready()
 
     def pane_label(self,pane):
         """How an image is named where both sides are: its title, or Left / Right."""
@@ -1441,7 +1455,10 @@ class WsiTab(W.QWidget):
     def use_same_wsi(self):
         if self.busy or self.base is None:
             return
+        self.right_title_independent = True
+        self.pane_titles[1] = ''
         self.set_right(self.slides[0])
+        self.update_info_bars()
         self.update_results_if_ready()
         self.focus_image()
 
@@ -1871,8 +1888,7 @@ class WsiTab(W.QWidget):
             lines.append('Comparing')
         titles = [title for title in self.pane_titles[:2 if comparing else 1] if title]
         if titles:
-            lines.append(' vs '.join(self.pane_label(pane) for pane in range(2 if comparing else 1))
-                         if comparing else titles[0])
+            lines.append(titles[0])
         if self.imported:
             lines.append(f'Imported from {self.imported["file"]}')
         if self.view_history:
@@ -2164,6 +2180,7 @@ class WsiTab(W.QWidget):
         """Replacing or clearing an input makes an imported view an ordinary tab."""
         if self.imported:
             self.imported = None
+            self.apply_global_title(self.window.global_title)
             self.update_tab_name()
 
     # ----- loading
