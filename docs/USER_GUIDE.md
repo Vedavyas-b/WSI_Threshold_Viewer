@@ -499,15 +499,15 @@ its own slide's shape), so neither has white space below it. To save the whole s
 - A zoomed region has the same caption band as the whole slide; its suggested
   name ends in `_zoom`, for example `slide_LT500_UT580_zoom.png`.
 
-- A white band above the image names the WSI and the lower and upper thresholds,
-  so the PNG explains itself wherever it is opened. With a
-  [title](#titles), the title is the heading and the WSI name moves
-  to the line below. A last line, in smaller grey text, names the mapping CSV
-  and tissue mask files. The band is the same however far you are
-  zoomed in, since the PNG always holds the whole slide; the file name does not
-  change with a title. The caption's size follows
-  the image's shorter side, so a wide slide gets the same heading size as a
-  square one.
+- A white band above each image has two lines, so the PNG explains itself
+  wherever it is opened. The first is the WSI name in bold; with a
+  [title](#titles), the title comes first and the WSI name follows in grey.
+  The second, as large as the first, gives the results at that image's
+  thresholds: `Anomaly score 0.0511 · Anomaly 33.41% · LT 500 · UT 580` (grey
+  labels, bold values). With the overlay hidden, only the name is shown. The
+  file name does not change with a title. The caption's size follows the
+  image's shorter side, so a wide slide gets the same heading size as a square
+  one; on a very narrow image the second line is cut short with "…".
 - The suggested name records the same, for example `slide_LT500_UT580.png`. A
   comparison places the left image beside the right one, each under its own
   caption, and names both: `slide_A_LT500_UT580_B_LT510_UT590.png` or

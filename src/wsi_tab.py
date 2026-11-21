@@ -30,7 +30,7 @@ from heatmap_export import (anomaly_percentage, anomaly_score, matched_height, s
                             zoomed_region)
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
-from pane_info import PaneInfoBar, clean_title, inputs_line
+from pane_info import PaneInfoBar, clean_title
 from native_controls import AdvancedInputs, MonitorsButton, ZoomField, OpacitySlider, PercentField, ResetButton, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
 from native_dialogs import ErrorDialog, ask
 from supplied_loading import load_manual_base as load_base, load_supplied_study
@@ -3161,12 +3161,18 @@ class WsiTab(W.QWidget):
             # An existing file is never replaced: the new one becomes name_1, name_2, ...
             target = unique_path(chosen)
             def caption(pane,slide,lower,upper,image):
-                # With a title, it is the heading and the WSI name moves to the line below.
-                title = self.pane_titles[pane]
-                details = ([slide.name() or 'Visualization'] if title else []) + (
-                    [f'Lower threshold {lower:g}  ·  Upper threshold {upper:g}'] if self.pane_overlays[pane] else [])
-                return (image,title or slide.name() or 'Visualization','  ·  '.join(details) or None,
-                        inputs_line(slide.paths,slide.mask_provenance is not None) or None)
+                # Line one: the WSI name (or the image's title, then the name in grey).
+                # Line two, with the heatmap shown: its results and thresholds.
+                title,name = self.pane_titles[pane],slide.name() or 'Visualization'
+                items = None
+                if self.pane_overlays[pane]:
+                    score = self.anomaly_score(lower,upper,slide) if slide.distances is not None else None
+                    percentage = (self.anomaly_percentage(lower,upper,slide)
+                                  if slide.distances is not None else None)
+                    items = [('Anomaly score',f'{score:.4f}' if score is not None else 'N/A'),
+                             ('Anomaly',f'{percentage:.2f}%' if percentage is not None else 'N/A'),
+                             ('LT',f'{lower:g}'),('UT',f'{upper:g}')]
+                return (image,title or name,items,name if title else None)
             output = captioned([caption(pane,*entry) for pane,entry in zip(shown_panes,panes)])
             save_visualization(str(target),output)
             remember_save_folder(target.parent)
