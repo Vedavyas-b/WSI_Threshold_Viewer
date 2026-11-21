@@ -435,7 +435,8 @@ slide is independent: changing either tab does not change the other.
 - **Keeping work.** The right image keeps its WSI and thresholds when Compare is
   turned off and on. Each WSI builds its own distance map; the same WSI reuses
   one, and identical settings share one render.
-- **Tab.** The tab shows a teal split-view icon before its name and is named
+- **Tab.** The tab shows a teal split-view icon before its name (two monitors
+  while the right image is in the second-monitor window) and is named
   `left vs right` for two WSIs. A long name is shortened in the middle of each
   WSI name (for example `11a639ce…160216 vs 6e3c923e…143918`). Space is reserved
   for the copy and close buttons so hovering and switching tabs keep the title
@@ -453,8 +454,10 @@ monitor, or with monitors set to mirror each other, the badge is not shown; it
 appears and disappears as monitors are connected, disconnected or switched.
 
 The second window is built like the main one, so both images get the same space:
-the same header (with **Menu** and **Help**), a strip naming the tab where the tab
-bar would be, and a sidebar in the main sidebar's order: Slide Collection; View (Compare, Show Overlay, Link Zoom and Pan,
+the same header (with **Menu** and **Help**), a copy of the tab where the tab bar
+would be (the same tab, with the two-monitors icon the main tab also shows now, but
+no copy or close button; it only names the tab), and a sidebar in the main
+sidebar's order: Slide Collection; View (Compare, Show Overlay, Link Zoom and Pan,
 Zoom and Fit); Heatmap (the right image's thresholds, Same Thresholds for Both,
 Overlay Opacity and Build Heatmap); and Results. Each window's controls act on its
 own image: in the second window, Show Overlay, Zoom, Fit, **Overlay Opacity** and

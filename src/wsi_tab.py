@@ -1052,6 +1052,7 @@ class WsiTab(W.QWidget):
         self.right_opacity = self.opacity.value()   # its own from now on, starting the same
         self.comparison_divider.hide()
         self.update_threshold_prompts()   # each window's Build Heatmap for its own image
+        self.update_tab_name()            # the Dual icon in place of Compare's
         self.update_results_if_ready()   # each window shows its own image's results
         C.QTimer.singleShot(0,self,self.fit_detached_views)
 
@@ -1068,6 +1069,7 @@ class WsiTab(W.QWidget):
         self.right_opacity = None          # back to the shared opacity
         self.apply_opacity()
         self.update_threshold_prompts()
+        self.update_tab_name()             # Compare's icon again
         frame.setVisible(self.comparing())
         self.comparison_divider.setVisible(self.comparing())
         self.update_results_if_ready()
@@ -1963,7 +1965,8 @@ class WsiTab(W.QWidget):
         if self.import_changed:
             lines.append('Modified — changes have not been exported')
         tooltip = '\n'.join(lines)
-        marks = (comparing,bool(self.imported),self.import_baseline is not None,self.import_changed)
+        marks = (comparing,self.right_detached,bool(self.imported),self.import_baseline is not None,
+                 self.import_changed)
         if (self.window.tabs.tabText(index) != text or getattr(self,'tab_marks',None) != marks
                 or self.window.tabs.tabToolTip(index) != tooltip):
             # Setting the text also resizes the tab for its Compare and imported icons.
@@ -1972,6 +1975,9 @@ class WsiTab(W.QWidget):
             self.window.tabs.setTabToolTip(index,tooltip)
             self.window.tabs.tabBar().update_buttons()
             self.window.tabs.tabBar().update()
+        companion = getattr(self.window,'companion',None)
+        if companion is not None and self.right_detached:
+            companion.strip.set_tab(text,tooltip,(self.window.tabs.tabBar(),self))   # its copy follows it
         self.update_reset_button()
 
     def set_tab_name(self,base_path=None):
@@ -3378,6 +3384,22 @@ def draw_compare(painter,left,middle):
         painter.drawRoundedRect(C.QRectF(x,middle-5,5.6,10),1.4,1.4)
 
 
+def draw_dual(painter,left,middle):
+    """The Dual badge's two monitors on one base, in the Compare icon's place, width,
+    teal and pen: the tab's right image is in the second-monitor window."""
+    painter.save()
+    painter.setPen(G.QPen(G.QColor('#0f7e87'),1.4,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin))
+    painter.setBrush(C.Qt.NoBrush)
+    width,height,gap,stand = 6.,5.6,1.6,1.6
+    top = middle-(height+stand+.8)/2
+    for x in (left+.7,left+.7+width+gap):
+        painter.drawRoundedRect(C.QRectF(x,top,width,height),1.,1.)
+        painter.drawLine(C.QPointF(x+width/2,top+height),C.QPointF(x+width/2,top+height+stand))
+    base = top+height+stand+.8
+    painter.drawLine(C.QPointF(left+.7+width/2-1.6,base),C.QPointF(left+.7+width+gap+width/2+1.6,base))
+    painter.restore()
+
+
 def draw_imported(painter,left,middle):
     """An arrow down into a tray, in teal: the tab shows a view opened from a file."""
     painter.save()
@@ -3708,6 +3730,11 @@ class WsiTabBar(W.QTabBar):
         tab = self.window.tabs.widget(index)
         return tab is not None and tab.comparing()
 
+    def dual(self,index):
+        """Comparing with the right image in the second-monitor window."""
+        tab = self.window.tabs.widget(index)
+        return tab is not None and tab.comparing() and tab.right_detached
+
     def imported(self,index):
         tab = self.window.tabs.widget(index)
         return tab is not None and bool(tab.imported)
@@ -3815,7 +3842,9 @@ class WsiTabBar(W.QTabBar):
                 draw_imported(painter,text_rect.left(),self.name_middle(text_rect)+.25)
                 text_rect.setLeft(text_rect.left()+self.IMPORT_SPACE)
             if self.comparing(index):
-                draw_compare(painter,text_rect.left(),text_rect.center().y()+1)
+                # Dual instead of Compare while the right image is in the second window.
+                draw = draw_dual if self.dual(index) else draw_compare
+                draw(painter,text_rect.left(),text_rect.center().y()+1)
                 text_rect.setLeft(text_rect.left()+self.COMPARE_SPACE)
             # Keep the same reserved badge area whether M is visible or not.
             # Align its right edge with the button gap instead of leaving the

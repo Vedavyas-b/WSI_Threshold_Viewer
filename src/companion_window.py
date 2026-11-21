@@ -17,9 +17,10 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from collection_controls import CollectionLabel
 from collection_controls import CollectionControls
-from native_controls import (CopyNotice, DropdownToolButton, OpacitySlider, PercentField, SidebarCard,
-                             SidebarDrawer, ToggleSwitch, ZoomField)
+from native_controls import (CopyNotice, DropdownToolButton, MonitorsButton, OpacitySlider, PercentField,
+                             SidebarCard, SidebarDrawer, ToggleSwitch, ZoomField)
 from title_bar import PaintedTitleBar
+from wsi_tab import WsiTabBar, draw_dual, draw_imported, elide_tab_name
 
 
 def second_screen(window):
@@ -74,7 +75,20 @@ class CompanionSidebar(W.QWidget):
 
         # The same order as the main sidebar: View, then Heatmap, then Results.
         form = self.section('View')
-        self.compare = self.copy_toggle(form,tab.compare)
+        # Compare with room for the Dual badge at the end of its row, as in the main
+        # sidebar, so the rows below line up with the main window's.
+        compare_row = W.QHBoxLayout()
+        compare_row.setContentsMargins(0,0,0,0)
+        self.compare = self.copy_toggle(compare_row,tab.compare)
+        compare_row.addStretch()
+        # Only its space: never shown, so the row is as tall as the main one.
+        self.dual = MonitorsButton()
+        policy = self.dual.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.dual.setSizePolicy(policy)
+        self.dual.hide()
+        compare_row.addWidget(self.dual,0,C.Qt.AlignVCenter)
+        form.addLayout(compare_row)
         self.overlay = ToggleSwitch(tab.show_overlay.text())
         self.overlay.setToolTip('Show or hide the overlay of the right image')
         self.overlay.toggled.connect(self.set_overlay)
@@ -113,6 +127,10 @@ class CompanionSidebar(W.QWidget):
             if slot is not None:
                 self.homes[widget] = slot
         self.move_in(form,[tab.setting_b_label])
+        # Its 8 px top gap parts it from the left thresholds above it in the main
+        # sidebar. Here it is the first row under HEATMAP, as LEFT is there: no gap.
+        self.label_margins = tab.setting_b_label.contentsMargins()
+        tab.setting_b_label.setContentsMargins(0,0,0,0)
         for field in (tab.lower_b,tab.upper_b):
             row = W.QHBoxLayout()
             form.addLayout(row)
@@ -198,8 +216,11 @@ class CompanionSidebar(W.QWidget):
         form.setSpacing(6)
         heading = W.QLabel(title.upper() + (f' ({scope})' if scope else ''))
         heading.setObjectName('sectionTitle')
-        heading.setWordWrap(True)
-        heading.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
+        if scope:
+            # Only the long scoped title wraps, as in the main sidebar (WsiTab.section).
+            heading.setWordWrap(True)
+            heading.setMinimumWidth(0)
+            heading.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
         form.addWidget(heading)
         self.panel_layout.addWidget(group)
         return form
@@ -294,6 +315,122 @@ class CompanionSidebar(W.QWidget):
         for widget,layout,index,stretch in sorted(self.moved,key=lambda item:(id(item[1]),item[2])):
             layout.insertWidget(index,widget,stretch)
         self.moved = []
+        self.tab.setting_b_label.setContentsMargins(self.label_margins)
+
+
+class CompanionTab(W.QTabBar):
+    """The tab this window shows, drawn as the main window draws it: the same outline,
+    font and height, the Dual icon before the name (as on the main tab while the right
+    image is here), and the name, but no copy or close button. It only names the tab:
+    clicks and the wheel do nothing."""
+    def __init__(self):
+        super().__init__()
+        self.setDocumentMode(True)
+        self.setDrawBase(False)
+        self.setExpanding(False)
+        self.setUsesScrollButtons(False)
+        self.setFocusPolicy(C.Qt.NoFocus)
+        self.setCursor(C.Qt.ArrowCursor)   # not a button: nothing happens on a click
+        self.source = None   # (main tab bar, WsiTab) of the tab copied
+        self.addTab('')
+
+    def source_index(self):
+        """The copied tab's index in the main tab bar, or -1."""
+        if self.source is None:
+            return -1
+        bar,tab = self.source
+        return bar.window.tabs.indexOf(tab)
+
+    def tabSizeHint(self,index):
+        # Exactly the main tab's size: its name, icons and the room of its buttons.
+        found = self.source_index()
+        return self.source[0].tabSizeHint(found) if found >= 0 else super().tabSizeHint(index)
+
+    def minimumTabSizeHint(self,index):
+        return self.tabSizeHint(index)
+
+    def mousePressEvent(self,event):
+        event.ignore()
+
+    def mouseReleaseEvent(self,event):
+        event.ignore()
+
+    def wheelEvent(self,event):
+        event.ignore()
+
+    def paintEvent(self,event):
+        painter = W.QStylePainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        option = W.QStyleOptionTab()
+        self.initStyleOption(option,0)
+        painter.drawControl(W.QStyle.CE_TabBarTabShape,option)
+        # The name where the main tab has it: the same insets (its buttons' room
+        # included, left empty here), icons and M badge, so it is cut off the same way.
+        rect = self.tabRect(0)
+        found = self.source_index()
+        bar = self.source[0] if found >= 0 else None
+        if bar is not None:
+            main_rect,main_text = bar.tabRect(found),bar.tab_text_rect(found)
+            text_rect = C.QRect(rect.left()+main_text.left()-main_rect.left(),rect.top(),
+                                main_text.width(),rect.height())
+        else:
+            text_rect = rect.adjusted(14,0,-14,0)
+        if bar is not None and bar.imported(found):
+            draw_imported(painter,text_rect.left(),bar.name_middle(text_rect)+.25)
+            text_rect.setLeft(text_rect.left()+WsiTabBar.IMPORT_SPACE)
+        draw_dual(painter,text_rect.left(),text_rect.center().y()+1)
+        text_rect.setLeft(text_rect.left()+WsiTabBar.COMPARE_SPACE)
+        if bar is not None:
+            if bar.modified(found):
+                badge = bar.modified_badge_rect(found).translated(rect.left()-main_rect.left(),
+                                                                  rect.top()-main_rect.top())
+                bar.draw_modified(painter,badge.left(),badge.center().y())
+            text_rect.setRight(text_rect.right()-bar.badge_space(found))
+        painter.setClipRect(text_rect)
+        painter.setPen(G.QColor('#1d2939'))   # the current tab's colour
+        painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,
+                         elide_tab_name(self.fontMetrics(),self.tabText(0),max(0,text_rect.width())))
+        painter.end()
+
+
+class CompanionStrip(W.QWidget):
+    """Where the main window has its tab bar: a copy of the tab shown here, at the
+    same place and in a row of the same height, so both images start level."""
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('companionStrip')
+        self.row = W.QHBoxLayout(self)
+        self.row.setContentsMargins(0,0,0,0)
+        self.tab = CompanionTab()
+        self.row.addWidget(self.tab,0,C.Qt.AlignLeft | C.Qt.AlignTop)
+        self.row.addStretch()
+        self.tab.hide()
+
+    def set_tab(self,name,tooltip='',source=None):
+        """Show the tab named name, a copy of source (main tab bar, WsiTab); an empty
+        name shows none."""
+        if name:
+            self.tab.source = source
+            # Set twice so the tab is measured again even with the same name: the main
+            # tab's size can change without its name (its buttons, its M badge).
+            self.tab.setTabText(0,'')
+            self.tab.setTabText(0,name)
+            self.tab.setTabToolTip(0,tooltip)
+            self.tab.update()
+        self.tab.setVisible(bool(name))
+
+    def text(self):
+        return self.tab.tabText(0) if not self.tab.isHidden() else ''
+
+    def match(self,tabs):
+        """The main window's tab row: as tall (with its + button), its tab at the same place."""
+        bar = tabs.tabBar()
+        page = tabs.currentWidget()
+        # Where the tab page starts within the tab widget: the whole tab row, + button
+        # included (the page's own geometry is relative to the page area, so 0).
+        row = page.mapTo(tabs,C.QPoint(0,0)).y() if page is not None else bar.height()
+        self.setFixedHeight(max(28,row,bar.geometry().bottom()+1))
+        self.row.setContentsMargins(bar.geometry().left(),bar.geometry().top(),0,0)
 
 
 class CompanionWindow(PaintedTitleBar,W.QMainWindow):
@@ -322,9 +459,7 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         layout.setContentsMargins(16,4,16,16)   # as the main window's workspace
         layout.setSpacing(0)
         # Where the main window has its tab bar: the tab this window shows.
-        self.strip = W.QLabel()
-        self.strip.setObjectName('companionStrip')
-        self.strip.setTextFormat(C.Qt.PlainText)
+        self.strip = CompanionStrip()
         layout.addWidget(self.strip)
         self.stack = W.QStackedWidget()
         layout.addWidget(self.stack,1)
@@ -398,6 +533,7 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         main = self.main
         bar = self.addToolBar('Tools')
         bar.setMovable(False)
+        self.header = bar
         brand = W.QLabel(main.brand_text())
         brand.setObjectName('brand')
         bar.addWidget(brand)
@@ -428,7 +564,9 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         tab.detach_right(self.holder)
         self.sidebar = CompanionSidebar(tab,self.main.library,self.sidebar_width)
         self.page_layout.addWidget(self.sidebar.drawer)
-        self.strip.setText(tab_name(self.main,tab))
+        index = self.main.tabs.indexOf(tab)
+        self.strip.set_tab(tab_name(self.main,tab),self.main.tabs.tabToolTip(index) if index >= 0 else '',
+                           (self.main.tabs.tabBar(),tab))
         self.stack.setCurrentIndex(0)
 
     def release_tab(self):
@@ -444,7 +582,7 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
 
     def show_message(self,tab):
         self.release_tab()
-        self.strip.setText('')   # the card says it; a tab's name here would only repeat the tab bar
+        self.strip.set_tab('')   # the card says it; a tab here would only repeat the tab bar
         self.compare_button.setEnabled(tab is not None and tab.compare.isEnabled())
         self.stack.setCurrentIndex(1)
 
@@ -452,7 +590,12 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         """Fill screen (the second monitor), or in the one-screen preview of a
         development build the main window's screen, so the image gets the same
         space as on a real second monitor."""
-        self.strip.setFixedHeight(max(28,main.tabs.tabBar().height()))
+        # The main header's height (its search box can make that row a little taller),
+        # so the tab rows, images and sidebars below start level in both windows.
+        main_header = main.findChild(W.QToolBar)
+        if main_header is not None and main_header.height() > 0:
+            self.header.setFixedHeight(main_header.height())
+        self.strip.match(main.tabs)
         target = screen if screen is not None else main.screen()
         if target is not None:
             # Assign the native window to its monitor before maximizing it.
