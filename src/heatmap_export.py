@@ -1,5 +1,6 @@
 """Anomaly percentage, saved visualization PNGs and settings CSV rows. No Qt."""
 import csv
+import re
 from pathlib import Path
 
 import numpy as np
@@ -66,17 +67,36 @@ def matched_height(regions,limit=ZOOM_SIDE_LIMIT):
     return max(1,round(min(tallest,within)))
 
 
-def threshold_label(settings):
-    """The thresholds as named in saved files, e.g. LT500_UT580, or
-    A_LT500_UT580_B_LT510_UT590 for a comparison. Identical settings are named
-    once, so PNGs and views follow the same rule. settings: [(lower, upper), ...]."""
-    settings = [tuple(pair) for pair in settings]
-    if len(set(settings)) == 1:
-        settings = settings[:1]
-    parts = [f'LT{lower:g}_UT{upper:g}' for lower,upper in settings]
-    if len(parts) == 1:
-        return parts[0]
-    return '_'.join(f'{name}_{part}' for name,part in zip('AB',parts))
+# A WSI named by a UUID and a number, e.g. 201e0e6b-0f9d-9b85-9db4-f3d8c140137f_173109.
+UUID_NAME = re.compile(r'^([0-9a-fA-F]{8})-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(_.+)?$')
+
+
+def short_name(name):
+    """A WSI name as written in saved file names: a UUID name keeps its first block
+    and its number (201e0e6b_173109); other names stay as they are. The full name
+    is still in the PNG caption and the shared view."""
+    found = UUID_NAME.match(name)
+    return found.group(1)+(found.group(2) or '') if found else name
+
+
+def saved_name(names,settings):
+    """The name of a saved PNG or view, without its extension: each WSI followed by
+    its own thresholds, and settings that are the same on both sides named once.
+
+    names: the distinct WSI names (one when both sides show the same WSI);
+    settings: [(lower, upper)] for each shown image. For example:
+        201e0e6b_173109_LT500_UT580                                    one image
+        201e0e6b_173109_vs_8d7d88e7_141958_LT500_UT580                 two WSIs, same thresholds
+        201e0e6b_173109_LT500_UT580_vs_8d7d88e7_141958_LT700_UT780     two WSIs, different thresholds
+        201e0e6b_173109_LT500_UT580_vs_LT700_UT780                     one WSI, different thresholds
+    """
+    names = [short_name(name) for name in names]
+    labels = [f'LT{lower:g}_UT{upper:g}' for lower,upper in settings]
+    if len(set(labels)) <= 1:
+        return '_vs_'.join(names)+(f'_{labels[0]}' if labels else '')
+    if len(names) == 1:
+        return f'{names[0]}_{labels[0]}_vs_{labels[1]}'
+    return f'{names[0]}_{labels[0]}_vs_{names[1]}_{labels[1]}'
 
 
 def save_visualization(path,image):

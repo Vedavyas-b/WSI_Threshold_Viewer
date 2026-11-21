@@ -4,25 +4,25 @@
 
 ## Current supplied-mask release
 
-Stable **1.6.1** is on `main` (tag `v1.6.1`), merged from `dev`. Saved PNGs
-caption each image with its WSI name and, on a second line, its anomaly score,
-anomaly percentage and thresholds. Thresholds clear when a slide's mapping CSV
-comes from another mapping run, and the threshold slider no longer shifts its
-handles on release. Paths show with Windows backslashes throughout, one image
-title is shared across a window's tabs, and the tab strip scrolls instead of
-shortening every name. 1.6.0 added compare across two monitors and zoomed PNGs.
+Stable **1.6.2** is on `main` (tag `v1.6.2`), merged from `dev`. The threshold
+slider spans zero to the mapping CSV's maximum, and a threshold typed above that
+maximum keeps the field's previous value (or takes the maximum when the field was
+empty), with a short popup saying so. Fit acts on the selected image unless zoom
+and pan are linked, windows open maximized with the second window on its own
+monitor, and saved PNGs and shared views get shorter names. 1.6.1 added captioned
+PNGs and cleared thresholds when the mapping run changes.
 The stable installer is built directly from `main` with **build_windows.bat**
 (see [Build](#build)).
 
 The stable installer is named
-`WSI_Anomaly_Heatmap_Visualizer_Setup_1.6.1.exe`. The script checks dependency
+`WSI_Anomaly_Heatmap_Visualizer_Setup_1.6.2.exe`. The script checks dependency
 imports, frozen modules, OpenSlide files, version metadata and artifact hashes,
 then writes a unique report under `build`. Source selection is session-only;
 final supplied masks are required for both PNG and WSI sources.
 
 Local analysis PNG/TXT files are excluded by the explicit packaging inputs.
 Installer AppId and user settings location remain unchanged. Install the stable
-build, confirm About shows **1.6.1**, and perform installation/upgrade smoke
+build, confirm About shows **1.6.2**, and perform installation/upgrade smoke
 checks. Nothing is published by these scripts.
 
 ## Packaging model

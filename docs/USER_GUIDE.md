@@ -268,8 +268,10 @@ Under the two threshold fields, one slider holds both thresholds: drag either
 handle, or click the track to move the nearer handle there. The handles cannot
 cross, so the thresholds stay valid. While you drag, the fields and the anomaly
 percentage follow, and a quick, coarser heatmap follows the handle; the sharp
-heatmap renders when you let go. The track spans the slide's usual distances
-(its 1st to 99th percentile), widened to include thresholds you type outside it.
+heatmap renders when you let go. The track spans zero to the largest distance in
+the mapping CSV. A threshold typed above that maximum is not applied: the field
+keeps its previous value (or takes the maximum when it was empty), and a short
+popup says so.
 The handles move in steps that suit the track: whole numbers for distances in the
 hundreds, hundredths for normalized distances of about 1 to 2, and never finer
 than 0.001 (the fields' precision).
@@ -515,9 +517,13 @@ its own slide's shape), so neither has white space below it. To save the whole s
   one; on a very narrow image the second line is cut short with "…".
 - The suggested name records the same, for example `slide_LT500_UT580.png`. A
   comparison places the left image beside the right one, each under its own
-  caption, and names both: `slide_A_LT500_UT580_B_LT510_UT590.png` or
-  `slideA_vs_slideB_A_LT500_UT580_B_LT510_UT590.png`. Equal thresholds are named
-  once (`slideA_vs_slideB_LT500_UT580.png`), the same rule shared views use.
+  caption, and names each WSI followed by its own thresholds:
+  `slideA_LT500_UT580_vs_slideB_LT510_UT590.png`, or
+  `slide_LT500_UT580_vs_LT510_UT590.png` for the same WSI on both sides. Equal
+  thresholds are named once (`slideA_vs_slideB_LT500_UT580.png`), the same rule
+  shared views use. A WSI named by a UUID and a number is shortened to the
+  UUID's first block and the number (`201e0e6b-0f9d-…-f3d8c140137f_173109`
+  becomes `201e0e6b_173109`); its full name stays in the caption.
 - The PNG carries no metadata, and no other files are written.
 - The save dialog opens in the folder you last saved to (the Pictures folder the
   first time), not the WSI's folder. An existing file is never replaced: saving
@@ -563,8 +569,8 @@ inputs, a built distance map and valid thresholds (in Compare, on both sides);
 typed values are applied first, and a short popup says what is still missing.
 
 - The suggested name is `SlideName_LT500_UT580.wsiview`. Comparisons with different settings use
-  `SlideA_vs_SlideB_A_LT500_UT580_B_LT510_UT590.wsiview`; equal settings are named
-  once, as for PNGs. Owner and export time
+  `SlideA_LT500_UT580_vs_SlideB_LT510_UT590.wsiview`; equal settings are named
+  once, and UUID names are shortened, as for PNGs. Owner and export time
   remain inside the file. The dialog opens in the folder of
   your last view, and an existing file is never replaced (`_1`, `_2`, … are added).
 - Each file is recorded by its network share and its place inside it, so a

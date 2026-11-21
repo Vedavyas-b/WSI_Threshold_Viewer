@@ -26,7 +26,7 @@ from engine import blend, coarse_inputs, reconstruct, render_layer
 from file_tasks import Job, plain_message
 from collection_controls import CollectionControls as LibraryControls
 from slide_picker import PanePlaceholder
-from heatmap_export import (anomaly_percentage, anomaly_score, matched_height, save_visualization, threshold_label, unique_path,
+from heatmap_export import (anomaly_percentage, anomaly_score, matched_height, save_visualization, saved_name, unique_path,
                             zoomed_region)
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
@@ -856,6 +856,7 @@ class WsiTab(W.QWidget):
                 view.zoom_press_position = None
         self.zoom_field.setEnabled(self.active_view.zoom_enabled)
         self.fit_button.setEnabled(self.active_view.zoom_enabled)
+        self.fit_button.setToolTip(self.fit_tooltip())
 
     def threshold_problem(self):
         missing,invalid = [],[]
@@ -1292,9 +1293,17 @@ class WsiTab(W.QWidget):
             return
         self.active_view.set_zoom_percentage(self.zoom_field.value())
 
+    def fit_tooltip(self):
+        if self.comparing():
+            return 'Fit both images (F)' if self.link_views.isChecked() else 'Fit active image (F)'
+        return 'Fit image to workspace (F)'
+
     def fit_views(self):
         self.update_zoom_availability()
         if not self.active_view.zoom_enabled:
+            return
+        if not self.comparing() or not self.link_views.isChecked():
+            self.active_view.fit()
             return
         if self.view.zoom_enabled:
             self.view.fit()
@@ -1325,6 +1334,13 @@ class WsiTab(W.QWidget):
             target.fit_timer.stop()
             target.auto_fit = source.auto_fit
             target.zoom_point = source.zoom_point
+            if source.auto_fit:
+                # Linked Fit means the whole slide in each workspace. Copying a
+                # fitted scale from a smaller companion would shrink the other
+                # image below its own Fit size, including after layout changes.
+                target.fit_to_viewport()
+                target.schedule_tiles()
+                return
             # During a drag only the centre changes. Reapplying the transform
             # needlessly recalculates the target's scrollbars and anchor.
             if target.transform() != transform:
@@ -1360,6 +1376,7 @@ class WsiTab(W.QWidget):
         if linked and not self.navigation_link_available():
             self.link_views.setChecked(False)
             return
+        self.fit_button.setToolTip(self.fit_tooltip())
         if linked:
             self.sync_views(self.active_view)
 
@@ -1620,9 +1637,22 @@ class WsiTab(W.QWidget):
         slider.moved.connect(lambda low,high,slider=slider:self.threshold_slider_moved(slider,low,high))
         slider.released.connect(lambda slider=slider:self.threshold_slider_released(slider))
         for field in (lower,upper):
+            field.limit_provider = lambda slider=slider:self.threshold_maximum(slider)
+            field.value_clamped.connect(lambda entered,value,restored,field=field:
+                self.show_threshold_correction(field,entered,value,restored))
             field.valueChanged.connect(lambda *args,slider=slider:self.sync_threshold_slider(slider))
         self.form.addWidget(slider)
         return slider
+
+    def show_threshold_correction(self,field,entered,value,restored):
+        """A typed threshold above the mapping maximum: say what the field shows instead
+        (its previous value, or the maximum when it had none). The window's popup, like
+        the other hints: a tooltip would vanish at once, as Qt hides tooltips on the
+        release of the very Enter key that committed the value."""
+        name = 'Upper threshold' if field in (self.upper,self.upper_b) else 'Lower threshold'
+        limit = field.limit_provider()
+        outcome = f'kept {value:g}' if restored else f'set to {value:g}'
+        self.window.copy_notice.hint(f'{name} {entered:g} is above the mapping maximum ({limit:g}): {outcome}.')
 
     def threshold_sliders(self):
         return (self.threshold_slider_a,self.threshold_slider_b)
@@ -1652,32 +1682,37 @@ class WsiTab(W.QWidget):
                   if slide.distances is not None]
         return [found for found in ranges if found is not None]
 
+    def threshold_maximum(self,slider):
+        """Actual finite mapping maximum, capped to the fields' three decimals."""
+        maxima = []
+        for _,slide in self.slider_panes(slider):
+            if slide.distances is None:
+                continue
+            cached = getattr(slide,'threshold_maximum_cache',None)
+            if cached is None or cached[0] is not slide.distances:
+                values = np.asarray(slide.distances,dtype=float)
+                values = values[np.isfinite(values)]
+                maximum = max(0.,float(values.max())) if values.size else None
+                cached = (slide.distances,maximum)
+                slide.threshold_maximum_cache = cached
+            if cached[1] is not None:
+                maxima.append(cached[1])
+        # A plain float: a numpy one makes comparisons numpy bools, which Qt signals reject.
+        return float(np.floor(max(maxima)*1000)/1000) if maxima else None
+
     def update_slider_range(self,slider):
-        """The track: the slides' usual distances, widened to include thresholds
-        typed or opened outside them. Its step suits its width, so normalized
-        distances (about 1-2) move in hundredths. It does not change while a
-        handle moves. Keep any expanded bounds for the same mapping data so a
-        release cannot move the handle by shrinking the track around its value.
-        A different mapping starts with its own range. The examples follow it."""
+        """A stable zero-to-maximum track, independent of previously typed values."""
         if slider.dragging:
             return
-        ranges = self.slider_ranges(slider)
-        if not ranges:
-            slider.range_sources = ()
+        maximum = self.threshold_maximum(slider)
+        if maximum is None:
             return
-        sources = tuple(slide.distances for _,slide in self.slider_panes(slider)
-                        if slide.distances is not None)
-        previous = getattr(slider,'range_sources',())
-        same_sources = (len(sources) == len(previous)
-                        and all(a is b for a,b in zip(sources,previous)))
-        low = min(found[0] for found in ranges)
-        high = max(found[1] for found in ranges)
-        values = [field.value() for field in slider.fields if field.value() is not None]
-        low,high = min([low,*values]),max([high,*values])
-        if same_sources:
-            low,high = min(low,slider.minimum),max(high,slider.maximum)
-        slider.range_sources = sources
-        slider.set_range(low,high)
+        slider.set_range(0,maximum)
+        # set_range rounds outwards to convenient steps; the endpoint must still
+        # respect the mapping maximum (including a constant zero mapping).
+        slider.maximum = max(.001,maximum)
+        if maximum == 0:
+            slider.setEnabled(False)
         for field,example in zip(slider.fields,slider.examples()):
             field.setPlaceholderText(f'e.g. {example:g}')
 
@@ -1704,6 +1739,9 @@ class WsiTab(W.QWidget):
     def threshold_slider_moved(self,slider,low,high):
         """A handle moved (dragged, clicked or wheeled): the fields follow."""
         lower,upper = slider.fields
+        maximum = self.threshold_maximum(slider)
+        if maximum is not None:
+            low,high = min(low,maximum),min(high,maximum)
         if slider.dragging:
             self.threshold_drag = slider
         # The fields' own changes schedule the render; during a drag it waits for the release.
@@ -2918,8 +2956,9 @@ class WsiTab(W.QWidget):
     # ----- rendering
 
     def preview(self):
-        if self.threshold_drag is not None:
+        if self.threshold_drag is not None and self.threshold_drag.dragging:
             return   # a handle is being dragged: its release renders the heatmap
+        self.threshold_drag = None   # a drag that ended without a release must not block renders
         if self.busy:
             self.timer.start()
             return
@@ -3223,9 +3262,8 @@ class WsiTab(W.QWidget):
             if (slide.name() or 'visualization') not in names:
                 names.append(slide.name() or 'visualization')
         # Thresholds are recorded in the file name and above each image; the PNG has no metadata.
-        label = threshold_label(settings)
         zoom = '_zoom' if any(region for region,_ in regions) else ''
-        suggested = unique_path(Path(last_save_folder())/f'{"_vs_".join(names)}_{label}{zoom}.png')
+        suggested = unique_path(Path(last_save_folder())/f'{saved_name(names,settings)}{zoom}.png')
         path,_ = W.QFileDialog.getSaveFileName(self,'Save Visualization PNG',str(suggested),'PNG (*.png)',
                                                options=W.QFileDialog.DontConfirmOverwrite)
         if not path:

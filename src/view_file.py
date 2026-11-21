@@ -16,7 +16,7 @@ from pathlib import Path
 from pathlib import PurePosixPath
 from uuid import uuid4
 
-from heatmap_export import ANOMALY_CUTOFF, threshold_label
+from heatmap_export import ANOMALY_CUTOFF, saved_name
 from share_paths import local_mappings, resolve, share_of
 from wsi_data import INPUT_NAMES, MAPPING_PARAMETERS
 
@@ -244,7 +244,7 @@ def suggested_name(names,settings):
     """Name a view by its slides and thresholds; owner/time stay inside JSON."""
     if not settings:
         raise ValueError('View export requires threshold settings.')
-    return filename_part('_vs_'.join(names))+'_'+threshold_label(settings)+EXTENSION
+    return filename_part(saved_name(names,settings))+EXTENSION
 
 
 def write_view(path,data):

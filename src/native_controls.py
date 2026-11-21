@@ -958,6 +958,15 @@ class ThresholdSlider(W.QWidget):
         self.update()
         super().leaveEvent(event)
 
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type() == C.QEvent.EnabledChange and not self.isEnabled() and self.dragging:
+            # Disabled mid-drag (a field's commit made the thresholds invalid): a disabled
+            # widget gets no mouse release, so end the drag here, or it never would.
+            self.dragging = None
+            self.update()
+            self.released.emit()
+
     def wheelEvent(self,event):
         # Like the opacity slider: a touchpad scrolls the sidebar, a mouse wheel
         # moves the handle nearer the pointer.
@@ -1187,6 +1196,7 @@ class ThresholdField(W.QLineEdit):
     """A number entry that starts empty and shows an example placeholder."""
     valueChanged = C.Signal(object)
     committed = C.Signal()
+    value_clamped = C.Signal(float,float,bool)
 
     def __init__(self,placeholder,maximum):
         super().__init__()
@@ -1203,6 +1213,7 @@ class ThresholdField(W.QLineEdit):
         self.current = None
         self.focus_after_enter = None
         self.partner = None
+        self.limit_provider = None
 
     def value(self):
         """The committed threshold, or None when the field is empty."""
@@ -1224,6 +1235,13 @@ class ThresholdField(W.QLineEdit):
         except ValueError:
             value = self.current
         previous = self.current
+        limit = self.limit_provider() if self.limit_provider is not None else None
+        if value is not None and limit is not None and value > limit:
+            # Plain Python types: Qt cannot convert numpy ones for the signal.
+            limit = float(limit)
+            restored = bool(previous is not None and 0 <= previous <= limit)
+            entered,value = value,previous if restored else limit
+            self.value_clamped.emit(float(entered),float(value),restored)
         self.setValue(value)
         if force or self.current != previous:
             self.committed.emit()

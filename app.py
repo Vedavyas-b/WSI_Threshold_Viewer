@@ -48,7 +48,7 @@ IMPORT_LOG = logging.getLogger('app.import')
 LOG_FILE = None   # Set at startup; shown in About.
 
 APP_NAME = 'WSI Anomaly Heatmap Visualizer'
-APP_VERSION = '1.6.1'
+APP_VERSION = '1.6.2'
 APP_AUTHOR = 'Vedavyas'
 # Development versions log separately and offer the preview tools.
 IS_DEV_BUILD = '-dev' in APP_VERSION
@@ -98,10 +98,12 @@ def view_files(paths):
 
 
 def show_preview_window(window,geometry=None):
+    restored = False
     if geometry and is_dev_preview():
-        if not window.restoreGeometry(C.QByteArray.fromBase64(geometry.encode('ascii'))):
+        restored = window.restoreGeometry(C.QByteArray.fromBase64(geometry.encode('ascii')))
+        if not restored:
             LOG.warning('Could not restore the window size and position after Refresh Preview; using the default size')
-    if window.isMaximized():
+    if not restored or window.isMaximized():
         window.showMaximized()
     else:
         window.show()
@@ -398,7 +400,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
         if screen is not None and not screen.contains(C.QRect(position,window.size()).center()):
             position = screen.topLeft()+offset
         window.move(position)
-        window.show()
+        window.showMaximized()
         window.raise_()
         window.activateWindow()
         return window

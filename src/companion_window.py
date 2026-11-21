@@ -272,6 +272,7 @@ class CompanionSidebar(W.QWidget):
                 self.zoom.setValue(tab.view_b.transform().m11()*100)
             for control in (self.zoom,self.fit):
                 control.setEnabled(tab.view_b.zoom_enabled)
+            self.fit.setToolTip(tab.fit_tooltip())
         finally:
             del blockers
 
@@ -443,6 +444,9 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         self.strip.setFixedHeight(max(28,main.tabs.tabBar().height()))
         target = screen if screen is not None else main.screen()
         if target is not None:
+            # Assign the native window to its monitor before maximizing it.
+            self.winId()
+            self.windowHandle().setScreen(target)
             self.setGeometry(target.availableGeometry())
         self.showMaximized()
         self.raise_()
