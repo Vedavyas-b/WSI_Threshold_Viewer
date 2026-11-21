@@ -128,6 +128,9 @@ class Slide:
         # and the contents hashes of its mask and CSV ({'mask': hash, 'csv': hash}).
         self.collection_stamp = None
         self.collection_digests = {}
+        # The collection's Mapping Folder when it was opened from there: thresholds are
+        # only meaningful for distances from the same mapping run (raw or normalized).
+        self.mapping_folder = None
 
     def name(self):
         return slide_name(self.paths['base']) if self.paths.get('base') else None
@@ -169,6 +172,7 @@ class Slide:
         copy.mask_lease = self.mask_lease.clone() if self.mask_lease is not None else None
         copy.collection_stamp = self.collection_stamp
         copy.collection_digests = dict(self.collection_digests)
+        copy.mapping_folder = self.mapping_folder
         return copy
 
     def collection_files(self):
@@ -784,6 +788,27 @@ class WsiTab(W.QWidget):
         if pane == 0 or self.uses_same_thresholds():
             return self.lower,self.upper
         return self.lower_b,self.upper_b
+
+    def clear_thresholds_of(self,slide):
+        """Empty the thresholds of each image showing slide: its distances now come
+        from another mapping run, where old values would mean something else (raw
+        500 against normalized 1.4) and stretch the slider across both scales.
+        Returns whether any were cleared."""
+        cleared = False
+        for pane,shown in self.shown_slides():
+            if shown is not slide:
+                continue
+            fields = self.threshold_fields(pane)
+            if any(field.value() is not None for field in fields):
+                cleared = True
+            blockers = [C.QSignalBlocker(field) for field in fields]
+            for field in fields:
+                field.setValue(None)
+            del blockers
+            for slider in self.threshold_sliders():
+                if slider.fields[0] is fields[0]:
+                    self.sync_threshold_slider(slider)   # the track goes back to this slide's distances
+        return cleared
 
     def shown_slides(self):
         """(pane, Slide) for the left image and, with Compare on, a loaded right image."""
@@ -1614,16 +1639,27 @@ class WsiTab(W.QWidget):
         """The track: the slides' usual distances, widened to include thresholds
         typed or opened outside them. Its step suits its width, so normalized
         distances (about 1-2) move in hundredths. It does not change while a
-        handle moves. The fields' examples follow the track."""
+        handle moves. Keep any expanded bounds for the same mapping data so a
+        release cannot move the handle by shrinking the track around its value.
+        A different mapping starts with its own range. The examples follow it."""
         if slider.dragging:
             return
         ranges = self.slider_ranges(slider)
         if not ranges:
+            slider.range_sources = ()
             return
+        sources = tuple(slide.distances for _,slide in self.slider_panes(slider)
+                        if slide.distances is not None)
+        previous = getattr(slider,'range_sources',())
+        same_sources = (len(sources) == len(previous)
+                        and all(a is b for a,b in zip(sources,previous)))
         low = min(found[0] for found in ranges)
         high = max(found[1] for found in ranges)
         values = [field.value() for field in slider.fields if field.value() is not None]
         low,high = min([low,*values]),max([high,*values])
+        if same_sources:
+            low,high = min(low,slider.minimum),max(high,slider.maximum)
+        slider.range_sources = sources
         slider.set_range(low,high)
         for field,example in zip(slider.fields,slider.examples()):
             field.setPlaceholderText(f'e.g. {example:g}')
@@ -2332,6 +2368,7 @@ class WsiTab(W.QWidget):
         generation = self.load_generation
         cancel = self.load_cancel = threading.Event()
         stamp = self.window.library.snapshot.stamp(record)
+        mapping_folder = self.window.library.applied['mapping_folder']
         digests = {}
         def read(stage,progress):
             result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
@@ -2355,6 +2392,7 @@ class WsiTab(W.QWidget):
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
             self.adopt_collection_files(candidate,stamp,digests)
+            candidate.mapping_folder = mapping_folder
             self.slides[pane] = candidate
             if original is not None and original not in self.slides:
                 original.release_mask()
@@ -2413,6 +2451,7 @@ class WsiTab(W.QWidget):
         self.show_overlay.setChecked(self.pane_overlays[0])
         del blocker
         stamp = self.window.library.snapshot.stamp(record)
+        mapping_folder = self.window.library.applied['mapping_folder']
         digests = {}
         def read(stage,progress):
             result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
@@ -2433,11 +2472,17 @@ class WsiTab(W.QWidget):
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
             self.adopt_collection_files(candidate,stamp,digests)
+            candidate.mapping_folder = mapping_folder
+            # Thresholds carry over to the next slide of the same mapping run, but not
+            # to one from another Mapping Folder (raw and normalized distances differ).
+            other_run = original.distances is not None and original.mapping_folder != mapping_folder
             original.release_mask()
             self.slides[0] = candidate
             self.invalidate(candidate)
             (candidate.distance,candidate.blur,candidate.distances,candidate.labels,
              candidate.skipped,candidate.nonoverlapping_patches) = result.reconstructed
+            if other_run:
+                self.clear_thresholds_of(candidate)
             self.library_request = None
             self.display_base(True)
             self.update_inputs()
@@ -2557,6 +2602,7 @@ class WsiTab(W.QWidget):
             return masks
         digests = []
         def loaded(masks):
+            nonlocal thresholds_cleared
             self.finish_processing()
             self.busy = False
             if any(slide not in self.slides or slide.input_revision != revision for slide,revision in revisions):
@@ -2573,10 +2619,20 @@ class WsiTab(W.QWidget):
                 LOAD_LOG.info('Updated %s from the reloaded collection: %s\n%s',record.name,
                               self.collection_change_text(changes),'\n'.join(changes.values()))
                 self.invalidate(slide)
+                if 'csv' in changes:
+                    # A new mapping CSV: its distances may be on another scale, so the
+                    # old thresholds go and are entered again.
+                    slide.mapping_folder = self.window.library.applied['mapping_folder']
+                    if self.clear_thresholds_of(slide):
+                        thresholds_cleared = True
             self.drop_import_mark()
             self.update_inputs()
             self.update_controls()
             self.build()
+            if thresholds_cleared:
+                self.update_threshold_prompts()
+                self.window.copy_notice.hint('New mapping CSV: enter the thresholds again.')
+        thresholds_cleared = False
         self.timer.stop()
         self.run(read,loaded,'Updating this view from the reloaded collection',LOAD_LOG)
         self.update_controls()

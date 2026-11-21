@@ -125,7 +125,12 @@ is complete, it stays as loaded until you click **Reload Collection**:
 
 Reload Collection updates the view of the tab where you click it: a changed
 mask or mapping CSV is swapped in and the distance map rebuilt, keeping the
-image, thresholds and zoom (no WSI is read again). Other tabs keep their views
+image and zoom (no WSI is read again). A new mask keeps the thresholds; a new
+mapping CSV clears them, since its distances may be on another scale (raw
+against normalized), and the fields' examples and the slider follow the new
+distances. Opening a slide from a different Mapping Folder into a tab clears
+its thresholds the same way; slides from the same Mapping Folder keep them.
+Other tabs keep their views
 unchanged, with the ⓘ, so you can compare the old and new results side by side;
 click Reload Collection in such a tab to update it too. A slide that the reloaded
 collection can no longer open (for example, its CSV is missing in the new mapping
