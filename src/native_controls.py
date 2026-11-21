@@ -958,6 +958,15 @@ class ThresholdSlider(W.QWidget):
         self.update()
         super().leaveEvent(event)
 
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if event.type() == C.QEvent.EnabledChange and not self.isEnabled() and self.dragging:
+            # Disabled mid-drag (a field's commit made the thresholds invalid): a disabled
+            # widget gets no mouse release, so end the drag here, or it never would.
+            self.dragging = None
+            self.update()
+            self.released.emit()
+
     def wheelEvent(self,event):
         # Like the opacity slider: a touchpad scrolls the sidebar, a mouse wheel
         # moves the handle nearer the pointer.

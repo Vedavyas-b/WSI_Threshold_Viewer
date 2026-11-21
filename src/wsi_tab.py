@@ -2956,8 +2956,9 @@ class WsiTab(W.QWidget):
     # ----- rendering
 
     def preview(self):
-        if self.threshold_drag is not None:
+        if self.threshold_drag is not None and self.threshold_drag.dragging:
             return   # a handle is being dragged: its release renders the heatmap
+        self.threshold_drag = None   # a drag that ended without a release must not block renders
         if self.busy:
             self.timer.start()
             return
