@@ -272,6 +272,7 @@ class CompanionSidebar(W.QWidget):
                 self.zoom.setValue(tab.view_b.transform().m11()*100)
             for control in (self.zoom,self.fit):
                 control.setEnabled(tab.view_b.zoom_enabled)
+            self.fit.setToolTip(tab.fit_tooltip())
         finally:
             del blockers
 

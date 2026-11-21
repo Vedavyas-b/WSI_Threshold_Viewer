@@ -856,6 +856,7 @@ class WsiTab(W.QWidget):
                 view.zoom_press_position = None
         self.zoom_field.setEnabled(self.active_view.zoom_enabled)
         self.fit_button.setEnabled(self.active_view.zoom_enabled)
+        self.fit_button.setToolTip(self.fit_tooltip())
 
     def threshold_problem(self):
         missing,invalid = [],[]
@@ -1292,9 +1293,17 @@ class WsiTab(W.QWidget):
             return
         self.active_view.set_zoom_percentage(self.zoom_field.value())
 
+    def fit_tooltip(self):
+        if self.comparing():
+            return 'Fit both images (F)' if self.link_views.isChecked() else 'Fit active image (F)'
+        return 'Fit image to workspace (F)'
+
     def fit_views(self):
         self.update_zoom_availability()
         if not self.active_view.zoom_enabled:
+            return
+        if not self.comparing() or not self.link_views.isChecked():
+            self.active_view.fit()
             return
         if self.view.zoom_enabled:
             self.view.fit()
@@ -1325,6 +1334,13 @@ class WsiTab(W.QWidget):
             target.fit_timer.stop()
             target.auto_fit = source.auto_fit
             target.zoom_point = source.zoom_point
+            if source.auto_fit:
+                # Linked Fit means the whole slide in each workspace. Copying a
+                # fitted scale from a smaller companion would shrink the other
+                # image below its own Fit size, including after layout changes.
+                target.fit_to_viewport()
+                target.schedule_tiles()
+                return
             # During a drag only the centre changes. Reapplying the transform
             # needlessly recalculates the target's scrollbars and anchor.
             if target.transform() != transform:
@@ -1360,6 +1376,7 @@ class WsiTab(W.QWidget):
         if linked and not self.navigation_link_available():
             self.link_views.setChecked(False)
             return
+        self.fit_button.setToolTip(self.fit_tooltip())
         if linked:
             self.sync_views(self.active_view)
 
