@@ -1222,6 +1222,11 @@ class WsiTab(W.QWidget):
         compare_row.addStretch()
         self.monitors_button = MonitorsButton()
         self.monitors_button.setObjectName('monitorsButton')
+        # Hidden on one monitor, it still keeps its room, so the sidebar is spaced the
+        # same on every computer (and as the second window's, which keeps it too).
+        policy = self.monitors_button.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.monitors_button.setSizePolicy(policy)
         self.monitors_button.setEnabled(False)
         self.monitors_button.clicked.connect(lambda:self.window.toggle_second_window(self))
         compare_row.addWidget(self.monitors_button,0,C.Qt.AlignVCenter)
