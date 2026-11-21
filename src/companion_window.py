@@ -457,8 +457,15 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         if target is not None:
             # Assign the native window to its monitor before maximizing it.
             self.winId()
+            if self.windowState() & C.Qt.WindowMaximized:
+                # Closed and opened again: hidden, it is still maximized, so the size
+                # below would be taken as its maximized size and showMaximized would do
+                # nothing, leaving the title bar to push its bottom under the taskbar.
+                self.setWindowState(self.windowState() & ~C.Qt.WindowMaximized)
             self.windowHandle().setScreen(target)
-            self.setGeometry(target.availableGeometry())
+            # A normal size inside the monitor, title bar included, so Windows
+            # maximizes it there to exactly the space above the taskbar, as the main window.
+            self.setGeometry(target.availableGeometry().adjusted(40,60,-40,-40))
         self.showMaximized()
         self.raise_()
 
