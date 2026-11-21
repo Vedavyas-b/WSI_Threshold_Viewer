@@ -26,7 +26,7 @@ from engine import blend, coarse_inputs, reconstruct, render_layer
 from file_tasks import Job, plain_message
 from collection_controls import CollectionControls as LibraryControls
 from slide_picker import PanePlaceholder
-from heatmap_export import (anomaly_percentage, anomaly_score, matched_height, save_visualization, threshold_label, unique_path,
+from heatmap_export import (anomaly_percentage, anomaly_score, matched_height, save_visualization, saved_name, unique_path,
                             zoomed_region)
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
@@ -3240,9 +3240,8 @@ class WsiTab(W.QWidget):
             if (slide.name() or 'visualization') not in names:
                 names.append(slide.name() or 'visualization')
         # Thresholds are recorded in the file name and above each image; the PNG has no metadata.
-        label = threshold_label(settings)
         zoom = '_zoom' if any(region for region,_ in regions) else ''
-        suggested = unique_path(Path(last_save_folder())/f'{"_vs_".join(names)}_{label}{zoom}.png')
+        suggested = unique_path(Path(last_save_folder())/f'{saved_name(names,settings)}{zoom}.png')
         path,_ = W.QFileDialog.getSaveFileName(self,'Save Visualization PNG',str(suggested),'PNG (*.png)',
                                                options=W.QFileDialog.DontConfirmOverwrite)
         if not path:
