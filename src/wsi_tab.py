@@ -1125,9 +1125,7 @@ class WsiTab(W.QWidget):
                 chip.setIcon(ring_icon('success') if path else G.QIcon())
                 chip.setProperty('loaded',path is not None)
                 name = f'{"WSI" if direct_wsi else lower_first(INPUT_NAMES[key])} for the {PANE_NAMES[pane]} image'
-                if direct_wsi:
-                    chip.setToolTip(f'Loaded WSI: {shown_path(path)}\nClick to replace the slide source.')
-                elif generated:
+                if generated:
                     chip.setToolTip(f'Saved tissue mask asset for the {PANE_NAMES[pane]} image.\n'
                                     'Click to replace it with a supplied tissue mask.')
                 else:
