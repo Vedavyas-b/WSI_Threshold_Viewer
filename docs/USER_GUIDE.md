@@ -482,9 +482,11 @@ work as before, and clicking either image selects it.
   mirror the first), turns Dual off for every tab: each right image comes back
   beside its left one. Click a badge to open the window again.
 - While open, the second window follows the current tab: the right image of a Dual
-  tab; for a tab that compares without Dual, a card saying to turn on Dual; for one
-  that does not compare, a card saying to turn on Compare, then Dual. The last Dual
-  tab stays selected in its strip meanwhile.
+  tab. For a tab without Dual it stays open: the last Dual tab's image fades under a
+  card naming the kind of tab selected in the main window (**Compare Tab Selected**:
+  click Dual; **Single-Image Tab Selected**: turn on Compare, then Dual), its
+  sidebar controls fade to disabled, and that tab stays selected in its strip.
+  Going back to a Dual tab fades everything back.
 - A duplicated tab, a newly opened tab and an opened shared view start with Dual
   off.
 - The two sidebars close and open together (the arrow beside either, or

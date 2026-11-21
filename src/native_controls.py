@@ -1106,7 +1106,7 @@ class SnapshotFade(W.QWidget):
     no opacity effect, which flickers on sections that animate themselves."""
     DURATION_MS = 200
 
-    def __init__(self,target):
+    def __init__(self,target,duration_ms=None):
         super().__init__(target)
         self.picture = target.grab()
         self.opacity = 1.
@@ -1114,7 +1114,7 @@ class SnapshotFade(W.QWidget):
         self.setFocusPolicy(C.Qt.NoFocus)
         self.setGeometry(target.rect())
         self.animation = C.QVariantAnimation(self)
-        self.animation.setDuration(self.DURATION_MS)
+        self.animation.setDuration(self.DURATION_MS if duration_ms is None else duration_ms)
         self.animation.setEasingCurve(C.QEasingCurve.OutCubic)
         self.animation.setStartValue(1.)
         self.animation.setEndValue(0.)
@@ -1135,11 +1135,12 @@ class SnapshotFade(W.QWidget):
         painter.end()
 
 
-def crossfade(widget):
+def crossfade(widget,duration_ms=None):
     """Call just before changing widget's contents all at once: the change then
-    cross-fades. Nothing happens while widget is not on screen."""
+    cross-fades (over duration_ms, SnapshotFade's by default). Nothing happens while
+    widget is not on screen."""
     if widget.isVisible() and not widget.rect().isEmpty():
-        return SnapshotFade(widget)
+        return SnapshotFade(widget,duration_ms)
     return None
 
 

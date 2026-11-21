@@ -18,9 +18,10 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from collection_controls import CollectionLabel
 from collection_controls import CollectionControls
 from native_controls import (CopyNotice, DropdownToolButton, MonitorsButton, OpacitySlider, PercentField,
-                             SidebarCard, SidebarDrawer, ToggleSwitch, ZoomField)
+                             SidebarCard, SidebarDrawer, ToggleSwitch, ZoomField, crossfade)
 from title_bar import PaintedTitleBar
-from slide_view import paint_notice_card
+from slide_view import NOTICE_SHADE, paint_notice_card
+from workspace_loading import WorkspaceLoading
 from wsi_tab import WsiTabBar, draw_dual, draw_imported, elide_tab_name
 
 
@@ -485,6 +486,97 @@ class NoticePage(W.QFrame):
             painter.end()
 
 
+class PageVeil(W.QWidget):
+    """Over a Dual tab's image area while the main window shows a tab without Dual:
+    the image faded under the notice card of the image views, both fading in and out
+    on the same timings as those cards. It takes the clicks, so the faded image
+    cannot be zoomed or panned meanwhile."""
+    SHADE = NOTICE_SHADE                # the image views' card shade: the tissue stays clear
+    SOLID = G.QColor(226,232,240)       # the image area's own colour, over an empty side
+
+    def __init__(self,frame,solid=None):
+        super().__init__(frame)
+        self.frame = frame
+        # solid(): no image to show faded (an empty right side with its own card), so
+        # the veil hides everything under its card.
+        self.solid = solid or (lambda:False)
+        frame.installEventFilter(self)
+        self.notice = None       # (title, text) while shown
+        self.painted = None      # what is drawn, kept while fading out
+        self.alpha = 0.
+        self.animation = C.QVariantAnimation(self)
+        self.animation.valueChanged.connect(self.set_alpha)
+        self.animation.finished.connect(self.finish)
+        self.hide()
+
+    def eventFilter(self,watched,event):
+        if watched is self.frame and event.type() == C.QEvent.Resize:
+            self.setGeometry(self.frame.rect())
+        return False
+
+    def set_notice(self,notice):
+        """Show notice (title, text) over the image, or fade out with None."""
+        if notice == self.notice:
+            return
+        appearing = self.notice is None
+        self.notice = notice
+        if notice is not None:
+            self.painted = notice
+            self.setGeometry(self.frame.rect())
+            self.show()
+            self.raise_()
+            if not appearing:
+                self.update()   # another card's text: no new fade
+                return
+        self.animation.stop()
+        target = 1. if notice is not None else 0.
+        if not self.frame.isVisible():
+            self.set_alpha(target)
+            self.finish()
+            return
+        self.animation.setDuration(WorkspaceLoading.FADE_IN_MS if notice is not None
+                                   else WorkspaceLoading.FADE_OUT_MS)
+        self.animation.setStartValue(self.alpha)
+        self.animation.setEndValue(target)
+        self.animation.start()
+
+    def set_alpha(self,value):
+        self.alpha = float(value)
+        self.update()
+
+    def finish(self):
+        if self.notice is None:
+            self.painted = None
+            self.hide()
+
+    def paintEvent(self,event):
+        if self.painted is None:
+            return
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setOpacity(self.alpha)
+        painter.setPen(C.Qt.NoPen)
+        painter.setBrush(self.SOLID if self.solid() else self.SHADE)
+        painter.drawRoundedRect(C.QRectF(self.rect()).adjusted(.5,.5,-.5,-.5),12,12)   # the frame's corners
+        paint_notice_card(painter,self.rect(),*self.painted)
+        painter.end()
+
+    def mousePressEvent(self,event):
+        event.accept()
+
+    def mouseReleaseEvent(self,event):
+        event.accept()
+
+    def mouseDoubleClickEvent(self,event):
+        event.accept()
+
+    def mouseMoveEvent(self,event):
+        event.accept()
+
+    def wheelEvent(self,event):
+        event.accept()
+
+
 class CompanionPage(W.QWidget):
     """One Dual tab's page: its right image and its sidebar, laid out exactly as the
     tab's own image area and sidebar in the main window. The page keeps them while
@@ -504,6 +596,22 @@ class CompanionPage(W.QWidget):
         tab.detach_right(self.holder)
         self.sidebar = CompanionSidebar(tab,library,width)
         layout.addWidget(self.sidebar.drawer)
+        # Solid over an empty right side: its Add a WSI card is not an image to fade.
+        self.veil = PageVeil(frame,lambda:tab.pane_stacks[1].currentIndex() == 0)
+        self.active = True
+
+    def set_active(self,active,notice=None):
+        """Active: the tab's right image and controls, as usual. Inactive (the main
+        window shows a tab without Dual): the image fades under notice, and the
+        sidebar's controls fade to disabled, as the Dual badge does (MonitorsButton.FADE_MS)."""
+        if active != self.active:
+            self.active = active
+            crossfade(self.sidebar.drawer.content,MonitorsButton.FADE_MS)
+            self.sidebar.setEnabled(active)
+            # Only the veil's card is read meanwhile: the image's own card (such as
+            # No Thresholds Entered) fades out under it, and back with the image.
+            self.tab.view_b.mute_notice(not active)
+        self.veil.set_notice(None if active else notice)
 
     def release(self):
         """Give the right image and the moved rows back to the tab."""
@@ -512,6 +620,7 @@ class CompanionPage(W.QWidget):
         self.layout().removeWidget(sidebar.drawer)
         sidebar.drawer.hide()
         sidebar.drawer.deleteLater()
+        self.tab.view_b.mute_notice(False)   # back in the main window, its card shows again
         self.tab.attach_right()
 
 
@@ -605,9 +714,16 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         return page.sidebar if isinstance(page,CompanionPage) else None
 
     def current_tab(self):
-        """The Dual tab whose right image is shown, or None."""
+        """The Dual tab whose right image is shown (not faded), or None."""
         page = self.stack.currentWidget()
-        return page.tab if isinstance(page,CompanionPage) else None
+        return page.tab if isinstance(page,CompanionPage) and page.active else None
+
+    def notice_title(self):
+        """The title of the card shown (over a faded tab, or alone), or ''."""
+        page = self.stack.currentWidget()
+        if isinstance(page,CompanionPage):
+            return page.veil.notice[0] if page.veil.notice else ''
+        return self.message.title if page is self.message else ''
 
     def add_tab(self,tab):
         """Take tab's right image and build its sidebar, on a page of its own."""
@@ -630,14 +746,23 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
             self.remove_tab(tab)
 
     def show_for(self,tab):
-        """Show tab: its right image when Dual is on for it, otherwise the message."""
+        """Show tab: its right image when Dual is on for it. For a tab without Dual,
+        the last Dual tab's image stays, faded under a card saying what to turn on,
+        with its controls disabled; both fade back when a Dual tab is shown."""
         page = self.pages.get(tab)
+        if page is not None:
+            self.shown_tab = tab
+            self.stack.setCurrentWidget(page)
+            page.set_active(True)
+            self.refresh_strip()
+            return
+        self.refresh_strip()   # makes sure the last Dual tab is still one
+        page = self.pages.get(self.shown_tab)
         if page is None:
             self.show_message(tab)
             return
-        self.shown_tab = tab
         self.stack.setCurrentWidget(page)
-        self.refresh_strip()
+        page.set_active(False,notice_for(tab))
 
     def refresh_strip(self):
         """The strip: every Dual tab in the main window's order, the one shown last
@@ -648,13 +773,9 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         self.strip.set_tabs(self.main.tabs.tabBar(),tabs,self.shown_tab)
 
     def show_message(self,tab):
-        """A tab without Dual: what to turn on to show its right image here."""
-        if tab is not None and tab.comparing():
-            self.message.set_notice('Dual Is Off for This Tab',
-                                    'Turn on Dual for this tab to show its right image here')
-        else:
-            self.message.set_notice('Compare Is Off for This Tab',
-                                    'Turn on Compare, then Dual, to show its right image here')
+        """No Dual tab to fade (not normally reached while the window is open): the
+        card alone."""
+        self.message.set_notice(*notice_for(tab))
         self.stack.setCurrentWidget(self.message)
         self.refresh_strip()
 
@@ -687,6 +808,15 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
     def closeEvent(self,event):
         event.accept()
         self.closed.emit()
+
+
+def notice_for(tab):
+    """(title, text) of the card for tab, the main window's tab, which has no Dual:
+    what kind of tab is selected there and what to turn on. It names that tab by its
+    kind, not as "this" tab, since the faded image under the card is another tab's."""
+    if tab is not None and tab.comparing():
+        return ('Compare Tab Selected','Click Dual in the main window to show its right image here')
+    return ('Single-Image Tab Selected','Turn on Compare, then Dual, in the main window to show its right image here')
 
 
 def tab_name(main,tab):
