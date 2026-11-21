@@ -1187,6 +1187,7 @@ class ThresholdField(W.QLineEdit):
     """A number entry that starts empty and shows an example placeholder."""
     valueChanged = C.Signal(object)
     committed = C.Signal()
+    value_clamped = C.Signal(float,float)
 
     def __init__(self,placeholder,maximum):
         super().__init__()
@@ -1203,6 +1204,7 @@ class ThresholdField(W.QLineEdit):
         self.current = None
         self.focus_after_enter = None
         self.partner = None
+        self.limit_provider = None
 
     def value(self):
         """The committed threshold, or None when the field is empty."""
@@ -1224,6 +1226,10 @@ class ThresholdField(W.QLineEdit):
         except ValueError:
             value = self.current
         previous = self.current
+        limit = self.limit_provider() if self.limit_provider is not None else None
+        if value is not None and limit is not None and value > limit:
+            entered,value = value,limit
+            self.value_clamped.emit(entered,value)
         self.setValue(value)
         if force or self.current != previous:
             self.committed.emit()

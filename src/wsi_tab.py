@@ -1637,6 +1637,9 @@ class WsiTab(W.QWidget):
         slider.moved.connect(lambda low,high,slider=slider:self.threshold_slider_moved(slider,low,high))
         slider.released.connect(lambda slider=slider:self.threshold_slider_released(slider))
         for field in (lower,upper):
+            field.limit_provider = lambda slider=slider:self.threshold_maximum(slider)
+            field.value_clamped.connect(lambda entered,limit:self.window.copy_notice.notify(
+                f'Threshold {entered:g} exceeds the mapping maximum. Set to {limit:g}.',4000))
             field.valueChanged.connect(lambda *args,slider=slider:self.sync_threshold_slider(slider))
         self.form.addWidget(slider)
         return slider
@@ -1669,32 +1672,36 @@ class WsiTab(W.QWidget):
                   if slide.distances is not None]
         return [found for found in ranges if found is not None]
 
+    def threshold_maximum(self,slider):
+        """Actual finite mapping maximum, capped to the fields' three decimals."""
+        maxima = []
+        for _,slide in self.slider_panes(slider):
+            if slide.distances is None:
+                continue
+            cached = getattr(slide,'threshold_maximum_cache',None)
+            if cached is None or cached[0] is not slide.distances:
+                values = np.asarray(slide.distances,dtype=float)
+                values = values[np.isfinite(values)]
+                maximum = max(0.,float(values.max())) if values.size else None
+                cached = (slide.distances,maximum)
+                slide.threshold_maximum_cache = cached
+            if cached[1] is not None:
+                maxima.append(cached[1])
+        return np.floor(max(maxima)*1000)/1000 if maxima else None
+
     def update_slider_range(self,slider):
-        """The track: the slides' usual distances, widened to include thresholds
-        typed or opened outside them. Its step suits its width, so normalized
-        distances (about 1-2) move in hundredths. It does not change while a
-        handle moves. Keep any expanded bounds for the same mapping data so a
-        release cannot move the handle by shrinking the track around its value.
-        A different mapping starts with its own range. The examples follow it."""
+        """A stable zero-to-maximum track, independent of previously typed values."""
         if slider.dragging:
             return
-        ranges = self.slider_ranges(slider)
-        if not ranges:
-            slider.range_sources = ()
+        maximum = self.threshold_maximum(slider)
+        if maximum is None:
             return
-        sources = tuple(slide.distances for _,slide in self.slider_panes(slider)
-                        if slide.distances is not None)
-        previous = getattr(slider,'range_sources',())
-        same_sources = (len(sources) == len(previous)
-                        and all(a is b for a,b in zip(sources,previous)))
-        low = min(found[0] for found in ranges)
-        high = max(found[1] for found in ranges)
-        values = [field.value() for field in slider.fields if field.value() is not None]
-        low,high = min([low,*values]),max([high,*values])
-        if same_sources:
-            low,high = min(low,slider.minimum),max(high,slider.maximum)
-        slider.range_sources = sources
-        slider.set_range(low,high)
+        slider.set_range(0,maximum)
+        # set_range rounds outwards to convenient steps; the endpoint must still
+        # respect the mapping maximum (including a constant zero mapping).
+        slider.maximum = max(.001,maximum)
+        if maximum == 0:
+            slider.setEnabled(False)
         for field,example in zip(slider.fields,slider.examples()):
             field.setPlaceholderText(f'e.g. {example:g}')
 
@@ -1721,6 +1728,9 @@ class WsiTab(W.QWidget):
     def threshold_slider_moved(self,slider,low,high):
         """A handle moved (dragged, clicked or wheeled): the fields follow."""
         lower,upper = slider.fields
+        maximum = self.threshold_maximum(slider)
+        if maximum is not None:
+            low,high = min(low,maximum),min(high,maximum)
         if slider.dragging:
             self.threshold_drag = slider
         # The fields' own changes schedule the render; during a drag it waits for the release.
