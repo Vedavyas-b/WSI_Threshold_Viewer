@@ -17,8 +17,8 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from collection_controls import CollectionLabel
 from collection_controls import CollectionControls
-from native_controls import (DropdownToolButton, OpacitySlider, PercentField, SidebarCard, SidebarDrawer,
-                             ToggleSwitch, ZoomField)
+from native_controls import (CopyNotice, DropdownToolButton, OpacitySlider, PercentField, SidebarCard,
+                             SidebarDrawer, ToggleSwitch, ZoomField)
 from title_bar import PaintedTitleBar
 
 
@@ -72,6 +72,35 @@ class CompanionSidebar(W.QWidget):
         self.library_controls.update_view = tab.update_from_collection
         form.addWidget(self.library_controls)
 
+        # The same order as the main sidebar: View, then Heatmap, then Results.
+        form = self.section('View')
+        self.compare = self.copy_toggle(form,tab.compare)
+        self.overlay = ToggleSwitch(tab.show_overlay.text())
+        self.overlay.setToolTip('Show or hide the overlay of the right image')
+        self.overlay.toggled.connect(self.set_overlay)
+        form.addWidget(self.overlay)
+        self.link = self.copy_toggle(form,tab.link_views)
+        row = W.QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(W.QLabel('Zoom'))
+        self.zoom = ZoomField()
+        self.zoom.setRange(.1,10000)
+        self.zoom.setDecimals(1)
+        self.zoom.setSuffix('%')
+        self.zoom.setFixedWidth(tab.zoom_field.width())
+        self.zoom.setAlignment(C.Qt.AlignRight)
+        self.zoom.setKeyboardTracking(False)
+        self.zoom.setAccessibleName('Zoom percentage of the right image')
+        self.zoom.focus_after_enter = tab.view_b
+        self.zoom.editingFinished.connect(self.apply_zoom)
+        row.addWidget(self.zoom)
+        row.addStretch()
+        self.fit = W.QPushButton(tab.fit_button.text())
+        self.fit.setToolTip(tab.fit_button.toolTip())
+        self.fit.clicked.connect(self.fit_right)
+        row.addWidget(self.fit)
+        form.addLayout(row)
+
         form = self.section('Heatmap')
         # The right image's thresholds: the tab's own rows, moved here and back. Every
         # place is noted before anything moves: taking one widget out shifts the ones
@@ -102,18 +131,19 @@ class CompanionSidebar(W.QWidget):
         self.opacity.setAlignment(C.Qt.AlignRight)
         self.opacity.setAccessibleName('Overlay opacity percentage')
         self.opacity.focus_after_enter = tab.view_b
-        self.opacity.valueChanged.connect(tab.opacity.setValue)
+        # The right image's own opacity: the main window's sets the left one only.
+        self.opacity.valueChanged.connect(tab.set_right_opacity)
         row.addWidget(self.opacity)
         form.addLayout(row)
         self.opacity_slider = OpacitySlider()
         self.opacity_slider.setAccessibleName('Overlay opacity')
-        self.opacity_slider.valueChanged.connect(tab.opacity.setValue)
+        self.opacity_slider.valueChanged.connect(tab.set_right_opacity)
         form.addWidget(self.opacity_slider)
         form.addSpacing(2)
         self.build = W.QPushButton(tab.build_button.text())
         self.build.setObjectName('primary')
         self.build.setMinimumHeight(24)
-        self.build.clicked.connect(tab.build_button.click)
+        self.build.clicked.connect(lambda:tab.build_pane(1))   # the right image only
         form.addWidget(self.build)
 
         form = self.section('Results')
@@ -123,33 +153,6 @@ class CompanionSidebar(W.QWidget):
         self.status.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
         form.addWidget(self.status)
 
-        form = self.section('View')
-        self.compare = self.copy_toggle(form,tab.compare)
-        self.overlay = ToggleSwitch(tab.show_overlay.text())
-        self.overlay.setToolTip('Show or hide the overlay of the right image')
-        self.overlay.toggled.connect(self.set_overlay)
-        form.addWidget(self.overlay)
-        self.link = self.copy_toggle(form,tab.link_views)
-        row = W.QHBoxLayout()
-        row.setSpacing(10)
-        row.addWidget(W.QLabel('Zoom'))
-        self.zoom = ZoomField()
-        self.zoom.setRange(.1,10000)
-        self.zoom.setDecimals(1)
-        self.zoom.setSuffix('%')
-        self.zoom.setFixedWidth(tab.zoom_field.width())
-        self.zoom.setAlignment(C.Qt.AlignRight)
-        self.zoom.setKeyboardTracking(False)
-        self.zoom.setAccessibleName('Zoom percentage of the right image')
-        self.zoom.focus_after_enter = tab.view_b
-        self.zoom.editingFinished.connect(self.apply_zoom)
-        row.addWidget(self.zoom)
-        row.addStretch()
-        self.fit = W.QPushButton(tab.fit_button.text())
-        self.fit.setToolTip(tab.fit_button.toolTip())
-        self.fit.clicked.connect(self.fit_right)
-        row.addWidget(self.fit)
-        form.addLayout(row)
         self.panel_layout.addStretch()
 
         for signal,slot in ((tab.controls_updated,self.refresh),
@@ -257,13 +260,14 @@ class CompanionSidebar(W.QWidget):
                 copy.setEnabled(copy.source.isEnabled())
             self.overlay.setChecked(tab.pane_overlays[1])
             self.overlay.setEnabled(tab.overlay_b is not None)
+            right = tab.pane_opacity(1)*100
             if not self.opacity.hasFocus():
-                self.opacity.setValue(tab.opacity.value())
-            self.opacity_slider.setValue(round(tab.opacity.value()))
+                self.opacity.setValue(right)
+            self.opacity_slider.setValue(round(right))
             for control in (self.opacity,self.opacity_slider):
                 control.setEnabled(tab.opacity.isEnabled())
             self.build.setVisible(not tab.build_button.isHidden())
-            self.build.setEnabled(tab.build_button.isEnabled())
+            self.build.setEnabled(tab.build_enabled((1,)))   # its own image's state
             # The right image's own results, as the main window shows only the left's.
             self.status.setTextFormat(C.Qt.RichText)
             self.status.setText(tab.results_html((1,)))
@@ -337,6 +341,13 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         self.message = self.not_comparing_page()
         self.stack.addWidget(self.message)
         self.setCentralWidget(workspace)
+        # Its own popup, as the main window's: notices about controls in this window
+        # (such as a corrected right threshold) show here, on this monitor.
+        self.copy_notice = CopyNotice(self)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.copy_notice.reposition()
 
     def not_comparing_page(self):
         """For a tab that is not comparing: the image area with a card, in the style

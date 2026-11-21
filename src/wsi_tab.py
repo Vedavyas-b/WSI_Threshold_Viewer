@@ -439,7 +439,7 @@ class WsiTab(W.QWidget):
         self.build_button = W.QPushButton('Build Heatmap')
         self.build_button.setObjectName('primary')
         self.build_button.setMinimumHeight(24)
-        self.build_button.clicked.connect(lambda:self.build())
+        self.build_button.clicked.connect(self.build_clicked)
         self.form.addWidget(self.build_button)
         self.lower.valueChanged.connect(self.schedule)
         self.upper.valueChanged.connect(self.schedule)
@@ -910,7 +910,15 @@ class WsiTab(W.QWidget):
                 view.set_notice('Inputs Missing','Load the ' + ' and '.join(needed) + ' for this WSI')
             else:
                 view.set_notice()
-        if missing:
+        self.threshold_missing_panes = missing
+        if self.right_detached:
+            # The right image is in the second-monitor window, with its own Build
+            # Heatmap (build_enabled((1,))): this one is for the left image only.
+            self.build_button.setEnabled(self.build_enabled((0,)))
+            self.build_button.setToolTip('' if self.build_button.isEnabled() or 0 not in missing
+                                         else 'Enter the lower and upper thresholds')
+            self.controls_updated.emit()   # the second window's button follows its thresholds
+        elif missing:
             self.build_button.setEnabled(False)
             self.build_button.setToolTip(self.threshold_problem().rstrip('.'))
         else:
@@ -1041,7 +1049,9 @@ class WsiTab(W.QWidget):
         holder.addWidget(frame)
         frame.setVisible(self.comparing())
         self.right_detached = True
+        self.right_opacity = self.opacity.value()   # its own from now on, starting the same
         self.comparison_divider.hide()
+        self.update_threshold_prompts()   # each window's Build Heatmap for its own image
         self.update_results_if_ready()   # each window shows its own image's results
         C.QTimer.singleShot(0,self,self.fit_detached_views)
 
@@ -1055,6 +1065,9 @@ class WsiTab(W.QWidget):
             holder.removeWidget(frame)
         self.image_row.insertWidget(self.right_home,frame,1)   # re-parents it here, without a flash
         self.right_detached = False
+        self.right_opacity = None          # back to the shared opacity
+        self.apply_opacity()
+        self.update_threshold_prompts()
         frame.setVisible(self.comparing())
         self.comparison_divider.setVisible(self.comparing())
         self.update_results_if_ready()
@@ -1652,7 +1665,10 @@ class WsiTab(W.QWidget):
         name = 'Upper threshold' if field in (self.upper,self.upper_b) else 'Lower threshold'
         limit = field.limit_provider()
         outcome = f'kept {value:g}' if restored else f'set to {value:g}'
-        self.window.copy_notice.hint(f'{name} {entered:g} is above the mapping maximum ({limit:g}): {outcome}.')
+        # In the window that holds the field: the right thresholds move to the
+        # companion window while the right image shows there, on the other monitor.
+        notice = getattr(W.QWidget.window(field),'copy_notice',self.window.copy_notice)
+        notice.hint(f'{name} {entered:g} is above the mapping maximum ({limit:g}): {outcome}.')
 
     def threshold_sliders(self):
         return (self.threshold_slider_a,self.threshold_slider_b)
@@ -1861,10 +1877,23 @@ class WsiTab(W.QWidget):
             del blocker
         self.apply_opacity()
 
+    def pane_opacity(self,pane):
+        """The opacity (0 to 1) pane is drawn at: the shared one, except for the right
+        image while it is in the second-monitor window, which has its own."""
+        if pane == 1 and self.right_detached and getattr(self,'right_opacity',None) is not None:
+            return self.right_opacity/100
+        return self.opacity_fraction()
+
+    def set_right_opacity(self,value):
+        """The second-monitor window's opacity: the right image only."""
+        self.right_opacity = value
+        self.view_b.set_overlay_opacity(self.pane_opacity(1))
+        self.controls_updated.emit()
+
     def apply_opacity(self):
-        # Both views draw their heatmap layer at this opacity: no render, no waiting.
-        for view in (self.view,self.view_b):
-            view.set_overlay_opacity(self.opacity_fraction())
+        # The views draw their heatmap layer at this opacity: no render, no waiting.
+        for pane,view in ((0,self.view),(1,self.view_b)):
+            view.set_overlay_opacity(self.pane_opacity(pane))
 
     def active_pane(self):
         return 1 if self.comparing() and self.active_view is self.view_b else 0
@@ -2878,6 +2907,29 @@ class WsiTab(W.QWidget):
             IMPORT_LOG.log(NOTE,'Removed the tab of the shared view that could not be opened')
             self.window.discard_tab(self)
 
+    def build_enabled(self,panes):
+        """Whether a Build Heatmap acting on panes only can run: one of their WSIs has
+        its inputs, and none with a distance map waits for thresholds."""
+        shown = [(pane,slide) for pane,slide in self.shown_slides() if pane in panes]
+        missing = getattr(self,'threshold_missing_panes',[])
+        if any(pane in missing for pane,_ in shown):
+            return False
+        return any(slide.complete() for _,slide in shown)
+
+    def build_clicked(self):
+        """The main Build Heatmap: both images, or only the left one while the right
+        one is in the second-monitor window (which has its own button)."""
+        if self.right_detached:
+            self.build_pane(0)
+        else:
+            self.build()
+
+    def build_pane(self,pane):
+        """Build Heatmap for one image only (the windows' buttons in dual mode)."""
+        slide = dict(self.shown_slides()).get(pane)
+        if slide is not None and slide.complete():
+            self.build(slide)
+
     def build(self,slide=None):
         """Reconstruct distance maps: slide's, or (from the button) those still missing on
         either side, else rebuild every shown WSI. They are built one after another."""
@@ -3234,14 +3286,14 @@ class WsiTab(W.QWidget):
         right = self.comparing() and self.right_has_image()
         # The views draw the heatmap layer over the image; the PNG gets the same
         # picture as one image, blended at the current opacity.
-        opacity = self.opacity_fraction()
-        def picture(slide,layer,shown):
-            return blend(slide.base,layer,opacity) if shown and layer is not None else slide.base
+        # Each at its own opacity (the right one has its own in the second-monitor window).
+        def picture(slide,layer,shown,pane):
+            return blend(slide.base,layer,self.pane_opacity(pane)) if shown and layer is not None else slide.base
         panes = [(self.slides[0],self.lower.value(),self.upper.value(),
-                  picture(self.slides[0],self.overlay_composite,self.pane_overlays[0]))] if left else []
+                  picture(self.slides[0],self.overlay_composite,self.pane_overlays[0],0))] if left else []
         if right:
             lower,upper = (field.value() for field in self.threshold_fields(1))
-            panes.append((self.slides[1],lower,upper,picture(self.slides[1],self.overlay_b,self.pane_overlays[1])))
+            panes.append((self.slides[1],lower,upper,picture(self.slides[1],self.overlay_b,self.pane_overlays[1],1)))
         # The PNG follows the view: zoomed in, each image saves the part its view shows
         # (enlarged about as on screen); at Fit, the whole slide.
         shown_panes = ([0] if left else [])+([1] if right else [])

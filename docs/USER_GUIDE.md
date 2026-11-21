@@ -454,12 +454,16 @@ appears and disappears as monitors are connected, disconnected or switched.
 
 The second window is built like the main one, so both images get the same space:
 the same header (with **Menu** and **Help**), a strip naming the tab where the tab
-bar would be, and a sidebar holding the right image's thresholds and the shared
-controls (Slide Collection, Same Thresholds for Both, Overlay Opacity, Build
-Heatmap, Results, Compare, Show Overlay, Link Zoom and Pan, Zoom and Fit). A change
-in either window shows in both at once. Show Overlay, Zoom and Fit in the second
-window act on the right image, and each window's **Results** shows its own image
-only, as without Compare.
+bar would be, and a sidebar in the main sidebar's order: Slide Collection; View (Compare, Show Overlay, Link Zoom and Pan,
+Zoom and Fit); Heatmap (the right image's thresholds, Same Thresholds for Both,
+Overlay Opacity and Build Heatmap); and Results. Each window's controls act on its
+own image: in the second window, Show Overlay, Zoom, Fit, **Overlay Opacity** and
+**Build Heatmap** act on the right image, and in the main window Overlay Opacity
+and Build Heatmap act on the left one. Each Build Heatmap is available once its
+own image is ready, so entering the left thresholds does not enable the right one.
+Each window's **Results** shows its own image only, as without Compare. When the
+right image returns beside the left one, both share the main window's opacity
+again.
 
 It is still one comparison: linking, thresholds, Results, PNGs and shared views
 work as before, and clicking either image selects it.
