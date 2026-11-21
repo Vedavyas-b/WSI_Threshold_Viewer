@@ -208,12 +208,15 @@ class Window(PaintedTitleBar,W.QMainWindow):
         Text and number fields keep letter keys, so typing never triggers them.
         target: the window they work in, this one by default; the second-monitor
         window gets the same ones, acting on the current tab."""
+        # In the second window, Ctrl+Tab steps through its own tabs (the Dual tabs),
+        # picking each in this window too; here it steps through every tab.
+        cycle = self.cycle_tabs if target is None or target is self else self.cycle_dual_tabs
         bindings = [
             ('Ctrl+F',self.focus_slide_search,False),
             ('Ctrl+B',self.toggle_sidebar,False),
             ('Ctrl+W',lambda:self.close_tab(self.tabs.currentIndex()),True),
-            ('Ctrl+Tab',lambda:self.cycle_tabs(1),True),
-            ('Ctrl+Shift+Tab',lambda:self.cycle_tabs(-1),True),
+            ('Ctrl+Tab',lambda:cycle(1),True),
+            ('Ctrl+Shift+Tab',lambda:cycle(-1),True),
             ('H',self.toggle_overlay,True),
             ('C',self.toggle_compare,False),
             ('F',self.fit_current,True),
@@ -624,6 +627,18 @@ class Window(PaintedTitleBar,W.QMainWindow):
     def cycle_tabs(self,step):
         if self.tabs.count():
             self.tabs.setCurrentIndex((self.tabs.currentIndex()+step)%self.tabs.count())
+
+    def cycle_dual_tabs(self,step):
+        """Ctrl+Tab in the second window: the next Dual tab (step 1) or the previous
+        one (-1) in tab order, wrapping around, picked in both windows. From a tab
+        without Dual, the nearest Dual tab that way."""
+        count = self.tabs.count()
+        current = self.tabs.currentIndex()
+        for offset in range(1,count+1):
+            tab = self.tabs.widget((current+step*offset)%count)
+            if tab is not None and tab.right_detached:
+                self.tabs.setCurrentWidget(tab)
+                return
 
     def toggle_overlay(self):
         tab = self.tabs.currentWidget()

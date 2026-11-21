@@ -457,10 +457,10 @@ monitor, or with monitors set to mirror each other, the badge is not shown; it
 appears and disappears as monitors are connected, disconnected or switched.
 
 The second window is built like the main one, so both images get the same space:
-the same header (with **Menu** and **Help**), a copy of the tab where the tab bar
-would be (the same tab, with the two-monitors icon the main tab also shows now, but
-no copy or close button; it only names the tab), and a sidebar in the main
-sidebar's order: Slide Collection; View (Compare, Show Overlay, Link Zoom and Pan,
+the same header (with **Menu** and **Help**), the Dual tabs where the tab bar would
+be (each the same as its main tab, with the two-monitors icon, but no copy or close
+button; clicking one picks that tab in both windows, and they keep the main
+window's order), and a sidebar in the main sidebar's order: Slide Collection; View (Compare, Show Overlay, Link Zoom and Pan,
 Zoom and Fit); Heatmap (the right image's thresholds, Same Thresholds for Both,
 Overlay Opacity and Build Heatmap); and Results. Each window's controls act on its
 own image: in the second window, Show Overlay, Zoom, Fit, **Overlay Opacity** and
@@ -483,7 +483,8 @@ work as before, and clicking either image selects it.
   beside its left one. Click a badge to open the window again.
 - While open, the second window follows the current tab: the right image of a Dual
   tab; for a tab that compares without Dual, a card saying to turn on Dual; for one
-  that does not compare, a card saying to turn on Compare, then Dual.
+  that does not compare, a card saying to turn on Compare, then Dual. The last Dual
+  tab stays selected in its strip meanwhile.
 - A duplicated tab, a newly opened tab and an opened shared view start with Dual
   off.
 - The two sidebars close and open together (the arrow beside either, or
@@ -690,7 +691,7 @@ shortcuts.
 | Shift+wheel or Shift+touchpad scroll | Pan horizontally |
 | Ctrl+F | Search the slide library |
 | Ctrl+T / Ctrl+W | New / close tab |
-| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (in the second window: next / previous Dual tab, picked in both windows) |
 | Ctrl+S | Save the visualization as PNG |
 | Ctrl+E | Export this view as a `.wsiview` file |
 | Ctrl+O | Open a shared view |

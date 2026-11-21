@@ -324,56 +324,90 @@ class CompanionSidebar(W.QWidget):
 
 
 class CompanionTab(W.QTabBar):
-    """The tab this window shows, drawn as the main window draws it: the same outline,
-    font and height, the Dual icon before the name (as on the main tab while the right
-    image is here), and the name, but no copy or close button. It only names the tab:
-    clicks and the wheel do nothing."""
+    """The Dual tabs, in the main window's order, each drawn exactly as the main window
+    draws it: the same size, outline, font, icons and shortened name (the Dual icon
+    before it), without the copy and close buttons. The tab whose right image is
+    shown is the selected one. A click picks that tab in the main window too."""
+    chosen = C.Signal(object)   # the WsiTab clicked
+
     def __init__(self):
         super().__init__()
         self.setDocumentMode(True)
         self.setDrawBase(False)
         self.setExpanding(False)
-        self.setUsesScrollButtons(False)
+        self.setUsesScrollButtons(True)
         self.setFocusPolicy(C.Qt.NoFocus)
-        self.setCursor(C.Qt.ArrowCursor)   # not a button: nothing happens on a click
-        self.source = None   # (main tab bar, WsiTab) of the tab copied
-        self.addTab('')
+        self.main_bar = None   # the main window's tab bar
+        self.sources = []      # the WsiTab each tab copies
 
-    def source_index(self):
-        """The copied tab's index in the main tab bar, or -1."""
-        if self.source is None:
+    def set_tabs(self,main_bar,tabs,current):
+        """Copy tabs (in the main window's order); current is the selected one."""
+        blocker = C.QSignalBlocker(self)
+        self.main_bar = main_bar
+        self.sources = list(tabs)
+        tabs_widget = main_bar.window.tabs
+        while self.count() > len(self.sources):
+            self.removeTab(self.count()-1)
+        while self.count() < len(self.sources):
+            self.addTab('')
+        for index,tab in enumerate(self.sources):
+            found = tabs_widget.indexOf(tab)
+            # Set twice so the tab is measured again even with the same name: the main
+            # tab's size can change without its name (its buttons, its M badge).
+            self.setTabText(index,'')
+            self.setTabText(index,tabs_widget.tabText(found))
+            self.setTabToolTip(index,tabs_widget.tabToolTip(found))
+        if current in self.sources:
+            self.setCurrentIndex(self.sources.index(current))
+        del blocker
+        self.update()
+
+    def source_index(self,index):
+        """The main tab bar's index of the tab copied at index, or -1."""
+        if self.main_bar is None or not 0 <= index < len(self.sources):
             return -1
-        bar,tab = self.source
-        return bar.window.tabs.indexOf(tab)
+        return self.main_bar.window.tabs.indexOf(self.sources[index])
 
     def tabSizeHint(self,index):
         # Exactly the main tab's size: its name, icons and the room of its buttons.
-        found = self.source_index()
-        return self.source[0].tabSizeHint(found) if found >= 0 else super().tabSizeHint(index)
+        found = self.source_index(index)
+        return self.main_bar.tabSizeHint(found) if found >= 0 else super().tabSizeHint(index)
 
     def minimumTabSizeHint(self,index):
         return self.tabSizeHint(index)
 
     def mousePressEvent(self,event):
-        event.ignore()
+        # Only picks the tab (in the main window, which this window then follows); the
+        # tabs cannot be dragged here.
+        index = self.tabAt(event.position().toPoint())
+        if event.button() == C.Qt.LeftButton and 0 <= index < len(self.sources):
+            self.chosen.emit(self.sources[index])
+        event.accept()
+
+    def mouseMoveEvent(self,event):
+        event.accept()
 
     def mouseReleaseEvent(self,event):
-        event.ignore()
-
-    def wheelEvent(self,event):
-        event.ignore()
+        event.accept()
 
     def paintEvent(self,event):
         painter = W.QStylePainter(self)
         painter.setRenderHint(G.QPainter.Antialiasing)
+        for index in range(self.count()):
+            self.paint_tab(painter,index)
+        painter.end()
+
+    def paint_tab(self,painter,index):
         option = W.QStyleOptionTab()
-        self.initStyleOption(option,0)
+        self.initStyleOption(option,index)
         painter.drawControl(W.QStyle.CE_TabBarTabShape,option)
+        painter.save()
+        rect = self.tabRect(index)
+        painter.setClipRect(rect,C.Qt.IntersectClip)
         # The name where the main tab has it: the same insets (its buttons' room
         # included, left empty here), icons and M badge, so it is cut off the same way.
-        rect = self.tabRect(0)
-        found = self.source_index()
-        bar = self.source[0] if found >= 0 else None
+        found = self.source_index(index)
+        bar = self.main_bar if found >= 0 else None
         if bar is not None:
             main_rect,main_text = bar.tabRect(found),bar.tab_text_rect(found)
             text_rect = C.QRect(rect.left()+main_text.left()-main_rect.left(),rect.top(),
@@ -391,41 +425,34 @@ class CompanionTab(W.QTabBar):
                                                                   rect.top()-main_rect.top())
                 bar.draw_modified(painter,badge.left(),badge.center().y())
             text_rect.setRight(text_rect.right()-bar.badge_space(found))
-        painter.setClipRect(text_rect)
-        painter.setPen(G.QColor('#1d2939'))   # the current tab's colour
+        painter.setClipRect(text_rect,C.Qt.IntersectClip)
+        # As the main tab bar: the selected tab's name dark, the others grey.
+        painter.setPen(G.QColor('#1d2939' if index == self.currentIndex() else '#64748b'))
         painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,
-                         elide_tab_name(self.fontMetrics(),self.tabText(0),max(0,text_rect.width())))
-        painter.end()
+                         elide_tab_name(self.fontMetrics(),self.tabText(index),max(0,text_rect.width())))
+        painter.restore()
 
 
 class CompanionStrip(W.QWidget):
-    """Where the main window has its tab bar: a copy of the tab shown here, at the
-    same place and in a row of the same height, so both images start level."""
+    """Where the main window has its tab bar: copies of the Dual tabs, at the same
+    place and in a row of the same height, so both images start level."""
     def __init__(self):
         super().__init__()
         self.setObjectName('companionStrip')
         self.row = W.QHBoxLayout(self)
         self.row.setContentsMargins(0,0,0,0)
         self.tab = CompanionTab()
-        self.row.addWidget(self.tab,0,C.Qt.AlignLeft | C.Qt.AlignTop)
-        self.row.addStretch()
+        self.row.addWidget(self.tab,1,C.Qt.AlignLeft | C.Qt.AlignTop)
         self.tab.hide()
 
-    def set_tab(self,name,tooltip='',source=None):
-        """Show the tab named name, a copy of source (main tab bar, WsiTab); an empty
-        name shows none."""
-        if name:
-            self.tab.source = source
-            # Set twice so the tab is measured again even with the same name: the main
-            # tab's size can change without its name (its buttons, its M badge).
-            self.tab.setTabText(0,'')
-            self.tab.setTabText(0,name)
-            self.tab.setTabToolTip(0,tooltip)
-            self.tab.update()
-        self.tab.setVisible(bool(name))
+    def set_tabs(self,main_bar,tabs,current):
+        """Show copies of tabs (the Dual tabs, in order) with current selected."""
+        self.tab.set_tabs(main_bar,tabs,current)
+        self.tab.setVisible(bool(tabs))
 
     def text(self):
-        return self.tab.tabText(0) if not self.tab.isHidden() else ''
+        """The selected tab's name, or '' without tabs."""
+        return self.tab.tabText(self.tab.currentIndex()) if not self.tab.isHidden() and self.tab.count() else ''
 
     def match(self,tabs):
         """The main window's tab row: as tall (with its + button), its tab at the same place."""
@@ -517,6 +544,11 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         # Where the main window has its tab bar: the tab this window shows.
         self.strip = CompanionStrip()
         layout.addWidget(self.strip)
+        self.shown_tab = None   # the Dual tab shown last (selected in the strip)
+        # A tab picked here is picked in the main window too, which this one follows;
+        # tabs moved there move here.
+        self.strip.tab.chosen.connect(main.tabs.setCurrentWidget)
+        main.tabs.tabBar().tabMoved.connect(lambda *_:self.refresh_strip())
         self.stack = W.QStackedWidget()   # the Dual tabs' pages and the message
         layout.addWidget(self.stack,1)
         self.message = self.not_comparing_page()
@@ -591,6 +623,7 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
             page.release()
             self.stack.removeWidget(page)
             page.deleteLater()
+            self.refresh_strip()
 
     def release_all(self):
         for tab in list(self.pages):
@@ -602,14 +635,20 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         if page is None:
             self.show_message(tab)
             return
+        self.shown_tab = tab
         self.stack.setCurrentWidget(page)
-        index = self.main.tabs.indexOf(tab)
-        self.strip.set_tab(tab_name(self.main,tab),self.main.tabs.tabToolTip(index) if index >= 0 else '',
-                           (self.main.tabs.tabBar(),tab))
+        self.refresh_strip()
+
+    def refresh_strip(self):
+        """The strip: every Dual tab in the main window's order, the one shown last
+        selected (still selected while a tab without Dual shows the message)."""
+        tabs = [tab for tab in self.main.dual_tabs() if tab in self.pages]
+        if self.shown_tab not in tabs:
+            self.shown_tab = tabs[0] if tabs else None
+        self.strip.set_tabs(self.main.tabs.tabBar(),tabs,self.shown_tab)
 
     def show_message(self,tab):
         """A tab without Dual: what to turn on to show its right image here."""
-        self.strip.set_tab('')   # the card says it; a tab here would only repeat the tab bar
         if tab is not None and tab.comparing():
             self.message.set_notice('Dual Is Off for This Tab',
                                     'Turn on Dual for this tab to show its right image here')
@@ -617,6 +656,7 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
             self.message.set_notice('Compare Is Off for This Tab',
                                     'Turn on Compare, then Dual, to show its right image here')
         self.stack.setCurrentWidget(self.message)
+        self.refresh_strip()
 
     def open_on(self,screen,main):
         """Fill screen (the second monitor), or in the one-screen preview of a

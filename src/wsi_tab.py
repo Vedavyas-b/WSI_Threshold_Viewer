@@ -1984,8 +1984,8 @@ class WsiTab(W.QWidget):
             self.window.tabs.tabBar().update_buttons()
             self.window.tabs.tabBar().update()
         companion = getattr(self.window,'companion',None)
-        if companion is not None and self.right_detached and companion.current_tab() is self:
-            companion.strip.set_tab(text,tooltip,(self.window.tabs.tabBar(),self))   # its copy follows it
+        if companion is not None and self in companion.pages:
+            companion.refresh_strip()   # its copy in the second window follows it
         self.update_reset_button()
 
     def set_tab_name(self,base_path=None):
