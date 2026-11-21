@@ -1638,11 +1638,21 @@ class WsiTab(W.QWidget):
         slider.released.connect(lambda slider=slider:self.threshold_slider_released(slider))
         for field in (lower,upper):
             field.limit_provider = lambda slider=slider:self.threshold_maximum(slider)
-            field.value_clamped.connect(lambda entered,limit:self.window.copy_notice.notify(
-                f'Threshold {entered:g} exceeds the mapping maximum. Set to {limit:g}.',4000))
+            field.value_clamped.connect(lambda entered,value,restored,field=field:
+                self.show_threshold_correction(field,entered,value,restored))
             field.valueChanged.connect(lambda *args,slider=slider:self.sync_threshold_slider(slider))
         self.form.addWidget(slider)
         return slider
+
+    def show_threshold_correction(self,field,entered,value,restored):
+        """A typed threshold above the mapping maximum: say what the field shows instead
+        (its previous value, or the maximum when it had none). The window's popup, like
+        the other hints: a tooltip would vanish at once, as Qt hides tooltips on the
+        release of the very Enter key that committed the value."""
+        name = 'Upper threshold' if field in (self.upper,self.upper_b) else 'Lower threshold'
+        limit = field.limit_provider()
+        outcome = f'kept {value:g}' if restored else f'set to {value:g}'
+        self.window.copy_notice.hint(f'{name} {entered:g} is above the mapping maximum ({limit:g}): {outcome}.')
 
     def threshold_sliders(self):
         return (self.threshold_slider_a,self.threshold_slider_b)
@@ -1687,7 +1697,8 @@ class WsiTab(W.QWidget):
                 slide.threshold_maximum_cache = cached
             if cached[1] is not None:
                 maxima.append(cached[1])
-        return np.floor(max(maxima)*1000)/1000 if maxima else None
+        # A plain float: a numpy one makes comparisons numpy bools, which Qt signals reject.
+        return float(np.floor(max(maxima)*1000)/1000) if maxima else None
 
     def update_slider_range(self,slider):
         """A stable zero-to-maximum track, independent of previously typed values."""

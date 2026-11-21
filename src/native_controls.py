@@ -1187,7 +1187,7 @@ class ThresholdField(W.QLineEdit):
     """A number entry that starts empty and shows an example placeholder."""
     valueChanged = C.Signal(object)
     committed = C.Signal()
-    value_clamped = C.Signal(float,float)
+    value_clamped = C.Signal(float,float,bool)
 
     def __init__(self,placeholder,maximum):
         super().__init__()
@@ -1228,8 +1228,11 @@ class ThresholdField(W.QLineEdit):
         previous = self.current
         limit = self.limit_provider() if self.limit_provider is not None else None
         if value is not None and limit is not None and value > limit:
-            entered,value = value,limit
-            self.value_clamped.emit(entered,value)
+            # Plain Python types: Qt cannot convert numpy ones for the signal.
+            limit = float(limit)
+            restored = bool(previous is not None and 0 <= previous <= limit)
+            entered,value = value,previous if restored else limit
+            self.value_clamped.emit(float(entered),float(value),restored)
         self.setValue(value)
         if force or self.current != previous:
             self.committed.emit()
