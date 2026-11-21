@@ -7,12 +7,29 @@ They describe expected behavior rather than a log of past test runs.
 
 ## Two-monitor compare on one screen
 
-Development builds run from source always show the monitors badge at the end of
-the **Compare** row, even with one monitor. With Compare on, clicking it opens the
-second-monitor window maximized on the same screen, so it can be tried without a
-second monitor; clicking it again closes it. Switch between the windows with
-Alt+Tab or place them with Win+arrow keys. Release builds show the badge only with
-a second monitor in Extend mode. A final check needs a real second display.
+Development builds run from source (`Start_Viewer.bat`, which passes `--preview`)
+always show the Dual badge at the end of the **Compare** row, even with one
+monitor. With Compare on, clicking it makes that tab a Dual tab and opens the
+second window maximized on the same screen, so it can be tried without a second
+monitor. Switch between the windows with Alt+Tab or place them with Win+arrow keys.
+
+Check with several tabs, for example five Compare tabs with Dual on for the first
+and third:
+
+- Only the Dual tabs appear in the second window's strip, in the main window's
+  order; turning Dual on for the second puts it between them.
+- Picking a tab in either window (click, Ctrl+Tab) picks it in the other; Ctrl+Tab
+  in the second window steps through the Dual tabs only.
+- On a tab without Dual, the last Dual tab's image fades under **Compare Tab
+  Selected** (or **Single-Image Tab Selected**) and its sidebar fades to disabled;
+  a Dual tab fades it all back.
+- Turning Dual off for the last Dual tab closes the window; closing the window
+  turns Dual off everywhere.
+- Both windows line up: header, tab row, image area and every sidebar row.
+
+Release builds, or `app.py` run without `--preview`, show the badge only with a
+second monitor in Extend mode; with one monitor it is hidden but keeps its room.
+A final check needs a real second display.
 
 ## Automated tests
 

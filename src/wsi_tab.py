@@ -1030,11 +1030,11 @@ class WsiTab(W.QWidget):
         button.setEnabled(self.comparing() and shown)
         if not self.comparing():
             button.setChecked(False)
-            tip = 'Show the right image on a second monitor. Turn on Compare first.'
+            tip = 'Make this a Dual tab: show its right image in the second window. Turn on Compare first.'
         elif button.isChecked():
-            tip = 'The right image is showing in the companion window. Click to bring it back here.'
+            tip = 'This is a Dual tab: its right image is in the second window. Click to bring it back here.'
         else:
-            tip = 'Show the right image on the second monitor'
+            tip = 'Make this a Dual tab: show its right image in the second window'
         button.setToolTip(tip)
 
     def detach_right(self,holder):
@@ -1212,7 +1212,8 @@ class WsiTab(W.QWidget):
         """The top of the sidebar: the Compare, overlay and link switches, then zoom and Fit."""
         self.section('View')
         self.compare = ToggleSwitch('Compare (C)')
-        self.compare.setToolTip('Show a second WSI, or the same WSI at other thresholds, beside this one (C)')
+        self.compare.setToolTip('Make this a Compare tab: show a second WSI, or the same WSI at other '
+                                'thresholds, beside this one (C)')
         self.compare.toggled.connect(self.set_comparison)
         # Compare, with the second-monitor button at the right end of its row, lined up
         # with the fields and Fit below.
@@ -1961,6 +1962,8 @@ class WsiTab(W.QWidget):
         lines = [f'Left: {names[0]}',f'Right: {names[1]}'] if len(names) == 2 else [text]
         if comparing:
             lines.append('Comparing')
+            if self.right_detached:
+                lines.append('Dual: the right image is in the second window')
         titles = [title for title in self.pane_titles[:2 if comparing else 1] if title]
         if titles:
             lines.append(titles[0])

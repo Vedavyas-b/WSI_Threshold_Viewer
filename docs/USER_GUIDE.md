@@ -445,32 +445,39 @@ slide is independent: changing either tab does not change the other.
 ### Compare across two monitors
 
 With two monitors set to **Extend these displays** in Windows (Win+P, then
-**Extend**), a small monitors badge appears at the end of the **Compare** row.
-With Compare on, click it to turn on **Dual** for that tab: the left image stays in
-the main window and the right image (its header, title and view) moves to a second
-window that fills the other monitor. Dual is per tab: each tab's badge sends only
-that tab's right image, and other tabs keep both images side by side until their
-own badge is clicked. The badge turns teal while Dual is on for its tab; click it
-again to bring that right image back. The second window opens the first time a tab
-turns Dual on, never by itself, and closes when the last Dual tab turns it off. On a computer with one
-monitor, or with monitors set to mirror each other, the badge is not shown; it
-appears and disappears as monitors are connected, disconnected or switched.
+**Extend**), a small **Dual** badge appears at the end of the **Compare** row. A tab
+is one of three kinds, shown by the icon before its name:
+
+- **Single-image tab** (no icon): one image; the Dual badge is unusable.
+- **Compare tab** (two panels): Compare is on, both images side by side.
+- **Dual tab** (two monitors): Dual is on as well; the left image stays in the main
+  window and the right image (its header, title and view) is in a second window
+  that fills the other monitor.
+
+Click a Compare tab's badge to make it a Dual tab; the badge turns teal, and
+clicking it again brings that right image back. Dual is per tab: other tabs keep
+both images side by side until their own badge is clicked. The second window opens
+the first time a tab turns Dual on, never by itself, and closes when the last Dual
+tab turns it off. On a computer with one monitor, or with monitors set to mirror
+each other, the badge is not shown (its room is kept, so the sidebar does not
+move); it appears and disappears as monitors are connected, disconnected or
+switched.
 
 The second window is built like the main one, so both images get the same space:
 the same header (with **Menu** and **Help**), the Dual tabs where the tab bar would
-be (each the same as its main tab, with the two-monitors icon, but no copy or close
-button; clicking one picks that tab in both windows, and they keep the main
-window's order), and a sidebar in the main sidebar's order: Slide Collection; View (Compare, Show Overlay, Link Zoom and Pan,
-Zoom and Fit); Heatmap (the right image's thresholds, Same Thresholds for Both,
-Overlay Opacity and Build Heatmap); and Results. Each window's controls act on its
-own image: in the second window, Show Overlay, Zoom, Fit, **Overlay Opacity** and
-**Build Heatmap** act on the right image (Compare is shown there but turned off only
-in the main window), and in the main window Overlay Opacity
-and Build Heatmap act on the left one. Each Build Heatmap is available once its
-own image is ready, so entering the left thresholds does not enable the right one.
-Each window's **Results** shows its own image only, as without Compare. When the
-right image returns beside the left one, both share the main window's opacity
-again.
+be (each the same as its main tab, but without the copy and close buttons; clicking
+one, or Ctrl+Tab there, picks it in both windows, and they keep the main window's
+order), and a sidebar in the main sidebar's order: Slide Collection; View (Compare,
+Show Overlay, Link Zoom and Pan, Zoom and Fit); Heatmap (the right image's
+thresholds, Same Thresholds for Both, Overlay Opacity and Build Heatmap); and
+Results. Each window's controls act on its own image: in the second window, Show
+Overlay, Zoom, Fit, **Overlay Opacity** and **Build Heatmap** act on the right image
+(Compare is shown there but turned off only in the main window), and in the main
+window Overlay Opacity and Build Heatmap act on the left one. Each Build Heatmap is
+available once its own image is ready, so entering the left thresholds does not
+enable the right one. Each window's **Results** shows its own image only, as
+without Compare. When the right image returns beside the left one, both share the
+main window's opacity again.
 
 It is still one comparison: linking, thresholds, Results, PNGs and shared views
 work as before, and clicking either image selects it.

@@ -1072,7 +1072,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
                      'the second monitor' if second_screen(self) is not None else 'this screen (development build)')
         self.update_second_window_buttons()
         if newly_shown:
-            self.copy_notice.notify('Right image is showing in the companion window',duration_ms=3200)
+            self.copy_notice.notify('This is a Dual tab: its right image is in the second window',duration_ms=3200)
 
     def dual_off(self,tab):
         """Dual off for tab: its right image comes back beside the left one. The second
