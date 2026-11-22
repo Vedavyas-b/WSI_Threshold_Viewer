@@ -42,6 +42,8 @@ class SlideView(W.QGraphicsView):
     # A click without dragging chose a place to zoom to (zoom_point); the view did not move.
     place_chosen = C.Signal()
     activated = C.Signal()
+    # The card or its zoom state changed (the title row shows a short form of it).
+    notice_state_changed = C.Signal()
     # When the last touchpad step came (native_controls.touchpad_scroll).
     last_touchpad_scroll = float('-inf')
 
@@ -103,9 +105,17 @@ class SlideView(W.QGraphicsView):
         # A muted view keeps its card (the tab still decides which is due) but fades it
         # out, as under the second window's veil, whose card is the only one to read.
         self.notice_mute = 1.
+        self.notice_muted = False
         self.mute_fade = C.QVariantAnimation(self)
         self.mute_fade.setEasingCurve(C.QEasingCurve.OutCubic)
         self.mute_fade.valueChanged.connect(self.set_notice_mute)
+        # Zoomed in past Fit, the card and its shade fade out so the slide can be read
+        # (the title row then carries a short form of it); back at Fit they fade in.
+        self.notice_zoom = 1.
+        self.notice_hidden_by_zoom = False
+        self.zoom_fade = C.QVariantAnimation(self)
+        self.zoom_fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.zoom_fade.valueChanged.connect(self.set_notice_zoom)
         self.wsi_source = None
         self.tile_items = {}
         self.tile_requests = {}
@@ -346,6 +356,7 @@ class SlideView(W.QGraphicsView):
     def paintEvent(self,event):
         if self.frozen:
             return
+        self.follow_fit()   # also catches Fit set by the tab (linked views, shared views)
         super().paintEvent(event)
         if self.item.pixmap().isNull():
             painter = G.QPainter(self.viewport())
@@ -388,6 +399,7 @@ class SlideView(W.QGraphicsView):
             self.fading_notice = None
             self.animate_notice(1.,WorkspaceLoading.FADE_IN_MS)
         self.viewport().update()
+        self.notice_state_changed.emit()
 
     def animate_notice(self,target,duration):
         self.notice_fade.stop()
@@ -412,6 +424,9 @@ class SlideView(W.QGraphicsView):
     def mute_notice(self,muted):
         """Fade this view's card (and its shade) out, or back in, without changing it."""
         target = 0. if muted else 1.
+        if muted != self.notice_muted:
+            self.notice_muted = muted
+            self.notice_state_changed.emit()   # the title row's short form goes with it
         self.mute_fade.stop()
         if not self.isVisible():
             self.set_notice_mute(target)
@@ -425,8 +440,34 @@ class SlideView(W.QGraphicsView):
         self.notice_mute = float(value)
         self.viewport().update()
 
+    def zoomed_in(self):
+        """Whether the image is shown at a zoom of the user's own rather than Fit."""
+        return not self.auto_fit and not self.item.pixmap().isNull()
+
+    def follow_fit(self):
+        """Fade the card out when zoomed in past Fit, and back in at Fit."""
+        hidden = self.zoomed_in()
+        if hidden == self.notice_hidden_by_zoom:
+            return
+        self.notice_hidden_by_zoom = hidden
+        target = 0. if hidden else 1.
+        self.zoom_fade.stop()
+        if not self.isVisible():
+            self.set_notice_zoom(target)
+        else:
+            # A reversal mid-fade continues from the current value, so nothing jumps.
+            self.zoom_fade.setDuration(WorkspaceLoading.FADE_OUT_MS if hidden else WorkspaceLoading.FADE_IN_MS)
+            self.zoom_fade.setStartValue(self.notice_zoom)
+            self.zoom_fade.setEndValue(target)
+            self.zoom_fade.start()
+        self.notice_state_changed.emit()
+
+    def set_notice_zoom(self,value):
+        self.notice_zoom = float(value)
+        self.viewport().update()
+
     def paint_notice(self,title,text,alpha=1.):
-        alpha *= self.notice_mute
+        alpha *= self.notice_mute*self.notice_zoom
         if alpha <= 0:
             return
         painter = G.QPainter(self.viewport())
@@ -651,6 +692,7 @@ class SlideView(W.QGraphicsView):
     def fit(self):
         self.zoom_point = None
         self.auto_fit = True
+        self.follow_fit()
         self.fit_to_viewport()
         # Refit after pending layout and scrollbar changes have settled.
         self.fit_timer.start(0)
@@ -663,6 +705,7 @@ class SlideView(W.QGraphicsView):
             self.fit()
             return
         self.auto_fit = False
+        self.follow_fit()
         self.fit_timer.stop()
         center = self.zoom_point if self.zoom_point is not None else self.mapToScene(self.viewport().rect().center())
         self.scale(percentage/(self.transform().m11()*100),percentage/(self.transform().m11()*100))
@@ -714,6 +757,7 @@ class SlideView(W.QGraphicsView):
             return
         if .001 < self.transform().m11()*factor < 100:
             self.auto_fit = False
+            self.follow_fit()
             self.fit_timer.stop()
             self.scale(factor,factor)
             if not self.item.pixmap().isNull():

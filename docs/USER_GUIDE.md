@@ -284,6 +284,15 @@ examples move inside its range when those values are outside it (for normalized
 distances of about 1 to 2, something like `e.g. 1.24`). Until both are entered, a **No
 Thresholds Entered** card over the slide explains the next step.
 
+When you zoom in past Fit, the card fades out so the slide can be read, and a
+short form of it (for example **⚠ No thresholds entered**) fades in at the right
+end of that image's title row. Hover over it for the full sentence, or click it
+to go to the Lower Threshold (the sidebar opens first if it is closed). Back at
+Fit, the card fades in again. Clicking a place in the image does not change this;
+only the zoom does. The same goes for the other cards over an image (**Invalid
+Thresholds**, **Updating Heatmap** and, in Compare, **Inputs Missing**), and for
+each side on its own in Compare and in the second window.
+
 1. Type a value and press Enter. Enter moves to the other threshold while it is
    empty.
 2. Once both are filled, Enter builds the heatmap and returns focus to the
@@ -362,6 +371,13 @@ the same title on both sides. **Use the Same WSI as Left** opens the right side
 with a blank title, which you can name separately. New tabs use the shared title.
 Enter or Esc returns to the image and keeps
 the title. The row has its own space, so it never covers the slide.
+
+A title longer than its row scrolls sideways: with the pointer over it, use the
+mouse wheel, Shift+wheel or a sideways touchpad swipe. A cut-off edge fades
+softly, and hovering shows the whole title. Typing or pasting past 100
+characters shows a short message, **Titles can be up to 100 characters**, and
+the extra characters are not added. While you type in the title, a short card
+form on its right steps aside.
 
 The title names images in **Results**, tab tooltips, saved PNGs, the settings CSV
 (`title`) and shared views. An imported view keeps its saved title only in that
