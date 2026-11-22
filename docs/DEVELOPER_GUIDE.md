@@ -12,9 +12,9 @@ py -3 -m venv .venv
 ```
 
 `requirements.txt` also covers direct SVS/NDPI viewing (OpenSlide:
-`openslide-python`, `openslide-bin`). This release requires supplied masks;
+`openslide-python`, `openslide-bin`). Every slide uses a supplied mask, and
 SciPy and scikit-image are not runtime requirements. The build preflight imports
-the app and dependencies while blocking generation modules. The spec retains
+the app and dependencies while blocking SciPy and scikit-image. The spec retains
 OpenSlide native binaries and dependency metadata/licence files; frozen bundle
 and installer smoke tests are still required before release.
 
@@ -67,9 +67,6 @@ write `wsi_viewer-dev.log` and also print the log lines in the launcher window.
 | [wsi_data.py](../src/wsi_data.py) | Image reading, WSI name matching, CSV checks (no Qt) |
 | [wsi_source.py](../src/wsi_source.py) | OpenSlide analysis-level selection and source identity for SVS/NDPI (no Qt) |
 | [wsi_tiles.py](../src/wsi_tiles.py) | Background detail-tile reads, shared slide handles and the bounded tile cache |
-| [wsi_loading.py](../src/wsi_loading.py) | WSI and library loading transactions: read, mask, CSV reconstruction (no Qt) |
-| [tissue_masks.py](../src/tissue_masks.py) | Automatic tissue-mask algorithm, immutable results and provenance (no Qt) |
-| [mask_session.py](../src/mask_session.py) | Session mask leases and the idle mask cache (no Qt) |
 | [slide_library.py](../src/slide_library.py) | WSI path-list parsing, CSV filename index and search ranking (no Qt) |
 | [library_controller.py](../src/library_controller.py) | Window-wide library state and background indexing |
 | [library_controls.py](../src/library_controls.py) | Slide Library sidebar controls and coverage status |
@@ -95,8 +92,8 @@ name. Modules marked "no Qt" never import Qt widgets and can be tested without a
 window.
 
 Image loading, reconstruction and recolouring run in background workers. Each
-window also has a single-worker analysis pool for WSI loading, mask generation
-and library reconstruction, separate from the two-worker detail-tile pool. Each
+window also has a single-worker analysis pool for WSI loading and library
+reconstruction, separate from the two-worker detail-tile pool. Each
 tab caches the rendered heatmap of each side together with the thresholds it was
 made with; unchanged thresholds reuse it without starting a worker, and
 **All Tabs as CSV** reports those recorded thresholds.
@@ -126,7 +123,7 @@ do, and their exception and traceback go to the log only.
 
 ## Shared views
 
-A `.wsiview` file is indented UTF-8 JSON (schema 1 for manual masks, schema 2 for generated-mask assets). The writer and the
+A `.wsiview` file is indented UTF-8 JSON (schema 1 for mask files; schema 2, from older versions, also carries mask assets). The writer and the
 checks live in [view_file.py](../src/view_file.py); the window gathers the tab's
 state with `WsiTab.view_state()` and adds the file entries in the background.
 
@@ -139,7 +136,7 @@ state with `WsiTab.view_state()` and adds the file entries in the background.
 | `analysis` | Patch size, stride, magnifications and anomaly cutoff; must match the app's |
 | `display` | `opacity` (0 to 1), `show_overlay` |
 | `comparison` | `link_zoom_and_pan`, `same_thresholds` (Compare only) |
-| `panes` | One per image: `side`, `files`, `thresholds`, `view` (`fit`, `zoom_percent`, `center` as image fractions), `results` (`anomaly_percent`, `anomaly_score` from 1.5.1, `nonoverlapping_patches`), optional `show_overlay`, optional `title` (from 1.5.1; a label, not compared as an edit) and, for generated masks, `mask_provenance` |
+| `panes` | One per image: `side`, `files`, `thresholds`, `view` (`fit`, `zoom_percent`, `center` as image fractions), `results` (`anomaly_percent`, `anomaly_score` from 1.5.1, `nonoverlapping_patches`), optional `show_overlay`, optional `title` (from 1.5.1; a label, not compared as an edit) and, for schema-2 mask assets, `mask_provenance` |
 
 Each of `base`, `mask` and `mapping_csv` in `files` records `share`
 (`\\server\share`), `path` (inside the share, `/`-separated), `as_saved`, `size`
@@ -155,15 +152,17 @@ values outside their ranges; unknown extra fields are allowed. Writing goes to a
 `.partial` file that is then renamed. Schema 1 falls back to a direct write where
 the share refuses the rename; schema 2 must be published atomically.
 
-**Schema 2 (generated masks).** Export creates a new
+**Schema 2 (mask assets).** Older versions saved some masks inside the view
+rather than as a file on the share. Such a view still opens, and exporting it
+again creates a new
 `<view>.wsiview.assets.<id>` directory beside the view and writes each distinct
-generated mask there as `<pixel hash>.mask.png`, reading it back to verify the
+saved mask there as `<pixel hash>.mask.png`, reading it back to verify the
 pixels before the view JSON is published. The pane's `files.mask` entry adds a
 `relative` path, which must be a plain forward-slash path inside that directory.
 `mask_provenance` records `origin` (`generated`), `profile`, `analysis_size`,
 dependency versions and a SHA-256 `pixel_hash`. Import verifies the dimensions
-and hash before building; a missing or changed asset is never regenerated
-automatically. A failed export removes only the files it created.
+and hash before building; a missing or changed asset must be located again.
+A failed export removes only the files it created.
 
 Opening a view reads and locates it in the background, shows a summary, then
 reuses the current idle tab when neither side has inputs, or creates a new tab:
@@ -254,11 +253,9 @@ source, mask and CSV. New search loads start with empty thresholds.
 `supplied_loading.py` validates all three files, preserves binary supplied mask
 pixels, reconstructs with existing QC rules and checks file freshness before
 transactional publication. `load_manual_base` supports source-first selection
-without mask creation. Cancellation is cooperative between native operations.
-`mask_pixels.py` verifies legacy saved mask assets without importing generation
-modules. No release loading route uses mask_session, tissue_masks or wsi_loading;
-the frozen spec excludes those modules and SciPy/scikit-image. Historical source
-files remain for development history, not as release runtime dependencies.
+without a mask. Cancellation is cooperative between native operations.
+`mask_pixels.py` verifies the mask assets of older schema-2 views. The frozen
+spec excludes SciPy and scikit-image.
 
 ## Compare pane cards and loading card
 

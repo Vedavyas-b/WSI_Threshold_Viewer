@@ -4,10 +4,10 @@ import importlib.abc
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-FORBIDDEN = frozenset(('scipy','skimage','tissue_masks','mask_session','wsi_loading'))
+FORBIDDEN = frozenset(('scipy','skimage'))
 
 
-class RejectGenerationImports(importlib.abc.MetaPathFinder):
+class RejectScientificImports(importlib.abc.MetaPathFinder):
     def find_spec(self,fullname,path=None,target=None):
         if fullname.partition('.')[0] in FORBIDDEN:
             raise ModuleNotFoundError(f'Supplied-mask release must not import {fullname}')
@@ -16,7 +16,7 @@ class RejectGenerationImports(importlib.abc.MetaPathFinder):
 
 def main():
     sys.path[:0] = [str(ROOT),str(ROOT/'src')]
-    guard = RejectGenerationImports()
+    guard = RejectScientificImports()
     sys.meta_path.insert(0,guard)
     try:
         import numpy as np
@@ -33,11 +33,11 @@ def main():
         verify_generated_mask(pixels,dict(analysis_size=(2,2),pixel_hash=digest))
         unexpected = sorted({name.partition('.')[0] for name in sys.modules}&FORBIDDEN)
         if unexpected:
-            raise RuntimeError('Generation modules loaded: '+', '.join(unexpected))
+            raise RuntimeError('Scientific packages loaded: '+', '.join(unexpected))
         print('PASS: supplied-mask release imports and saved-mask verification')
         print('App:',app.APP_VERSION,'OpenSlide native:',openslide.__library_version__)
         print('NumPy:',np.__version__,'OpenCV:',cv2.__version__,'Pillow:',Image.__version__,'PySide6:',PySide6.__version__)
-        print('No GUI, WSI reads, mask generation or output files. Installer build not tested.')
+        print('No GUI, WSI reads or output files. Installer build not tested.')
         return 0
     except Exception as exc:
         print(f'FAIL: {type(exc).__name__}: {exc}',file=sys.stderr)

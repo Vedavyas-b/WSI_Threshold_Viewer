@@ -190,7 +190,7 @@ shared views, the log folder or the saved name.
 
 The direct build script checks Inno Setup, output-folder access and PyInstaller
 before the long build. After PyInstaller it verifies the bundle's required
-collection/supplied-mask modules, rejects generation modules, checks native
+collection/supplied-mask modules, rejects SciPy and scikit-image, checks native
 OpenSlide DLLs and packaged licence files, and compares the EXE string version
 with the candidate app version. A failing bundle stops before Inno compilation.
 After setup compilation, it verifies the installer name/header and writes a

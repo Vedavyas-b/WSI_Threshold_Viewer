@@ -5,4 +5,3 @@ opencv-python==5.0.0.93
 # Direct SVS/NDPI viewing (OpenSlide), bundled into the installer.
 openslide-python==1.4.7
 openslide-bin==4.0.1.2
-# This release uses supplied masks; automatic generation packages are not required.

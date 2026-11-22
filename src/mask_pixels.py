@@ -1,4 +1,4 @@
-"""Binary mask asset verification; no generation or optional scientific packages."""
+"""Binary mask asset verification for older shared views."""
 from concurrent.futures import CancelledError
 import hashlib
 import struct
@@ -18,7 +18,7 @@ def pixel_summary(pixels,cancel=None):
             raise CancelledError('Mask verification cancelled.')
         block = pixels[top:top+128]
         if np.any((block!=0)&(block!=255)):
-            raise ValueError('Generated mask must contain only 0 and 255.')
+            raise ValueError('Saved mask must contain only 0 and 255.')
         foreground += int(np.count_nonzero(block))
         digest.update(block.tobytes(order='C'))
     return digest.hexdigest(),foreground

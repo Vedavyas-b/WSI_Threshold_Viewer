@@ -73,8 +73,6 @@ shows **No WSI Tabs Open** with how to open one.
   and sidebar state. You can replace any input or change settings in the copy
   without affecting the original. The copy uses the same WSI name with no
   duplicate suffix or imported/modified badge; no input files are copied on disk.
-  Duplicates share an automatically generated mask in memory rather than
-  generating it again.
 - A teal arrow into a tray marks a view opened from a shared file; see
   [Share a view](#share-a-view).
 
@@ -166,12 +164,13 @@ New search loads start with empty LT/UT; enter both to generate the heatmap.
 
 ## Supplied tissue masks
 
-Every slide needs a user-supplied tissue mask. Opening a WSI manually before its
-mask is allowed, but it remains incomplete until its mask and CSV are supplied.
-There is no automatic generation, organ-specific segmentation or reference-mask
-comparison in this release. Older schema-2 shared views can still open their
-exact stored mask assets after pixel-hash verification; missing assets require
-Locate/Cancel and are never regenerated.
+Every slide needs a tissue mask that you supply; the app never creates one.
+You can open a WSI or base image on its own with Manual Inputs: it shows, and
+you can zoom, pan and Fit it straight away. The heatmap needs its mask and CSV
+as well. Views shared by older versions of the app may carry their own mask
+in an assets folder beside the `.wsiview`; they still open after the mask's
+pixels are checked, and a missing or changed mask asks you to **Locate…** it or
+**Cancel**.
 
 ### WSI requirements
 
@@ -187,7 +186,7 @@ analysis images and reconstruction arrays need memory beyond tile caches.
 
 ## Loading progress
 
-Slide reading, mask generation and mapping reconstruction show a centred card
+Slide reading and mapping reconstruction show a centred card
 over a softly faded workspace, with the current stage, elapsed time and a
 percentage of completed steps. A single native image read cannot report progress
 of its own, so the bar holds until it finishes. In Compare, a load into one side
@@ -582,13 +581,12 @@ thresholds, opacity, overlay, Compare options, zoom and position, and its result
 It does not contain the WSI, images or the CSV; whoever opens it needs access to
 the same files on the network share.
 
-**Generated masks.** A view whose mask was generated automatically also gets a
-`<view>.wsiview.assets.<id>` folder beside it, holding the exact masks (both, in
-Compare, when they differ). **Share the `.wsiview` and its assets folder
-together** and keep them side by side. On opening, the app checks each mask's
-dimensions and pixels; a missing or changed mask offers **Locate…** or **Cancel**
-and is never generated again silently. Views with supplied masks refer to the
-mask file on the share like any other input.
+**Masks.** A view refers to its mask file on the share like any other input.
+Views shared by older versions may instead have a `<view>.wsiview.assets.<id>`
+folder beside them holding the mask itself; keep that folder next to its
+`.wsiview` when you copy or share it. On opening, the app checks each such
+mask's dimensions and pixels; a missing or changed mask offers **Locate…** or
+**Cancel**.
 
 **Export.** Choose **Menu ▾ → Export → This View…** (Ctrl+E). The tab needs all its
 inputs, a built distance map and valid thresholds (in Compare, on both sides);

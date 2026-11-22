@@ -1,4 +1,4 @@
-"""Transactional release loading using supplied masks; no generation dependencies."""
+"""Transactional release loading using supplied masks."""
 from concurrent.futures import CancelledError
 from dataclasses import dataclass
 import os
@@ -22,7 +22,7 @@ class SuppliedStudy:
 
 
 def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,fraction=None):
-    """Read/validate all inputs before publication. Never generate or resize masks.
+    """Read/validate all inputs before publication. Masks are never resized.
 
     Native reads finish before cancellation is observed. Fractions count actual
     completed work; a native read has no artificial intermediate progress.
@@ -87,8 +87,6 @@ def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,f
 @dataclass
 class SuppliedBase:
     base: object
-    lease: object = None
-    mask_generated: bool = False
 
     def close(self):
         self.base = None

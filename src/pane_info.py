@@ -24,14 +24,12 @@ def file_label(path,parts=1):
     return '/'.join(PurePath(str(path).replace('\\','/')).parts[-parts:]) if path else ''
 
 
-def inputs_line(paths,generated_mask=False):
+def inputs_line(paths):
     """The mapping CSV and the mask by their file names, for the saved PNG."""
     parts = []
     if paths.get('csv'):
         parts.append(f'CSV: {file_label(paths["csv"])}')
-    if generated_mask:
-        parts.append('Mask: generated')
-    elif paths.get('mask'):
+    if paths.get('mask'):
         parts.append(f'Mask: {file_label(paths["mask"])}')
     return '  ·  '.join(parts)
 
