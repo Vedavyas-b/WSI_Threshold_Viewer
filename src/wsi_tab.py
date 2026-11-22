@@ -309,6 +309,7 @@ class WsiTab(W.QWidget):
             # The title, WSI and inputs: a row of its own above the image.
             bar = PaneInfoBar(view)
             bar.title_edited.connect(lambda text,p=pane:self.set_pane_title(p,text))
+            bar.notice_clicked.connect(lambda p=pane:self.go_to_thresholds(p))
             column.addWidget(bar)
             self.info_bars.append(bar)
             # In Compare, a side shows its load buttons until it has an image.
@@ -991,6 +992,26 @@ class WsiTab(W.QWidget):
     def pane_label(self,pane):
         """How an image is named where both sides are: its title, or Left / Right."""
         return self.pane_titles[pane] or PANE_NAMES[pane].capitalize()
+
+    def go_to_thresholds(self,pane):
+        """From the title row's short card: put the cursor in that image's Lower
+        Threshold, opening the sidebar that holds it (this window's, or the second
+        window's for a Dual tab's right image) first when it is closed."""
+        field = self.threshold_fields(pane)[0]
+        if not field.isEnabled():
+            return
+        drawer = field.parentWidget()
+        while drawer is not None and not isinstance(drawer,SidebarDrawer):
+            drawer = drawer.parentWidget()
+        if drawer is not None and not drawer.expanded:
+            drawer.toggle()
+            def focus():
+                drawer.transition_finished.disconnect(focus)
+                if field.isVisible() and field.isEnabled():
+                    field.setFocus(C.Qt.OtherFocusReason)
+            drawer.transition_finished.connect(focus)
+            return
+        field.setFocus(C.Qt.OtherFocusReason)
 
     def update_info_bars(self):
         """Each shown image's row, with its title."""

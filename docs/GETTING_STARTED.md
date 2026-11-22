@@ -187,7 +187,9 @@ For calculation details, see [Results](USER_GUIDE.md#results).
 | Give the image more room     | Close the sidebar with its arrow or **Ctrl+B** |
 
 You can zoom and pan as soon as the image shows, even before the mask, the CSV
-or the thresholds are in. Zoom percentage refers to
+or the thresholds are in. A card over the image, such as **No Thresholds
+Entered**, fades out while you are zoomed in and shows in short at the right of
+the title row instead; press **Fit (F)** to see it in full again. Zoom percentage refers to
 the base image's pixel scale, not microscope magnification. Opacity changes how
 strongly the colours cover the image; it does not change the anomaly results.
 

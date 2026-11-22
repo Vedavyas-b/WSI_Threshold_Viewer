@@ -9,10 +9,21 @@ from pathlib import PurePath
 import time
 
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from icons import WARNING_COLOR, ring_pixmap
 from native_controls import leave_field
+from workspace_loading import WorkspaceLoading
 
 TITLE_LENGTH = 100
 TITLE_LIMIT_MESSAGE = f'Titles can be up to {TITLE_LENGTH} characters'
+
+# The short form of an image's card, shown in its title row while the image is
+# zoomed in (the card itself fades out then): (text, whether it is a warning).
+NOTICE_TAGS = {
+    'No Thresholds Entered':('No thresholds entered',True),
+    'Invalid Thresholds':('Upper below lower',True),
+    'Updating Heatmap':('Updating heatmap…',False),
+    'Inputs Missing':('Inputs missing',True),
+}
 
 
 def clean_title(text):
@@ -167,11 +178,148 @@ class TitleField(W.QLineEdit):
         painter.end()
 
 
+class NoticeFade(W.QWidget):
+    """The tag's left edge: transparent to white, so a long title dims out beneath
+    the tag. It lets clicks through to the title."""
+    def __init__(self,tag):
+        super().__init__(tag.parentWidget())
+        self.tag = tag
+        self.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def paintEvent(self,event):
+        if self.tag.alpha <= 0:
+            return
+        painter = G.QPainter(self)
+        painter.setOpacity(self.tag.alpha)
+        clear = G.QColor(self.tag.background)
+        clear.setAlpha(0)
+        gradient = G.QLinearGradient(0,0,self.width(),0)
+        gradient.setColorAt(0.,clear)
+        gradient.setColorAt(1.,self.tag.background)
+        painter.fillRect(self.rect(),gradient)
+        painter.end()
+
+
+class NoticeTag(W.QWidget):
+    """The short form of the image's card, over the right end of its title row on a
+    white background, with a fade (NoticeFade) to its left. A click on it goes to
+    the thresholds; hovering shows the card's full sentence."""
+    clicked = C.Signal()
+    FADE = 36
+    PADDING = 8
+    ICON = 14
+    GAP = 6
+
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.text = ''
+        self.warning = True
+        self.compact = False
+        self.background = G.QColor('#ffffff')
+        self.alpha = 0.
+        self.edge = NoticeFade(self)
+        self.fade = C.QVariantAnimation(self)
+        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.valueChanged.connect(self.set_alpha)
+        self.fade.finished.connect(self.finish_fade)
+        self.setCursor(C.Qt.PointingHandCursor)
+        self.hide()
+
+    def set_notice(self,text,warning,detail):
+        self.text,self.warning = text,warning
+        self.setToolTip(detail)
+        self.setAccessibleName(detail)
+        self.update()
+
+    def label_font(self):
+        font = G.QFont(self.font())
+        font.setPixelSize(13)
+        font.setWeight(G.QFont.DemiBold)
+        return font
+
+    def content_width(self,compact=False):
+        icon = (self.ICON+(0 if compact else self.GAP)) if self.warning else 0
+        words = 0 if compact else G.QFontMetrics(self.label_font()).horizontalAdvance(self.text)
+        return self.PADDING*2+icon+words
+
+    def place(self,area):
+        """Lie over the right end of area (the title field). When the full words
+        would leave the title too little room, a warning shortens to its icon."""
+        self.compact = self.warning and self.content_width()+self.FADE > area.width()*.6
+        width = min(max(0,area.width()-self.FADE),self.content_width(self.compact))
+        self.setGeometry(area.right()+1-width,area.top(),width,area.height())
+        self.edge.setGeometry(self.x()-self.FADE,area.top(),self.FADE,area.height())
+        self.update()
+        self.edge.update()
+
+    def show_tag(self,shown):
+        target = 1. if shown else 0.
+        if shown:
+            for widget in (self.edge,self):
+                widget.show()
+                widget.raise_()
+        self.fade.stop()
+        if not self.parentWidget().isVisible():
+            self.set_alpha(target)
+            self.finish_fade()
+            return
+        self.fade.setDuration(WorkspaceLoading.FADE_IN_MS if shown else WorkspaceLoading.FADE_OUT_MS)
+        self.fade.setStartValue(self.alpha)
+        self.fade.setEndValue(target)
+        self.fade.start()
+
+    def set_alpha(self,value):
+        self.alpha = float(value)
+        self.update()
+        self.edge.update()
+
+    def finish_fade(self):
+        if self.alpha <= 0:
+            self.hide()
+            self.edge.hide()
+
+    def set_background(self,color):
+        if color != self.background:
+            self.background = G.QColor(color)
+            self.update()
+            self.edge.update()
+
+    def mousePressEvent(self,event):
+        event.accept()
+
+    def mouseReleaseEvent(self,event):
+        if (event.button() == C.Qt.LeftButton and self.alpha > .5
+                and self.rect().contains(event.position().toPoint())):
+            self.clicked.emit()
+        event.accept()
+
+    def paintEvent(self,event):
+        if self.alpha <= 0:
+            return
+        painter = G.QPainter(self)
+        painter.setOpacity(self.alpha)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.fillRect(self.rect(),self.background)
+        x = self.PADDING
+        if self.warning:
+            pixmap = ring_pixmap('alert',self.ICON,screen=self.screen())
+            painter.drawPixmap(x,(self.height()-self.ICON)//2,self.ICON,self.ICON,pixmap)
+            x += self.ICON+self.GAP
+        if not self.compact:
+            painter.setFont(self.label_font())
+            painter.setPen(G.QColor(WARNING_COLOR if self.warning else '#475467'))
+            painter.drawText(C.QRect(x,0,self.width()-x,self.height()),
+                             C.Qt.AlignVCenter|C.Qt.AlignLeft,self.text)
+        painter.end()
+
+
 class PaneInfoBar(W.QFrame):
     """The row over an image: just its title field. The WSI, thresholds and inputs
     are shown elsewhere (the tab, the header chips in Compare, the sidebar); saved
     PNGs list them under the title."""
     title_edited = C.Signal(str)
+    notice_clicked = C.Signal()   # the title row's short card: go to the thresholds
 
     def __init__(self,view):
         super().__init__()
@@ -191,7 +339,44 @@ class PaneInfoBar(W.QFrame):
         self.title.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Fixed)
         self.title.textChanged.connect(lambda text:self.title_edited.emit(clean_title(text)))
         layout.addWidget(self.title)
+        self.tag = NoticeTag(self)
+        self.tag.clicked.connect(self.notice_clicked)
+        self.title.installEventFilter(self)
+        view.notice_state_changed.connect(self.update_tag)
         self.hide()
+
+    def update_tag(self):
+        """While the image is zoomed in past Fit, its card (faded out over the image)
+        shows here in short. It steps aside while the title is being typed, and while
+        the card is muted (under the second window's veil on a tab without Dual)."""
+        notice = self.view.notice
+        tag = NOTICE_TAGS.get(notice[0]) if notice else None
+        if notice and tag is None:
+            tag = (notice[0][:1]+notice[0][1:].lower(),True)
+        if tag is not None:
+            self.tag.set_notice(tag[0],tag[1],notice[1])
+            self.place_tag()
+        self.tag.show_tag(tag is not None and self.view.notice_hidden_by_zoom
+                          and not self.view.notice_muted
+                          and self.available and not self.title.hasFocus())
+
+    def place_tag(self):
+        self.tag.place(self.title.geometry())
+        hovered = self.title.underMouse() and not self.title.hasFocus()
+        self.tag.set_background(TitleField.HOVER if hovered else G.QColor('#ffffff'))
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.place_tag()
+
+    def eventFilter(self,watched,event):
+        if watched is self.title:
+            kind = event.type()
+            if kind in (C.QEvent.FocusIn,C.QEvent.FocusOut):
+                self.update_tag()
+            elif kind in (C.QEvent.Enter,C.QEvent.Leave,C.QEvent.Resize,C.QEvent.Move):
+                self.place_tag()
+        return super().eventFilter(watched,event)
 
     def set_title(self,title):
         """Show title, unless it is being typed."""
@@ -205,6 +390,7 @@ class PaneInfoBar(W.QFrame):
         if available != self.available:
             self.available = available
             self.setVisible(available)
+            self.update_tag()
 
     def shown(self):
         return self.available
