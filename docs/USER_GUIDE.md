@@ -363,6 +363,12 @@ with a blank title, which you can name separately. New tabs use the shared title
 Enter or Esc returns to the image and keeps
 the title. The row has its own space, so it never covers the slide.
 
+A title longer than its row scrolls sideways: with the pointer over it, use the
+mouse wheel, Shift+wheel or a sideways touchpad swipe. A cut-off edge fades
+softly, and hovering shows the whole title. Typing or pasting past 100
+characters shows a short message, **Titles can be up to 100 characters**, and
+the extra characters are not added.
+
 The title names images in **Results**, tab tooltips, saved PNGs, the settings CSV
 (`title`) and shared views. An imported view keeps its saved title only in that
 tab. Editing its title also stays in that tab and does not mark the view modified.
