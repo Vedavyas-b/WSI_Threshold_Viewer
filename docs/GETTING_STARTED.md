@@ -51,11 +51,10 @@ use the app's fixed analysis settings: patch size **224**, stride **112**,
 analysis magnification **40×**, and mask magnification **2.5×**.
 See [Fixed values](USER_GUIDE.md#fixed-values).
 
-To follow the screenshots exactly, use the included
-[demonstration files](images/getting-started/demo/Synthetic_Demo/slides/README.txt):
+The screenshots use two demonstration slides arranged like this:
 
 ```text
-images/getting-started/demo/Synthetic_Demo/slides/
+Synthetic_Demo/slides/
 ├── images/     DEMO_A.png       DEMO_B.png
 ├── masks/      DEMO_A_mask.png  DEMO_B_mask.png
 └── mapping/    DEMO_A.csv       DEMO_B.csv
@@ -447,6 +446,4 @@ click **Reload Collection**. The complete demo collection is unchanged.
 For other failures, open **Help → About → Open Log Folder** and inspect the app
 log. See [Messages](USER_GUIDE.md#messages) and [Log file](USER_GUIDE.md#log-file).
 
-The [complete screenshot walkthrough](images/getting-started/screenshots.md)
-includes intermediate collection steps, successful manual loading, and the
-built-in keyboard reference, with an action and expected result for every image.
+For more detail on any feature, see the [User Guide](USER_GUIDE.md).
