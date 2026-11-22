@@ -123,7 +123,6 @@ class Slide:
         self.distance = self.blur = self.distances = self.labels = None
         self.skipped = self.nonoverlapping_patches = 0
         self.input_revision = 0
-        self.mask_lease = None
         self.mask_provenance = None
         # Opened from the collection: which files it named then (CollectionSnapshot.stamp),
         # and the contents hashes of its mask and CSV ({'mask': hash, 'csv': hash}).
@@ -142,13 +141,8 @@ class Slide:
 
     def input_path(self,key):
         if key == 'mask' and self.mask_provenance is not None:
-            return 'Generated mask' + (' — review accepted' if self.mask_provenance.get('review_accepted') else '')
+            return 'Mask saved with the shared view'
         return self.paths.get(key)
-
-    def release_mask(self):
-        if self.mask_lease is not None:
-            self.mask_lease.close()
-            self.mask_lease = None
 
     def mask_identity(self):
         if self.mask_provenance is not None:
@@ -170,7 +164,6 @@ class Slide:
         copy.paths = dict(self.paths)
         copy.base,copy.mask = self.base,self.mask
         copy.mask_provenance = deepcopy(self.mask_provenance)
-        copy.mask_lease = self.mask_lease.clone() if self.mask_lease is not None else None
         copy.collection_stamp = self.collection_stamp
         copy.collection_digests = dict(self.collection_digests)
         copy.mapping_folder = self.mapping_folder
@@ -636,7 +629,6 @@ class WsiTab(W.QWidget):
         if pane:
             self.set_right(slide)
         else:
-            self.slides[0].release_mask()
             self.slides[0] = slide
             self.view.display(slide.base,True,source_view.item.pixmap())
         self.same_thresholds.setChecked(False)
@@ -846,12 +838,9 @@ class WsiTab(W.QWidget):
     # ----- controls
 
     def update_zoom_availability(self):
-        """Only a pane with an image and a committed valid threshold pair can zoom."""
+        """Any shown image can zoom, with or without its mask, CSV or thresholds."""
         for pane,view in enumerate((self.view,self.view_b)):
-            lower,upper = (field.value() for field in self.threshold_fields(pane))
-            view.zoom_enabled = (self.pane_has_image(pane) and (pane == 0 or self.comparing())
-                                 and lower is not None and upper is not None
-                                 and np.isfinite(lower) and np.isfinite(upper) and upper >= lower)
+            view.zoom_enabled = self.pane_has_image(pane) and (pane == 0 or self.comparing())
             if not view.zoom_enabled:
                 view.zoom_press_position = None
         self.zoom_field.setEnabled(self.active_view.zoom_enabled)
@@ -1467,8 +1456,6 @@ class WsiTab(W.QWidget):
         """Put slide on the right: None (empty), the left Slide (same WSI) or its own Slide."""
         previous = self.slides[1]
         self.slides[1] = slide
-        if previous is not None and previous not in self.slides:
-            previous.release_mask()
         self.overlay_b = None
         self.cache_key_b = None
         self.view_b.clear_overlay()
@@ -1555,10 +1542,7 @@ class WsiTab(W.QWidget):
             self.lower_b.setValue(self.lower.value())
             self.upper_b.setValue(self.upper.value())
             self.same_thresholds.setChecked(False)
-        previous = self.slides[0]
         self.slides[0] = Slide()
-        if previous is not self.slides[1]:
-            previous.release_mask()
         self.composite = None
         self.overlay_composite = None
         self.cache_key_a = None
@@ -2281,7 +2265,6 @@ class WsiTab(W.QWidget):
     def study_loaded(self,images):
         self.finish_processing()
         self.busy = False
-        self.slides[0].release_mask()
         self.slides[0].mask_provenance = None
         self.base,self.mask = images
         self.paths = self.pending_study
@@ -2363,7 +2346,7 @@ class WsiTab(W.QWidget):
         self.busy = False
         self.apply_input(*self.pending_input,array)
 
-    def apply_input(self,pane,key,path,stale,array=None,mask_lease=None,review_accepted=False):
+    def apply_input(self,pane,key,path,stale,array=None):
         self.pane_library_request = None
         self.library_request = None
         self.library_pending_key = None
@@ -2371,8 +2354,7 @@ class WsiTab(W.QWidget):
         self.retry_load_button.hide()
         self.drop_import_mark()
         slide = self.own_slide(pane)
-        if key == 'mask' or 'mask' in stale or mask_lease is not None:
-            slide.release_mask()
+        if key == 'mask' or 'mask' in stale:
             slide.mask_provenance = None
         side = f' for the {PANE_NAMES[pane]} image' if pane else ''
         if array is not None:
@@ -2388,16 +2370,6 @@ class WsiTab(W.QWidget):
             if k == 'mask':
                 slide.mask = None
         slide.paths[key] = path
-        if mask_lease is not None:
-            slide.paths.pop('mask',None)
-            slide.mask_lease = mask_lease
-            slide.mask = mask_lease.result.pixels
-            slide.mask_provenance = mask_lease.result.provenance()
-            if review_accepted:
-                slide.mask_provenance['review_accepted'] = True
-            LOAD_LOG.info('Generated tissue mask ready: %.2f%% coverage; %s; %s',
-                          mask_lease.result.coverage*100,mask_lease.result.key.profile,
-                          mask_lease.result.pixel_hash)
         self.invalidate(slide)
         if key == 'base':
             if pane == 0:
@@ -2496,8 +2468,6 @@ class WsiTab(W.QWidget):
             self.adopt_collection_files(candidate,stamp,digests)
             candidate.mapping_folder = mapping_folder
             self.slides[pane] = candidate
-            if original is not None and original not in self.slides:
-                original.release_mask()
             self.drop_import_mark()
             self.invalidate(candidate)
             (candidate.distance,candidate.blur,candidate.distances,candidate.labels,
@@ -2578,7 +2548,6 @@ class WsiTab(W.QWidget):
             # Thresholds carry over to the next slide of the same mapping run, but not
             # to one from another Mapping Folder (raw and normalized distances differ).
             other_run = original.distances is not None and original.mapping_folder != mapping_folder
-            original.release_mask()
             self.slides[0] = candidate
             self.invalidate(candidate)
             (candidate.distance,candidate.blur,candidate.distances,candidate.labels,
@@ -2713,7 +2682,6 @@ class WsiTab(W.QWidget):
                 return
             for (slide,record,stamp,changes),mask,hashes in zip(updates,masks,digests):
                 if mask is not None:
-                    slide.release_mask()
                     slide.mask_provenance = None
                     slide.mask = mask
                 slide.paths.update(changes)
@@ -2770,7 +2738,6 @@ class WsiTab(W.QWidget):
                 return
             self.retry_wsi_request = None
             self.apply_input(pane,'base',path,stale,result.base)
-            result.lease = None  # ownership transferred to Slide
         self.run(read,loaded,'Queued: loading slide image',LOAD_LOG,
                  progress=True,stages=True,pool=self.window.analysis_pool,pane=pane)
 
@@ -2833,8 +2800,6 @@ class WsiTab(W.QWidget):
         self.retry_wsi_request = None
         self.library_request = None
         self.library_pending_key = None
-        for slide in {s for s in self.slides if s is not None}:
-            slide.release_mask()
 
     def show_stage(self,text):
         if self.load_cancel is not None and self.load_cancel.is_set():

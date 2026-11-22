@@ -1,6 +1,9 @@
 # User Guide
 
-[Overview](../README.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Build and Release](BUILD_AND_RELEASE.md) · [Testing](TESTING.md)
+[Overview](../README.md) · [Getting Started](GETTING_STARTED.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Build and Release](BUILD_AND_RELEASE.md) · [Testing](TESTING.md)
+
+New to the app? Start with [Getting Started](GETTING_STARTED.md), a step-by-step
+first session with screenshots; this guide is the complete reference.
 
 ## Install and open
 
@@ -32,8 +35,11 @@ and **Help ▾**:
 | **Menu ▾** | **New WSI Tab** (Ctrl+T), **Open Saved View…** (Ctrl+O), **New Window** (Ctrl+Shift+N), **Export ▸** (**This View…** Ctrl+E, **All Tabs as CSV…**), **Save Visualization PNG…** (Ctrl+S) |
 | **Help ▾** | **Keyboard Help** (F1), **About** |
 
-A **+** at the end of the tab row also opens a new tab. Menu items that cannot
-be used yet are disabled; their shortcuts follow the same rules.
+A **+** at the end of the tab row also opens a new tab. Every menu item can
+be chosen at any time. **Save Visualization PNG…** and **Export** do not grey out
+when they cannot run yet: they show a short message saying what is missing (see
+[Thresholds and the heatmap](#thresholds-and-the-heatmap)). Their
+shortcuts behave the same way.
 
 The collection's name appears left of **Menu ▾**: the run folder, the mapping
 folder's parent's parent (for `…\Merck_Coreset_Run_20x_224_40x_224\Augmentation_WSIs\mapping`
@@ -49,7 +55,7 @@ collection name. A double-clicked `.wsiview` opens in the window used last. The
 app closes when its last window closes. Each window holds its own slides in
 memory, so several windows with large WSIs need more memory.
 
-The sidebar on the right shows, from the top: **Slide Library (Shared Across
+The sidebar on the right shows, from the top: **Slide Collection (Shared Across
 Tabs)**, **View**, **Current Slide Inputs** (with **Manual Inputs**), **Heatmap**
 and **Results**. Use the arrow beside it, or **Ctrl+B**, to slide it closed or
 open; see [View and zoom](#view-and-zoom).
@@ -73,8 +79,6 @@ shows **No WSI Tabs Open** with how to open one.
   and sidebar state. You can replace any input or change settings in the copy
   without affecting the original. The copy uses the same WSI name with no
   duplicate suffix or imported/modified badge; no input files are copied on disk.
-  Duplicates share an automatically generated mask in memory rather than
-  generating it again.
 - A teal arrow into a tray marks a view opened from a shared file; see
   [Share a view](#share-a-view).
 
@@ -128,8 +132,8 @@ mask or mapping CSV is swapped in and the distance map rebuilt, keeping the
 image and zoom (no WSI is read again). A new mask keeps the thresholds; a new
 mapping CSV clears them, since its distances may be on another scale (raw
 against normalized), and the fields' examples and the slider follow the new
-distances. Opening a slide from a different Mapping Folder into a tab clears
-its thresholds the same way; slides from the same Mapping Folder keep them.
+distances. A slide opened from the collection always starts with empty
+thresholds (LT and UT), whichever Mapping Folder it comes from.
 Other tabs keep their views
 unchanged, with the ⓘ, so you can compare the old and new results side by side;
 click Reload Collection in such a tab to update it too. A slide that the reloaded
@@ -160,18 +164,21 @@ Selection uses a truly empty tab or creates a new Single tab. It reads the
 supplied mask and source, validates the CSV, reconstructs and checks input
 freshness before publishing. No mask is generated, guessed or resized.
 Repeated selection focuses a matching source/mask/CSV view or pending request.
-Failure/cancellation retains the search query; success clears it unless you have
-already typed a newer query. Retry keeps the original input snapshot.
+If a search load fails, the search field keeps your query so you can try again.
+Cancelling the load or opening the slide successfully clears the query, except
+when you have already typed a newer one, which stays. Retry keeps the original
+input snapshot.
 New search loads start with empty LT/UT; enter both to generate the heatmap.
 
 ## Supplied tissue masks
 
-Every slide needs a user-supplied tissue mask. Opening a WSI manually before its
-mask is allowed, but it remains incomplete until its mask and CSV are supplied.
-There is no automatic generation, organ-specific segmentation or reference-mask
-comparison in this release. Older schema-2 shared views can still open their
-exact stored mask assets after pixel-hash verification; missing assets require
-Locate/Cancel and are never regenerated.
+Every slide needs a tissue mask that you supply; the app never creates one.
+You can open a WSI or base image on its own with Manual Inputs: it shows, and
+you can zoom, pan and Fit it straight away. The heatmap needs its mask and CSV
+as well. Views shared by older versions of the app may carry their own mask
+in an assets folder beside the `.wsiview`; they still open after the mask's
+pixels are checked, and a missing or changed mask asks you to **Locate…** it or
+**Cancel**.
 
 ### WSI requirements
 
@@ -187,7 +194,7 @@ analysis images and reconstruction arrays need memory beyond tile caches.
 
 ## Loading progress
 
-Slide reading, mask generation and mapping reconstruction show a centred card
+Slide reading and mapping reconstruction show a centred card
 over a softly faded workspace, with the current stage, elapsed time and a
 percentage of completed steps. A single native image read cannot report progress
 of its own, so the bar holds until it finishes. In Compare, a load into one side
@@ -204,16 +211,37 @@ Expand **Manual Inputs** under Current Slide Inputs in Single mode. Choose
 **Load Base Image / WSI**, **Load Tissue Mask** and **Load Mapping CSV**. PNG,
 JPEG, TIFF, SVS and NDPI sources are accepted; WSI geometry remains subject to the
 requirements above. Mask and CSV filenames must identify the same slide.
-The supplied mask is never generated or resized. Inputs can be loaded in either
-order; all three are required for reconstruction. Replacing a source with a new
+The supplied mask is never resized. Inputs can be loaded in either order; the
+image shows, and can be zoomed, as soon as it is loaded. All three are required
+for the heatmap. When the status reads **3 of 3 inputs loaded**, click **Build
+Heatmap** to build the distance map, then enter both thresholds (LT and UT) to
+see the heatmap. Replacing a source with a new
 slide clears incompatible old inputs. In Compare, the sidebar's duplicate manual
 section is hidden: each empty pane has its own Manual Inputs and loaded panes
 have replacement chips under the image name.
 
-All studies use fixed settings: patch size 224, stride 112, analysis
-magnification 40 and mask magnification 2.5. They have no editable controls or
-experiment JSON loader. A CSV alone cannot establish its coordinate scale, and
-matching dimensions do not prove slide identity: check the displayed filenames.
+The analysis uses fixed values (see [Fixed values](#fixed-values)). A CSV alone
+cannot establish its coordinate scale, and matching dimensions do not prove slide
+identity: check the displayed filenames.
+
+## Fixed values
+
+These values are built into the app; there are no controls or settings file to
+change them. Mapping CSVs must have been produced with the same analysis values.
+
+| Value | Used for | Value used |
+|---|---|---|
+| Patch size | Each CSV patch's size, in analysis pixels | 224 |
+| Stride | Spacing of the CSV patches (half a patch, so they overlap) | 112 |
+| Analysis magnification | The magnification the CSV's coordinates refer to; a WSI read directly must report a 40× objective | 40× |
+| Mask magnification | The magnification of the tissue mask and the base image shown | 2.5× |
+| Anomaly cutoff | A patch counts towards **Anomaly %** above this normalized score | 0.25 |
+| Threshold examples | The `e.g.` examples in the empty threshold fields, until a slide's distances are loaded | 500 and 580 |
+| Overlay opacity | The opacity a new tab starts with | 60% |
+
+Shared views and the exported settings CSV record the analysis values (patch size,
+stride, both magnifications and the cutoff). A view saved with other values is not
+opened, so its results are never shown on another scale.
 
 ## WSI detail
 
@@ -315,11 +343,10 @@ Controls are available only when they can be used:
 | Threshold fields | The distance map |
 | **Show Overlay**, **Overlay Opacity** | A heatmap |
 | **Build Heatmap** | All three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing) |
-| Typed zoom and wheel zoom | Both thresholds committed for that image, with upper ≥ lower |
-| **Fit (F)** | The same as zoom: both thresholds committed for the selected image, with upper ≥ lower |
+| Typed zoom, wheel zoom and click-to-zoom | An image shown on that side (a WSI or base image is enough; no mask, CSV or thresholds needed) |
+| **Fit (F)** | The same as zoom: an image shown on the selected side |
 
-Keyboard shortcuts follow the same rules. Clearing a threshold locks zoom again;
-automatic fitting and restoring a shared view still position the image.
+Keyboard shortcuts follow the same rules.
 
 **Save Visualization PNG…** (Ctrl+S) and **Export** (**This View…** Ctrl+E,
 **All Tabs as CSV…**) can always be chosen. When one cannot be done yet, a short
@@ -428,8 +455,8 @@ slide is independent: changing either tab does not change the other.
   are saved at different sizes, linking matches the same part of the slide. For
   different WSIs or an empty side, it is off and disabled, including when opening a
   shared view. Click a place in either image before
-  typing a zoom percentage; **Fit (F)** requires valid thresholds for the active
-  pane and skips panes without them. The L / U shortcuts act on the
+  typing a zoom percentage; **Fit (F)** fits the active image, or both when
+  they are linked, and skips an empty side. The L / U shortcuts act on the
   selected image's thresholds, and Enter in a threshold field returns focus to
   its image.
 - **Keeping work.** The right image keeps its WSI and thresholds when Compare is
@@ -583,13 +610,12 @@ thresholds, opacity, overlay, Compare options, zoom and position, and its result
 It does not contain the WSI, images or the CSV; whoever opens it needs access to
 the same files on the network share.
 
-**Generated masks.** A view whose mask was generated automatically also gets a
-`<view>.wsiview.assets.<id>` folder beside it, holding the exact masks (both, in
-Compare, when they differ). **Share the `.wsiview` and its assets folder
-together** and keep them side by side. On opening, the app checks each mask's
-dimensions and pixels; a missing or changed mask offers **Locate…** or **Cancel**
-and is never generated again silently. Views with supplied masks refer to the
-mask file on the share like any other input.
+**Masks.** A view refers to its mask file on the share like any other input.
+Views shared by older versions may instead have a `<view>.wsiview.assets.<id>`
+folder beside them holding the mask itself; keep that folder next to its
+`.wsiview` when you copy or share it. On opening, the app checks each such
+mask's dimensions and pixels; a missing or changed mask offers **Locate…** or
+**Cancel**.
 
 **Export.** Choose **Menu ▾ → Export → This View…** (Ctrl+E). The tab needs all its
 inputs, a built distance map and valid thresholds (in Compare, on both sides);
@@ -653,9 +679,16 @@ with**) to read it. **Open Saved View…** also accepts the same content saved a
 
 ## Messages
 
-Warnings, notices and errors open in the app's own dialog: a heading, a short
-explanation of what to do next, and any file path or files to check. Errors are
-described in plain words (a moved or deleted file, a file open in another
+The app tells you things in two ways:
+
+- **Short messages** appear for a few seconds at the bottom of the window and
+  close by themselves, for example "Tab duplicated", "WSI name copied" or what
+  is still missing before Save or Export can run. Nothing needs to be clicked.
+- **Dialogs** open for warnings and errors that need your attention: a heading,
+  a short explanation of what to do next, and any file path or files to check.
+  Close them with **OK** (or the choice offered) before you carry on.
+
+Errors are described in plain words (a moved or deleted file, a file open in another
 program, a disconnected drive, a CSV row that cannot be read); the technical
 details go to the [log file](#log-file). For something unexpected, the message
 asks you to try again and send the log file.
@@ -698,7 +731,7 @@ shortcuts.
 | Touchpad two-finger scroll / drag | Pan without changing zoom |
 | Ctrl+touchpad scroll | Zoom |
 | Shift+wheel or Shift+touchpad scroll | Pan horizontally |
-| Ctrl+F | Search the slide library |
+| Ctrl+F | Search the slide collection |
 | Ctrl+T / Ctrl+W | New / close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (in the second window: next / previous Dual tab, picked in both windows) |
 | Ctrl+S | Save the visualization as PNG |

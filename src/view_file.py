@@ -263,21 +263,21 @@ def write_view(path,data):
         except OSError:
             pass
         if data.get('schema_version',1) >= 2:
-            raise  # generated assets must never publish a partial view JSON
+            raise  # a view with mask assets must never publish a partial view JSON
         path.write_text(text,encoding='utf-8')
 
 
 def verify_generated_mask(mask, provenance):
     from mask_pixels import pixel_summary
     if tuple(provenance['analysis_size']) != mask.shape[::-1]:
-        raise ViewFileError('The shared generated mask has different dimensions. Locate the original mask.')
+        raise ViewFileError('The mask saved with this view has different dimensions. Locate the original mask.')
     digest, _ = pixel_summary(mask)
     if digest != provenance['pixel_hash']:
-        raise ViewFileError('The shared generated mask has changed. Locate the original mask; it will not be regenerated silently.')
+        raise ViewFileError('The mask saved with this view has changed. Locate the original mask.')
 
 
 def export_view(path,state,user,app_version,writer=None):
-    """Write exact generated masks beside a view; manual-only views stay schema 1.
+    """Write exact saved masks beside a view; views with mask files stay schema 1.
 
     Each export owns a new assets directory; failures clean up only files created
     by this call. Never delete user files or overwrite an earlier asset.
@@ -410,7 +410,7 @@ def check(data):
     for side,pane in zip(SIDES,panes):
         check_pane(pane,side,fail)
         if pane.get('mask_provenance') is not None and version < 2:
-            fail('Generated-mask assets require view format 2.')
+            fail('Saved mask assets require view format 2.')
     by = data.get('exported_by')
     if not isinstance(by,str) or not clean_name(by):
         fail('This view file does not say who shared it.')
@@ -436,7 +436,7 @@ def check_pane(pane,side,fail):
                     or '..' in PurePosixPath(value).parts):
                 fail('This view file has an invalid relative mask asset path.')
             if pane.get('mask_provenance') is None:
-                fail('Relative mask assets require generated-mask provenance.')
+                fail('Relative mask assets require saved-mask details.')
     if 'show_overlay' in pane and not isinstance(pane['show_overlay'],bool):
         fail(f'This view file has invalid overlay visibility for {where}.')
     info = pane.get('mask_provenance')
@@ -448,7 +448,7 @@ def check_pane(pane,side,fail):
                 or re.fullmatch('[0-9a-f]{64}',info['pixel_hash']) is None
                 or not isinstance(size,(list,tuple)) or len(size) != 2
                 or any(type(n) is not int or n <= 0 for n in size) or size[0]*size[1] > 120_000_000):
-            fail('This view file has invalid generated-mask provenance.')
+            fail('This view file has invalid saved-mask details.')
     thresholds = pane.get('thresholds')
     if not isinstance(thresholds,dict):
         fail(f'This view file has no thresholds for {where}.')

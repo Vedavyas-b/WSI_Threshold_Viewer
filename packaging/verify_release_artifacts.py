@@ -9,7 +9,7 @@ import re
 
 EXE_NAME = 'WSI_Anomaly_Heatmap_Visualizer.exe'
 REQUIRED = {'collection_controller','collection_controls','slide_collection','supplied_loading','mask_pixels'}
-FORBIDDEN = {'scipy','skimage','tissue_masks','mask_session','wsi_loading'}
+FORBIDDEN = {'scipy','skimage'}
 
 
 def checksum(path):
@@ -62,7 +62,7 @@ def verify_bundle(bundle,toc_path,version,installer=None):
     for path in internal.iterdir():
         root = path.name.casefold().replace('-','_')
         if root in FORBIDDEN or root.startswith(('scipy_','scikit_image_','skimage_','scipy.','skimage.')):
-            raise ValueError(f'Unexpected generation package in bundle: {path.name}')
+            raise ValueError(f'Unexpected scientific package in bundle: {path.name}')
     dlls = sorted(path for path in internal.rglob('*.dll') if 'openslide' in path.name.casefold())
     if not dlls or any(not path.stat().st_size for path in dlls):
         raise ValueError('OpenSlide native DLL is missing or empty.')

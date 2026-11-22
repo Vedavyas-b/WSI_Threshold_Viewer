@@ -4,6 +4,7 @@
 /docs/plans/
 /tests/
 /test_*.py
+/ignore/
 
 # Machine-specific paths and local tool settings
 /local_paths.json

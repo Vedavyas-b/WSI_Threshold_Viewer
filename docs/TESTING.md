@@ -1,6 +1,6 @@
 # Testing and Validation
 
-[Overview](../README.md) · [User Guide](USER_GUIDE.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Build and Release](BUILD_AND_RELEASE.md)
+[Overview](../README.md) · [Getting Started](GETTING_STARTED.md) · [User Guide](USER_GUIDE.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Build and Release](BUILD_AND_RELEASE.md)
 
 Use these repeatable checks when reviewing a change or preparing an installer.
 They describe expected behavior rather than a log of past test runs.
@@ -30,6 +30,22 @@ and third:
 Release builds, or `app.py` run without `--preview`, show the badge only with a
 second monitor in Extend mode; with one monitor it is hidden but keeps its room.
 A final check needs a real second display.
+
+## Screenshots for the guides
+
+The screenshots in [Getting Started](GETTING_STARTED.md) are taken by a capture
+script that, like the tests, is kept locally and is not part of the repository:
+`ignore\tools\capture_screenshots.py`, with its notes in
+`ignore\CAPTURING_SCREENSHOTS.md`. It loads small synthetic demonstration files,
+never patient slides, and keeps user settings separate. Run it on a visible
+Windows desktop without `WSI_TEST_HIDE`; `--replace` archives the previous set:
+
+```
+.venv\Scripts\python.exe ignore\tools\capture_screenshots.py --replace
+```
+
+The captures simulate monitor availability; they do not replace testing on a
+real second display.
 
 ## Automated tests
 
@@ -87,17 +103,15 @@ and that different WSIs keep independent positions.
 | `test_wsi_sources` | Analysis-level selection and geometry checks with fake OpenSlide objects, both input orders, rejected mismatched masks and unsupported levels, inputs kept after a failed replacement |
 | `test_wsi_tiles` | Bounded geometry, resolution selection including display scaling and reduction between levels, overlap, the separate overlay layer, unchanged RGB exports, stale results, hidden panes, linked Compare and cache sharing; read recovery (one retry with a fresh handle, no duplicate reads, cancellation during backoff, one shared handle per shown WSI, replacing a broken handle, pausing only failed tiles, at most three failed jobs per tile); retained detail during zoom and the shared 64-item limit |
 
-### Automatic masks, WSI loading and generated views
+### WSI loading and older shared views
 
 ```powershell
-.venv\Scripts\python.exe -m unittest tests.test_tissue_masks tests.test_automatic_masks tests.test_generated_views tests.test_loading_progress tests.test_workspace_loading -v
+.venv\Scripts\python.exe -m unittest tests.test_generated_views tests.test_loading_progress tests.test_workspace_loading -v
 ```
 
 | Module | Covers |
 | --- | --- |
-| `test_tissue_masks` | The legacy Case B algorithm, binary masks and pixel hashes, provenance, source/grid/dependency identity, cancellation, bounded session reuse and concurrent requests. Legacy scikit-image deprecation and integer-label warnings are expected. |
-| `test_automatic_masks` | Both input orders, manual overrides, failure/retry and cancellation preserving existing inputs, stale results, generated-mask review, Compare and duplicate lease ownership |
-| `test_generated_views` | Portable single and Compare mask assets, corruption, missing assets, atomic schema-2 publication, schema-1 compatibility, per-pane overlay visibility round trips |
+| `test_generated_views` | Older views' portable single and Compare mask assets, corruption, missing assets, atomic schema-2 publication, schema-1 compatibility, per-pane overlay visibility round trips |
 | `test_loading_progress` | Determinate progress signals, monotonic completed steps, cached masks, failure before completion, library reconstruction progress, simultaneous stage and fraction signals |
 | `test_workspace_loading` | The loading card's visibility without sidebar scrolling, centred and pane-scoped layout, real progress, cancel/error cleanup, resize, unchanged pixels and transforms, no opacity effect on WSI views, fades between phases, no flash after fast completion |
 
@@ -162,11 +176,12 @@ screen edge and at 125% and 150% display scaling. Open two slides, change the
 library while a slide is loading, cancel and retry, then close and restart the
 app and confirm the library selections are empty.
 
-**Automatic masks.** Open a slide through the library. Check the **Generated
-Mask** labels, stage progress, the threshold prompt and normal results. Try
-Cancel/Retry, replacing the mask manually, Duplicate Tab and both Compare sides.
-Export a view, copy it with its assets folder to another location and reopen it;
-check that a missing or changed mask is refused or located, never regenerated.
+**Supplied masks.** Open a slide through the library. Check the stage progress,
+the threshold prompt and normal results. Try Cancel/Retry, replacing the mask
+manually, Duplicate Tab and both Compare sides. Open a WSI or base image alone
+with Manual Inputs: it shows and zooms, and no mask is made for it. If you have
+a view shared by an older version with a mask assets folder, copy both to
+another location and reopen it; a missing or changed mask asks you to locate it.
 
 **WSI detail.** Zoom a WSI to 200–400% with the overlay hidden, wait for detail
 and pan, then show the overlay and vary opacity. Compare with the PNG at the same
@@ -233,16 +248,15 @@ On a Windows computer, with the built installer:
 
 ## Known limits
 
-- Direct SVS/NDPI reading and automatic masks require the supported analysis
-  geometry; other inputs use a PNG, JPEG or TIFF base image. Check the installed
-  app opens a library slide and generates its mask before distributing a build.
-- Generated masks closely match, but are not identical to, reference masks.
+- Direct SVS/NDPI reading requires the supported analysis geometry; other
+  inputs use a PNG, JPEG or TIFF base image. Check the installed app opens a
+  library slide before distributing a build.
 - The WSI name check compares filenames, not image contents, and matching
   dimensions do not prove two files belong to one slide.
 - A CSV alone cannot establish its coordinate scale; the fixed mapping settings
   (patch 224, stride 112, magnifications 40 and 2.5) are assumed.
 - Large slides can use a lot of memory, especially with several tabs open.
-  Memory while loading a WSI and generating its mask has not yet been measured.
+  Memory while loading a WSI has not yet been measured.
 - Open tabs and library TXT/folder selections are session-only. User name and
   last export folders keep their per-user preferences.
 
@@ -277,9 +291,9 @@ Run without creating an installer or opening slides:
 ```
 
 The first command checks canonical saved-mask hashes and the mocked PyInstaller
-manifest, including native WSI binaries/metadata and generator exclusions. The
-second imports actual Windows dependencies and the app under a guard rejecting
-SciPy, scikit-image and generation modules, then verifies a tiny synthetic mask.
+manifest, including native WSI binaries/metadata and the SciPy/scikit-image
+exclusions. The second imports actual Windows dependencies and the app under a
+guard rejecting SciPy and scikit-image, then verifies a tiny synthetic mask.
 It does not open the GUI, read a WSI or build an installer. Actual frozen-app
 startup, native tile reading, bundled licence contents and install/uninstall
 still require an explicitly authorized Windows build and smoke test. Stable

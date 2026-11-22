@@ -5,7 +5,7 @@ from PyInstaller.utils.hooks import collect_dynamic_libs, copy_metadata
 project_root = Path(SPECPATH).parent
 
 # Keep WSI native binaries and dependency metadata/licence files. Supplied-mask
-# loading and old shared-mask verification require no generation libraries.
+# loading and saved-mask verification need no scientific libraries.
 metadata = []
 for package in ('numpy','Pillow','opencv-python',
                 'openslide-python','openslide-bin'):
@@ -21,7 +21,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=['scipy','skimage','tissue_masks','mask_session','wsi_loading'],
+    excludes=['scipy','skimage'],
     noarchive=False,
     optimize=0,
 )

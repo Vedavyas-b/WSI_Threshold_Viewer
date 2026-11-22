@@ -10,8 +10,8 @@
 WSI Anomaly Heatmap Visualizer rebuilds a slide's anomaly heatmap from its
 mapping CSV over the slide and its tissue mask, and recolours it live as you
 adjust the thresholds. Search a base-image folder or WSI path list with matching
-supplied masks and CSVs, or load individual inputs manually. This release never
-generates tissue masks. Installed users do not need Python or source code.
+supplied masks and CSVs, or load individual inputs manually. Every slide uses
+the tissue mask you supply. Installed users do not need Python or source code.
 
 ## What you can do
 
@@ -48,10 +48,10 @@ saving, the log file and keyboard shortcuts.
 After the one-time [preview setup](docs/DEVELOPER_GUIDE.md#source-preview),
 double-click **Start_Viewer.bat** in the project folder on Windows.
 
-`requirements.txt` includes OpenSlide for SVS/NDPI viewing. Supplied-mask loading
-does not require SciPy or scikit-image. Zooming in loads sharp WSI detail beneath
-a separate anomaly overlay. Older views with saved mask assets remain supported;
-share the assets folder with their `.wsiview`. PNG exports keep the analysis resolution. See
+`requirements.txt` includes OpenSlide for SVS/NDPI viewing. Zooming in loads
+sharp WSI detail beneath a separate anomaly overlay. Views shared by older
+versions with a mask assets folder still open; keep that folder beside its
+`.wsiview`. PNG exports keep the analysis resolution. See
 the input requirements in the [User Guide](docs/USER_GUIDE.md).
 
 The launcher enables source preview tools (including Refresh Preview) on release
@@ -63,6 +63,7 @@ label remains the declared candidate version until the next version bump. To pro
 
 | Guide | What it covers |
 | --- | --- |
+| [Getting Started](docs/GETTING_STARTED.md) | A step-by-step first session with screenshots: install, set up a collection, open a slide, thresholds, Compare, two monitors, saving and sharing |
 | [User Guide](docs/USER_GUIDE.md) | Tabs, slide collections, supplied masks, inputs, thresholds, zoom, Compare, results, saving, sharing views, messages, log file and shortcuts |
 | [Developer Guide](docs/DEVELOPER_GUIDE.md) | Setup, preview behavior, architecture, the view file format, calculations and logging |
 | [Build and Release](docs/BUILD_AND_RELEASE.md) | Windows packaging, versions, Git tags, installation and upgrades |
