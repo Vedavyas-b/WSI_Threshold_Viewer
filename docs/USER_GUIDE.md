@@ -32,8 +32,11 @@ and **Help ▾**:
 | **Menu ▾** | **New WSI Tab** (Ctrl+T), **Open Saved View…** (Ctrl+O), **New Window** (Ctrl+Shift+N), **Export ▸** (**This View…** Ctrl+E, **All Tabs as CSV…**), **Save Visualization PNG…** (Ctrl+S) |
 | **Help ▾** | **Keyboard Help** (F1), **About** |
 
-A **+** at the end of the tab row also opens a new tab. Menu items that cannot
-be used yet are disabled; their shortcuts follow the same rules.
+A **+** at the end of the tab row also opens a new tab. Every menu item can
+be chosen at any time. **Save Visualization PNG…** and **Export** do not grey out
+when they cannot run yet: they show a short message saying what is missing (see
+[Thresholds and the heatmap](#thresholds-and-the-heatmap)). Their
+shortcuts behave the same way.
 
 The collection's name appears left of **Menu ▾**: the run folder, the mapping
 folder's parent's parent (for `…\Merck_Coreset_Run_20x_224_40x_224\Augmentation_WSIs\mapping`
@@ -49,7 +52,7 @@ collection name. A double-clicked `.wsiview` opens in the window used last. The
 app closes when its last window closes. Each window holds its own slides in
 memory, so several windows with large WSIs need more memory.
 
-The sidebar on the right shows, from the top: **Slide Library (Shared Across
+The sidebar on the right shows, from the top: **Slide Collection (Shared Across
 Tabs)**, **View**, **Current Slide Inputs** (with **Manual Inputs**), **Heatmap**
 and **Results**. Use the arrow beside it, or **Ctrl+B**, to slide it closed or
 open; see [View and zoom](#view-and-zoom).
@@ -126,8 +129,8 @@ mask or mapping CSV is swapped in and the distance map rebuilt, keeping the
 image and zoom (no WSI is read again). A new mask keeps the thresholds; a new
 mapping CSV clears them, since its distances may be on another scale (raw
 against normalized), and the fields' examples and the slider follow the new
-distances. Opening a slide from a different Mapping Folder into a tab clears
-its thresholds the same way; slides from the same Mapping Folder keep them.
+distances. A slide opened from the collection always starts with empty
+thresholds (LT and UT), whichever Mapping Folder it comes from.
 Other tabs keep their views
 unchanged, with the ⓘ, so you can compare the old and new results side by side;
 click Reload Collection in such a tab to update it too. A slide that the reloaded
@@ -158,8 +161,10 @@ Selection uses a truly empty tab or creates a new Single tab. It reads the
 supplied mask and source, validates the CSV, reconstructs and checks input
 freshness before publishing. No mask is generated, guessed or resized.
 Repeated selection focuses a matching source/mask/CSV view or pending request.
-Failure/cancellation retains the search query; success clears it unless you have
-already typed a newer query. Retry keeps the original input snapshot.
+If a search load fails, the search field keeps your query so you can try again.
+Cancelling the load or opening the slide successfully clears the query, except
+when you have already typed a newer one, which stays. Retry keeps the original
+input snapshot.
 New search loads start with empty LT/UT; enter both to generate the heatmap.
 
 ## Supplied tissue masks
@@ -203,8 +208,11 @@ Expand **Manual Inputs** under Current Slide Inputs in Single mode. Choose
 **Load Base Image / WSI**, **Load Tissue Mask** and **Load Mapping CSV**. PNG,
 JPEG, TIFF, SVS and NDPI sources are accepted; WSI geometry remains subject to the
 requirements above. Mask and CSV filenames must identify the same slide.
-The supplied mask is never generated or resized. Inputs can be loaded in either
-order; all three are required for reconstruction. Replacing a source with a new
+The supplied mask is never resized. Inputs can be loaded in either order; the
+image shows, and can be zoomed, as soon as it is loaded. All three are required
+for the heatmap. When the status reads **3 of 3 inputs loaded**, click **Build
+Heatmap** to build the distance map, then enter both thresholds (LT and UT) to
+see the heatmap. Replacing a source with a new
 slide clears incompatible old inputs. In Compare, the sidebar's duplicate manual
 section is hidden: each empty pane has its own Manual Inputs and loaded panes
 have replacement chips under the image name.
@@ -650,9 +658,16 @@ with**) to read it. **Open Saved View…** also accepts the same content saved a
 
 ## Messages
 
-Warnings, notices and errors open in the app's own dialog: a heading, a short
-explanation of what to do next, and any file path or files to check. Errors are
-described in plain words (a moved or deleted file, a file open in another
+The app tells you things in two ways:
+
+- **Short messages** appear for a few seconds at the bottom of the window and
+  close by themselves, for example "Tab duplicated", "WSI name copied" or what
+  is still missing before Save or Export can run. Nothing needs to be clicked.
+- **Dialogs** open for warnings and errors that need your attention: a heading,
+  a short explanation of what to do next, and any file path or files to check.
+  Close them with **OK** (or the choice offered) before you carry on.
+
+Errors are described in plain words (a moved or deleted file, a file open in another
 program, a disconnected drive, a CSV row that cannot be read); the technical
 details go to the [log file](#log-file). For something unexpected, the message
 asks you to try again and send the log file.
@@ -695,7 +710,7 @@ shortcuts.
 | Touchpad two-finger scroll / drag | Pan without changing zoom |
 | Ctrl+touchpad scroll | Zoom |
 | Shift+wheel or Shift+touchpad scroll | Pan horizontally |
-| Ctrl+F | Search the slide library |
+| Ctrl+F | Search the slide collection |
 | Ctrl+T / Ctrl+W | New / close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (in the second window: next / previous Dual tab, picked in both windows) |
 | Ctrl+S | Save the visualization as PNG |
