@@ -186,7 +186,8 @@ For calculation details, see [Results](USER_GUIDE.md#results).
 | Change overlay strength      | **Overlay Opacity**, initially 60%             |
 | Give the image more room     | Close the sidebar with its arrow or **Ctrl+B** |
 
-Zoom becomes available once both thresholds are set. Zoom percentage refers to
+You can zoom and pan as soon as the image shows, even before the mask, the CSV
+or the thresholds are in. Zoom percentage refers to
 the base image's pixel scale, not microscope magnification. Opacity changes how
 strongly the colours cover the image; it does not change the anomaly results.
 
@@ -413,7 +414,7 @@ Details: [Tabs](USER_GUIDE.md#tabs) and
 | Files loaded manually, but no heatmap        | Load all three matching files, click Build Heatmap, and enter both thresholds        |
 | Invalid threshold order                      | Make UT at least LT                                                                  |
 | A typed threshold changes back               | It exceeded the slide maximum; read the correction message and use an in-range value |
-| Zoom does nothing                            | Enter valid thresholds first                                                         |
+| Zoom does nothing                            | Load an image on that side first; any shown image can be zoomed                      |
 | Link Zoom and Pan is unavailable             | Both sides must show the same WSI                                                    |
 | Dual is missing                              | Use two monitors in Windows Extend mode, rather than mirrored displays               |
 | A saved view cannot find files               | Connect the drive, then Retry; or Locate the matching input files                    |

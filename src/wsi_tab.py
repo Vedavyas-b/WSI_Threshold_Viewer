@@ -846,12 +846,9 @@ class WsiTab(W.QWidget):
     # ----- controls
 
     def update_zoom_availability(self):
-        """Only a pane with an image and a committed valid threshold pair can zoom."""
+        """Any shown image can zoom, with or without its mask, CSV or thresholds."""
         for pane,view in enumerate((self.view,self.view_b)):
-            lower,upper = (field.value() for field in self.threshold_fields(pane))
-            view.zoom_enabled = (self.pane_has_image(pane) and (pane == 0 or self.comparing())
-                                 and lower is not None and upper is not None
-                                 and np.isfinite(lower) and np.isfinite(upper) and upper >= lower)
+            view.zoom_enabled = self.pane_has_image(pane) and (pane == 0 or self.comparing())
             if not view.zoom_enabled:
                 view.zoom_press_position = None
         self.zoom_field.setEnabled(self.active_view.zoom_enabled)

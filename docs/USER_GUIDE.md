@@ -315,11 +315,10 @@ Controls are available only when they can be used:
 | Threshold fields | The distance map |
 | **Show Overlay**, **Overlay Opacity** | A heatmap |
 | **Build Heatmap** | All three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing) |
-| Typed zoom and wheel zoom | Both thresholds committed for that image, with upper ≥ lower |
-| **Fit (F)** | The same as zoom: both thresholds committed for the selected image, with upper ≥ lower |
+| Typed zoom, wheel zoom and click-to-zoom | An image shown on that side (a WSI or base image is enough; no mask, CSV or thresholds needed) |
+| **Fit (F)** | The same as zoom: an image shown on the selected side |
 
-Keyboard shortcuts follow the same rules. Clearing a threshold locks zoom again;
-automatic fitting and restoring a shared view still position the image.
+Keyboard shortcuts follow the same rules.
 
 **Save Visualization PNG…** (Ctrl+S) and **Export** (**This View…** Ctrl+E,
 **All Tabs as CSV…**) can always be chosen. When one cannot be done yet, a short
@@ -428,8 +427,8 @@ slide is independent: changing either tab does not change the other.
   are saved at different sizes, linking matches the same part of the slide. For
   different WSIs or an empty side, it is off and disabled, including when opening a
   shared view. Click a place in either image before
-  typing a zoom percentage; **Fit (F)** requires valid thresholds for the active
-  pane and skips panes without them. The L / U shortcuts act on the
+  typing a zoom percentage; **Fit (F)** fits the active image, or both when
+  they are linked, and skips an empty side. The L / U shortcuts act on the
   selected image's thresholds, and Enter in a threshold field returns focus to
   its image.
 - **Keeping work.** The right image keeps its WSI and thresholds when Compare is
