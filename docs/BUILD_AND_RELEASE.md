@@ -1,6 +1,6 @@
 # Build and Release
 
-[Overview](../README.md) · [User Guide](USER_GUIDE.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Testing](TESTING.md)
+[Overview](../README.md) · [Getting Started](GETTING_STARTED.md) · [User Guide](USER_GUIDE.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Testing](TESTING.md)
 
 ## Current supplied-mask release
 

@@ -1,6 +1,9 @@
 # User Guide
 
-[Overview](../README.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Build and Release](BUILD_AND_RELEASE.md) · [Testing](TESTING.md)
+[Overview](../README.md) · [Getting Started](GETTING_STARTED.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Build and Release](BUILD_AND_RELEASE.md) · [Testing](TESTING.md)
+
+New to the app? Start with [Getting Started](GETTING_STARTED.md), a step-by-step
+first session with screenshots; this guide is the complete reference.
 
 ## Install and open
 
@@ -217,10 +220,28 @@ slide clears incompatible old inputs. In Compare, the sidebar's duplicate manual
 section is hidden: each empty pane has its own Manual Inputs and loaded panes
 have replacement chips under the image name.
 
-All studies use fixed settings: patch size 224, stride 112, analysis
-magnification 40 and mask magnification 2.5. They have no editable controls or
-experiment JSON loader. A CSV alone cannot establish its coordinate scale, and
-matching dimensions do not prove slide identity: check the displayed filenames.
+The analysis uses fixed values (see [Fixed values](#fixed-values)). A CSV alone
+cannot establish its coordinate scale, and matching dimensions do not prove slide
+identity: check the displayed filenames.
+
+## Fixed values
+
+These values are built into the app; there are no controls or settings file to
+change them. Mapping CSVs must have been produced with the same analysis values.
+
+| Value | Used for | Value used |
+|---|---|---|
+| Patch size | Each CSV patch's size, in analysis pixels | 224 |
+| Stride | Spacing of the CSV patches (half a patch, so they overlap) | 112 |
+| Analysis magnification | The magnification the CSV's coordinates refer to; a WSI read directly must report a 40× objective | 40× |
+| Mask magnification | The magnification of the tissue mask and the base image shown | 2.5× |
+| Anomaly cutoff | A patch counts towards **Anomaly %** above this normalized score | 0.25 |
+| Threshold examples | The `e.g.` examples in the empty threshold fields, until a slide's distances are loaded | 500 and 580 |
+| Overlay opacity | The opacity a new tab starts with | 60% |
+
+Shared views and the exported settings CSV record the analysis values (patch size,
+stride, both magnifications and the cutoff). A view saved with other values is not
+opened, so its results are never shown on another scale.
 
 ## WSI detail
 

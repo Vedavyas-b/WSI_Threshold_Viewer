@@ -1,6 +1,6 @@
 # Testing and Validation
 
-[Overview](../README.md) · [User Guide](USER_GUIDE.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Build and Release](BUILD_AND_RELEASE.md)
+[Overview](../README.md) · [Getting Started](GETTING_STARTED.md) · [User Guide](USER_GUIDE.md) · [Developer Guide](DEVELOPER_GUIDE.md) · [Build and Release](BUILD_AND_RELEASE.md)
 
 Use these repeatable checks when reviewing a change or preparing an installer.
 They describe expected behavior rather than a log of past test runs.
@@ -30,6 +30,22 @@ and third:
 Release builds, or `app.py` run without `--preview`, show the badge only with a
 second monitor in Extend mode; with one monitor it is hidden but keeps its room.
 A final check needs a real second display.
+
+## Screenshots for the guides
+
+The screenshots in [Getting Started](GETTING_STARTED.md) are taken by a capture
+script that, like the tests, is kept locally and is not part of the repository:
+`ignore\tools\capture_screenshots.py`, with its notes in
+`ignore\CAPTURING_SCREENSHOTS.md`. It loads small synthetic demonstration files,
+never patient slides, and keeps user settings separate. Run it on a visible
+Windows desktop without `WSI_TEST_HIDE`; `--replace` archives the previous set:
+
+```
+.venv\Scripts\python.exe ignore\tools\capture_screenshots.py --replace
+```
+
+The captures simulate monitor availability; they do not replace testing on a
+real second display.
 
 ## Automated tests
 

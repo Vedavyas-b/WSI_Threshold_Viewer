@@ -1,6 +1,6 @@
 # Developer Guide
 
-[Overview](../README.md) · [User Guide](USER_GUIDE.md) · [Build and Release](BUILD_AND_RELEASE.md) · [Testing](TESTING.md)
+[Overview](../README.md) · [Getting Started](GETTING_STARTED.md) · [User Guide](USER_GUIDE.md) · [Build and Release](BUILD_AND_RELEASE.md) · [Testing](TESTING.md)
 
 ## Source preview
 
@@ -182,6 +182,14 @@ The user's name is stored with `QSettings` (`user/name`), and the last view fold
 as `views/folder`; neither is tied to the app version.
 
 ## Calculations
+
+The fixed values the user guide lists under *Fixed values* live in one place each:
+`MAPPING_PARAMETERS` in `src/wsi_data.py` (patch size 224, stride 112, analysis
+magnification 40, mask magnification 2.5), `ANOMALY_CUTOFF` in
+`src/heatmap_export.py` (0.25), and `DEFAULT_OPACITY` (0.6) and the `e.g. 500` /
+`e.g. 580` threshold examples in `src/wsi_tab.py`. View files and the settings CSV
+record the analysis values (`view_file.analysis_settings`), and a view with other
+values is refused when opened.
 
 ### Reconstruction
 

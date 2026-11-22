@@ -63,6 +63,7 @@ label remains the declared candidate version until the next version bump. To pro
 
 | Guide | What it covers |
 | --- | --- |
+| [Getting Started](docs/GETTING_STARTED.md) | A step-by-step first session with screenshots: install, set up a collection, open a slide, thresholds, Compare, two monitors, saving and sharing |
 | [User Guide](docs/USER_GUIDE.md) | Tabs, slide collections, supplied masks, inputs, thresholds, zoom, Compare, results, saving, sharing views, messages, log file and shortcuts |
 | [Developer Guide](docs/DEVELOPER_GUIDE.md) | Setup, preview behavior, architecture, the view file format, calculations and logging |
 | [Build and Release](docs/BUILD_AND_RELEASE.md) | Windows packaging, versions, Git tags, installation and upgrades |
