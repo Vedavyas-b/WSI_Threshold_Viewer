@@ -89,6 +89,11 @@ In **Slide Collection (Shared Across Tabs)**, select:
 1. **Select Slide Sources** → **PNG / Base Images Folder** and/or **WSI Path List (.txt)**.
    A WSI TXT contains one SVS/NDPI path per line; quotes, comments and relative
    paths are supported. Folder scans use immediate entries, not subfolders.
+   On Windows, a list written on Linux also works: a path such as
+   `/mnt/cl006/Kidney/slide.svs` is read from the drive mapped to the `cl006`
+   network share (for example `Z:\Kidney\slide.svs`), or from the share itself
+   (`\\server\cl006\Kidney\slide.svs`) when no drive is mapped to it. If the
+   share cannot be reached, the collection says which share to map.
 2. **Select Mask Folder** containing the supplied final tissue masks.
 3. **Select Mapping Folder** containing the inference CSVs.
 

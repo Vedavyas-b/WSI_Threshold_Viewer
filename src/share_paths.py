@@ -118,7 +118,7 @@ def clean(rest):
 
 def join(root,inside):
     """A local path from a mapping root and a path inside the share."""
-    if DRIVE.match(root):
+    if DRIVE.match(root) or UNC.match(root):
         return root.rstrip('\\/') + '\\' + inside.replace('/','\\')
     return root.rstrip('/') + '/' + inside
 
@@ -154,3 +154,61 @@ def resolve(entry,mappings=None,exists=os.path.isfile,windows=None):
         except OSError:
             continue
     return None
+
+
+def share_name(share):
+    """'cl006' for \\\\server\\cl006."""
+    match = UNC.match(share)
+    return match.group(2) if match else ''
+
+
+def linux_share_root(parts,mappings=None,exists=os.path.isdir):
+    """(local root, how many leading folders it stands for) for a Linux path's
+    folders, or None.
+
+    Linux mounts each share under a folder named after it (\\\\server\\cl006 as
+    /mnt/cl006), so the share is found by that name among the first folders:
+    ['mnt','cl006',...] gives ('Z:', 2) where Z: is mapped to \\\\server\\cl006.
+    Without such a drive, the share's own UNC path is used when a mapped drive's
+    server offers it (checked on the share, never on a file)."""
+    mappings = local_mappings() if mappings is None else mappings
+    folders = parts[:-1][:3]   # the file's own name is never a share
+    named = {}
+    for root,share in mappings:
+        named.setdefault(share_name(share).lower(),root)
+    for index,part in enumerate(folders):
+        root = named.get(part.lower())
+        if root:
+            return root,index+1
+    servers = []
+    for _,share in mappings:
+        match = UNC.match(share)
+        if match and match.group(1).lower() not in [server.lower() for server in servers]:
+            servers.append(match.group(1))
+    for index,part in enumerate(folders):
+        for server in servers:
+            share = unc_share(server,part)
+            try:
+                if exists(share):
+                    return share,index+1
+            except OSError:
+                continue
+    return None
+
+
+def linux_path_on_windows(path,mappings=None,exists=os.path.isdir,roots=None):
+    """A Linux path on a network share (/mnt/cl006/Kidney/a.svs) as this Windows
+    computer reaches it (Z:\\Kidney\\a.svs), or None. roots: a dict kept across
+    calls, so each share is looked up once for a whole list."""
+    parts = [part for part in str(path).split('/') if part]
+    key = tuple(part.lower() for part in parts[:-1][:3])
+    if roots is not None and key in roots:
+        found = roots[key]
+    else:
+        found = linux_share_root(parts,mappings,exists)
+        if roots is not None:
+            roots[key] = found
+    if found is None:
+        return None
+    root,used = found
+    return join(root,'/'.join(parts[used:]))
