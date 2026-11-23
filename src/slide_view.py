@@ -126,7 +126,9 @@ class SlideView(W.QGraphicsView):
         self.tile_timer = C.QTimer(self)
         self.tile_timer.setSingleShot(True)
         self.tile_timer.timeout.connect(self.update_tiles)
-        self.setDragMode(W.QGraphicsView.ScrollHandDrag)
+        # Drag to pan only while there is an image: an empty view keeps the arrow
+        # pointer, not a hand with nothing to drag (see display and clear).
+        self.setDragMode(W.QGraphicsView.NoDrag)
         self.setTransformationAnchor(W.QGraphicsView.AnchorUnderMouse)
         # Compare changes viewport sizes, including deferred header/scrollbar
         # layout. Keep the viewed location centred through every resize.
@@ -493,6 +495,7 @@ class SlideView(W.QGraphicsView):
         self.frozen_center = None
         self.zoom_press_position = None
         self.item.setPixmap(pixmap if pixmap is not None else self.pixmap_from(array))
+        self.setDragMode(W.QGraphicsView.ScrollHandDrag)
         self.clear_overlay()
         self.scene().setSceneRect(self.item.boundingRect())
         if fit:
@@ -508,6 +511,7 @@ class SlideView(W.QGraphicsView):
         self.frozen_center = None
         self.zoom_press_position = None
         self.item.setPixmap(G.QPixmap())
+        self.setDragMode(W.QGraphicsView.NoDrag)
         self.clear_overlay()
         self.scene().setSceneRect(C.QRectF())
         self.viewport().update()
