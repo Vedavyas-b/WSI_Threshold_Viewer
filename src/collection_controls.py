@@ -1,4 +1,5 @@
 """Release Slide Collection controls; all configuration is session-only."""
+import math
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from collection_controller import collection_name
 from library_controls import LibraryControls
@@ -10,9 +11,8 @@ from share_paths import shown_path, shown_paths
 
 def open_picker(parent,title,folder,chosen,closed,name_filter=''):
     """A folder (folder=True) or file picker that does not stop the app: it stays in
-    front of the window until closed, while the app keeps running, so inputs chosen
-    a moment earlier go on indexing behind it. chosen(path) follows a choice;
-    closed() follows either way, after chosen."""
+    front of the window until closed. chosen(path) follows a choice; closed()
+    follows either way, after chosen."""
     dialog = W.QFileDialog(parent,title)
     dialog.setAttribute(C.Qt.WA_DeleteOnClose)
     if folder:
@@ -248,7 +248,7 @@ class SourceButton(W.QPushButton):
 
 
 class HintButton(W.QPushButton):
-    """A button that can show a symbol (ⓘ or ⚠) before its text. The symbol matches
+    """A button that can show a symbol before its text. The symbol matches
     the text height, keeps a fixed gap, sits on the middle of the letters, and the
     symbol and text are centred together in the button."""
     GAP = 6
@@ -299,6 +299,131 @@ class HintButton(W.QPushButton):
         painter.end()
 
 
+class CollectionActivityBar(W.QWidget):
+    """A full-width pulse that never leaves a clipped fragment at either edge."""
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(5)
+        self.phase = 0.
+        self.motion = C.QVariantAnimation(self)
+        self.motion.setStartValue(0.)
+        self.motion.setEndValue(1.)
+        self.motion.setDuration(1500)
+        self.motion.setLoopCount(-1)
+        self.motion.valueChanged.connect(self.set_phase)
+
+    def set_phase(self,value):
+        self.phase = float(value)
+        self.update()
+
+    def start(self):
+        if self.motion.state() != C.QAbstractAnimation.Running:
+            self.motion.start()
+
+    def stop(self):
+        self.motion.stop()
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        track = G.QPainterPath()
+        track.addRoundedRect(C.QRectF(self.rect()),2.5,2.5)
+        painter.fillPath(track,G.QColor('#eef2f6'))
+        color = G.QColor('#91cbd0')
+        color.setAlphaF(.58+.38*(1-math.cos(2*math.pi*self.phase))/2)
+        painter.fillPath(track,color)
+
+
+class CollectionLoadingOverlay(W.QWidget):
+    """One translucent veil and one loading card over the three input buttons."""
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.setAttribute(C.Qt.WA_TranslucentBackground)
+        self.setFocusPolicy(C.Qt.NoFocus)
+        self.setGeometry(parent.rect())
+        parent.installEventFilter(self)
+        self.card = W.QFrame(self)
+        self.card.setObjectName('collectionLoadingCard')
+        layout = W.QVBoxLayout(self.card)
+        layout.setContentsMargins(14,10,14,10)
+        layout.setSpacing(5)
+        title = W.QLabel('Loading slide collection')
+        title.setObjectName('collectionLoadingTitle')
+        self.bar = CollectionActivityBar()
+        self.stage = W.QLabel('Preparing slide collection…')
+        self.stage.setObjectName('collectionLoadingText')
+        self.stage.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(self.bar)
+        layout.addWidget(self.stage)
+        self.opacity = W.QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self.opacity)
+        self.opacity.setOpacity(0.)
+        self.fade = C.QPropertyAnimation(self.opacity,b'opacity',self)
+        self.fade.setDuration(170)
+        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.finished.connect(self._finished)
+        self.active = False
+        self.hide()
+
+    def eventFilter(self,watched,event):
+        if watched is self.parentWidget() and event.type() in (C.QEvent.Resize,C.QEvent.Show):
+            self.setGeometry(watched.rect())
+            self.place_card()
+        return super().eventFilter(watched,event)
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.place_card()
+
+    def place_card(self):
+        width = max(1,self.width()-10)
+        self.card.setFixedWidth(width)
+        self.card.layout().activate()
+        height = min(self.height(),self.card.layout().sizeHint().height())
+        self.card.setFixedHeight(height)
+        self.card.move((self.width()-width)//2,(self.height()-height)//2)
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        painter.setPen(C.Qt.NoPen)
+        painter.setBrush(G.QColor(248,250,252,205))
+        painter.drawRoundedRect(self.rect().adjusted(0,0,-1,-1),8,8)
+
+    def set_stage(self,text):
+        self.stage.setText(text)
+
+    def begin(self,text):
+        self.set_stage(text)
+        if self.active:
+            return
+        self.active = True
+        self.setGeometry(self.parentWidget().rect())
+        self.place_card()
+        self.show()
+        self.raise_()
+        self.bar.start()
+        self._animate(1.)
+
+    def end(self):
+        if not self.active:
+            return
+        self.active = False
+        self.bar.stop()
+        self._animate(0.)
+
+    def _animate(self,target):
+        self.fade.stop()
+        self.fade.setStartValue(self.opacity.opacity())
+        self.fade.setEndValue(target)
+        self.fade.start()
+
+    def _finished(self):
+        if not self.active:
+            self.hide()
+
+
 class CollectionControls(W.QWidget):
     selection_finished = C.Signal()
     input_indicator = staticmethod(LibraryControls.input_indicator)
@@ -337,8 +462,14 @@ class CollectionControls(W.QWidget):
         self.mapping_indicator = self.input_indicator(self.mapping_button)
         for button in (self.mask_button,self.mapping_button):
             button.layout().setContentsMargins(0,0,30,0)
+        self.input_group = W.QWidget()
+        input_layout = W.QVBoxLayout(self.input_group)
+        input_layout.setContentsMargins(0,0,0,0)
+        input_layout.setSpacing(6)
         for button in (self.list_button,self.mask_button,self.mapping_button):
-            layout.addWidget(button)
+            input_layout.addWidget(button)
+        layout.addWidget(self.input_group)
+        self.loading_overlay = CollectionLoadingOverlay(self.input_group)
         self.status = W.QLabel('Collection setup incomplete')
         self.status.setObjectName('libraryStatus')
         self.status.setMinimumWidth(0)
@@ -346,7 +477,7 @@ class CollectionControls(W.QWidget):
         self.status.setTextFormat(C.Qt.PlainText)
         layout.addWidget(self.status)
         row = W.QHBoxLayout()
-        self.reload_button = HintButton('Reload Collection')
+        self.reload_button = HintButton('Load Collection')
         self.missing_button = W.QPushButton('View Issues')
         row.addWidget(self.reload_button)
         row.addWidget(self.missing_button)
@@ -363,6 +494,7 @@ class CollectionControls(W.QWidget):
         self.missing_button.clicked.connect(self.show_missing)
         library.changed.connect(self.refresh)
         library.hints_changed.connect(self.refresh)
+        library.progress_changed.connect(self.loading_overlay.set_stage)
         self.refresh()
 
     def size_source_menu(self):
@@ -402,6 +534,7 @@ class CollectionControls(W.QWidget):
     def reload_collection(self):
         self.reload_requested = True
         self.reload_button.clearFocus()
+        self.source_menu.close_smoothly()
         self.library.reload()
 
     def report_reload(self):
@@ -410,25 +543,30 @@ class CollectionControls(W.QWidget):
         if not self.reload_requested or lib.loading:
             return
         self.reload_requested = False
-        note = self.update_view()
+        note = self.update_view() if lib.last_load_succeeded else ''
         notice = getattr(self.window(),'copy_notice',None)
         if notice is None:
             return
-        if s.list_error or s.mask_error or s.mapping_error:
-            text,duration = 'Reload finished with errors. Hover over the buttons for details.',4000
+        if lib.load_errors:
+            text = ('Collection load failed. Previous collection kept.' if lib.has_collection
+                    else 'Collection load failed.')
+            detail = ('See collection status for details.' if 'collection' in lib.load_errors
+                      else 'Hover over the marked input for details.')
+            text,duration = text+' '+detail,4500
+        elif not lib.last_load_changed:
+            text,duration = 'Nothing changed in the slide collection.',2600
         elif s.search_ready:
             ready = sum(slide.open_ready for slide in s.slides)
-            text,duration = f'Collection reloaded successfully: {ready:,}/{len(s.slides):,} views ready',3000
+            text,duration = f'Slide collection loaded: {ready:,}/{len(s.slides):,} views ready',3000
         else:
-            text,duration = 'Collection reloaded successfully',3000
+            text,duration = 'Slide collection loaded successfully',3000
         notice.notify(text+('\n'+note if note else ''),duration+(2500 if note else 0))
 
     def refresh_reload(self):
-        """The symbol on Reload Collection, when reloading would change something:
-        ⚠ for files changed on disk, ⓘ for changed inputs or an older view in this tab."""
+        """Show the amber reload arrow when this button has work to apply."""
         lib = self.library
         lines = []
-        if lib.loading:
+        if lib.loading or not lib.has_collection:
             kind = None
         else:
             disk = lib.disk_text()
@@ -440,9 +578,12 @@ class CollectionControls(W.QWidget):
                 lines.append(disk)
             if stale:
                 lines.append(stale)
-            kind = 'alert' if disk else 'info' if pending or stale else None
+            kind = 'reload' if disk or lib.load_errors or pending or stale else None
+            if lib.load_errors:
+                lines.extend(lib.load_errors.values())
         if kind:
-            lines.append('Click Reload Collection to use them.' if pending or disk else
+            lines.append('Click Reload Collection to retry.' if lib.load_errors else
+                         'Click Reload Collection to use them.' if pending or disk else
                          'Click Reload Collection to update this view.')
         self.reload_button.set_hint(kind)
         self.reload_button.setToolTip('\n'.join(lines) if lines else
@@ -460,26 +601,28 @@ class CollectionControls(W.QWidget):
         pending = lib.pending_inputs()
         values = ((self.list_button,self.list_indicator,sources(lib.image_folder,lib.list_file),
                    sources(applied['image_folder'],applied['list_file']),
-                   bool({'image_folder','list_file'} & set(pending)),s.ready,s.list_error,(),
-                   lib.input_loading('image_folder','list_file')),
+                   bool({'image_folder','list_file'} & set(pending)),s.ready,s.list_error,()),
                   (self.mask_button,self.mask_indicator,lib.mask_folder,applied['mask_folder'],
                    'mask_folder' in pending,s.masks_ready,s.mask_error,
-                   tuple(x for x in s.slides if not x.mask_paths or len(x.mask_paths)>1) if s.ready else (),
-                   lib.input_loading('mask_folder')),
+                   tuple(x for x in s.slides if not x.mask_paths or len(x.mask_paths)>1) if s.ready else ()),
                   (self.mapping_button,self.mapping_indicator,lib.mapping_folder,applied['mapping_folder'],
                    'mapping_folder' in pending,s.mappings_ready,s.mapping_error,
-                   tuple(x for x in s.slides if not x.csv_paths or len(x.csv_paths)>1) if s.ready else (),
-                   lib.input_loading('mapping_folder')))
-        for button,indicator,path,loaded_path,changed,ready,error,issues,indexing in values:
-            if changed:
+                   tuple(x for x in s.slides if not x.csv_paths or len(x.csv_paths)>1) if s.ready else ()))
+        for button,indicator,path,loaded_path,changed,ready,error,issues in values:
+            error_key = ('image_folder','list_file') if button is self.list_button else (
+                ('mask_folder',) if button is self.mask_button else ('mapping_folder',))
+            load_error = '\n'.join(lib.load_errors[key] for key in error_key if key in lib.load_errors)
+            if load_error:
+                kind = 'warning'
+                button.setToolTip(load_error+'\nPrevious collection is still active. Correct the input and load again.')
+            elif changed:
                 # ⓘ: chosen but not applied; the collection still uses what it loaded.
                 kind = 'info'
                 button.setToolTip('Changed, not applied yet.\nNew: '+(shown_paths(path).replace('\n','\nNew: ') or 'none')
                                   +'\nLoaded: '+(shown_paths(loaded_path).replace('\n','\nLoaded: ') or 'none')
-                                  +'\nClick Reload Collection to use it.')
+                                  +'\nClick '+('Reload Collection' if lib.has_collection else 'Load Collection')+' to use it.')
             else:
-                # Each row follows its own input: one still indexing does not hide another's ✓.
-                kind = ('info' if indexing and path else 'warning' if path and (error or issues)
+                kind = ('warning' if path and (error or issues)
                         else 'success' if path and ready else None)
                 explanation = error or lib.status()
                 if path and ready and issues:
@@ -491,6 +634,10 @@ class CollectionControls(W.QWidget):
                 indicator.setPixmap(ring_pixmap(kind,16,screen=button.screen()))
         if lib.loading:
             summary = 'Checking collection…'
+        elif lib.load_errors:
+            summary = 'Load failed; previous collection kept' if lib.has_collection else 'Collection load failed'
+        elif not lib.has_collection:
+            summary = 'Ready to load' if lib.choices_complete else 'Collection setup incomplete'
         elif pending:
             summary = 'Changes not applied: click Reload Collection'
         elif s.search_ready:
@@ -499,10 +646,18 @@ class CollectionControls(W.QWidget):
             summary = 'Collection setup incomplete'
         self.status.setText(summary)
         self.status.setToolTip(lib.status())
-        self.status.setProperty('warning',bool(s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous))
+        self.status.setProperty('warning',bool(lib.load_errors or s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous))
         self.status.style().unpolish(self.status); self.status.style().polish(self.status)
-        self.reload_button.setEnabled(bool(lib.image_folder or lib.list_file or lib.mask_folder or lib.mapping_folder) and not lib.loading)
-        self.missing_button.setVisible(bool(s.missing or s.ambiguous) and not lib.loading)
+        self.reload_button.setText('Reload Collection' if lib.has_collection else 'Load Collection')
+        self.reload_button.setEnabled(lib.choices_complete and not lib.loading)
+        self.missing_button.setVisible(bool(s.missing or s.ambiguous))
+        for button in (self.list_button,self.mask_button,self.mapping_button):
+            button.setEnabled(not lib.loading)
+        if lib.loading:
+            self.source_menu.close_smoothly()
+            self.loading_overlay.begin(lib.loading_stage)
+        else:
+            self.loading_overlay.end()
         self.refresh_reload()
         self.report_reload()
 
@@ -585,13 +740,13 @@ class CollectionLabel(W.QWidget):
 
     def kind(self):
         lib,s = self.library,self.library.snapshot
-        if lib.loading or not self.name:
+        if not self.name:
             return None
         if lib.disk_changes:
             return 'alert'
         if lib.pending_inputs():
             return 'info'
-        if s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous:
+        if lib.load_errors or s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous:
             return 'warning'
         return 'success' if s.search_ready else None
 
@@ -608,7 +763,7 @@ class CollectionLabel(W.QWidget):
         if kind:
             self.mark.setPixmap(ring_pixmap(kind,16,screen=self.screen()))
         if lib.loading:
-            lines = ['Indexing the slide collection…']
+            lines = ['Loading a new slide collection. The previous collection remains active.']
         elif self.name:
             lines = ['Slide collection of this window']
             for key,label in (('image_folder','PNG folder'),('list_file','WSI list'),
@@ -621,5 +776,5 @@ class CollectionLabel(W.QWidget):
             if lib.disk_changes:
                 lines.append(lib.disk_text())
         else:
-            lines = ['Select the slide sources, Mask Folder and Mapping Folder in the sidebar.']
+            lines = ['Select the slide sources, Mask Folder and Mapping Folder, then click Load Collection.']
         self.setToolTip('\n'.join(lines))

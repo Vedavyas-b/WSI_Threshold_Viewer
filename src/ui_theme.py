@@ -226,6 +226,9 @@ QCheckBox { spacing: 8px; padding: 3px 0; }
 QFrame#workspaceLoadingCard { background: #ffffff; border: 1px solid #dce2ea; border-radius: 12px; }
 QLabel#workspaceLoadingTitle { color: #1d2939; font-size: 17px; font-weight: 600; background: transparent; border: none; }
 QLabel#workspaceLoadingText { color: #64748b; background: transparent; border: none; }
+QFrame#collectionLoadingCard { background: #ffffff; border: 1px solid #dce2ea; border-radius: 9px; }
+QLabel#collectionLoadingTitle { color: #1d2939; font-size: 12px; font-weight: 600; background: transparent; border: none; }
+QLabel#collectionLoadingText { color: #64748b; font-size: 11px; background: transparent; border: none; }
 QProgressBar { background: #eef2f6; border: none; border-radius: 3px; }
 QProgressBar::chunk { background: #91cbd0; border-radius: 3px; }
 QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }

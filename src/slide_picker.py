@@ -262,11 +262,11 @@ class PaneLibrarySearch(W.QWidget):
 
     def refresh(self):
         self.snapshot = self.library.snapshot
-        ready = self.snapshot.search_ready and not self.library.loading
+        ready = self.snapshot.search_ready
         self.search.setEnabled(ready)
         self.search.setPlaceholderText('Search WSI by name or ID' if ready else 'Collection setup required')
         self.search.setToolTip('Search the uploaded WSI list.' if ready else
-                               'Select slide sources, a Mask Folder and a Mapping Folder in the sidebar.')
+                               'Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
         self.update_results()
 
     def update_results(self,*args):
@@ -281,10 +281,10 @@ class PaneLibrarySearch(W.QWidget):
         self.results.scrollToTop()
         self.animate_list(self.wanted_list_height())
         count = len(self.matches)
-        if self.library.loading:
+        if self.library.loading and not ready:
             text = 'Indexing slide collection…'
         elif not ready:
-            text = 'Select slide sources, a Mask Folder and a Mapping Folder in the sidebar to search here.'
+            text = 'Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection to search here.'
         elif not query:
             text = 'Search the uploaded WSI list to load a slide into this pane.'
         else:

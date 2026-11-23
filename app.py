@@ -304,10 +304,10 @@ class Window(PaintedTitleBar,W.QMainWindow):
             self.slide_search.setFocus(C.Qt.ShortcutFocusReason)
             self.slide_search.selectAll()
         else:
-            self.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder to enable search.')
+            self.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
 
     def library_changed(self):
-        self.slide_search.set_snapshot(self.library.snapshot,self.library.loading)
+        self.slide_search.set_snapshot(self.library.snapshot,self.library.loading and not self.library.has_collection)
 
     def search_display_defaults(self):
         tab = self.tabs.currentWidget()
@@ -322,10 +322,10 @@ class Window(PaintedTitleBar,W.QMainWindow):
             self.slide_search.clear()
 
     def open_library_slide(self,record,defaults=None):
-        if self.library.loading:
+        if self.library.loading and not self.library.has_collection:
             return
         if not self.library.snapshot.search_ready:
-            self.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder to enable search.')
+            self.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
             return
         # Resolve identity in the current index, not a stale popup's mapping.
         record = self.library.snapshot.resolve('',record.identity)
@@ -458,8 +458,6 @@ class Window(PaintedTitleBar,W.QMainWindow):
         for button in (controls.list_button,controls.mask_button,controls.mapping_button,
                        controls.reload_button,controls.missing_button):
             button.setMinimumHeight(36)
-        # With no tab open every change applies at once, so there is nothing to reload.
-        controls.reload_button.hide()
         card_layout.addWidget(controls)
         card_layout.addSpacing(20)
         divider = W.QFrame()
@@ -504,7 +502,6 @@ class Window(PaintedTitleBar,W.QMainWindow):
 
     def update_empty_state(self,*args):
         self.tab_stack.setCurrentIndex(0 if self.tabs.count() else 1)
-        self.library.set_apply_at_once(not self.tabs.count())
         if not self.tabs.count():
             # Closing the last tab passes focus on as if by Tab, which rings the first
             # button. After Qt has moved it, take it back to the page.
