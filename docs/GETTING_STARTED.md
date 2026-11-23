@@ -101,7 +101,9 @@ image folder. That text file contains one `.svs` or `.ndpi` path per line.
 
 1. Click **Select Mask Folder** and select `masks`.
 2. Click **Select Mapping Folder** and select `mapping`.
-3. Read the status beneath the buttons.
+3. Click **Load Collection**. A loading card appears over the three selection
+   buttons and names the input currently being read. Wait for it to finish.
+4. Read the status beneath the buttons and the brief completion notice.
 
 <p align="center"><a href="images/getting-started/05_collection_ready.png"><img src="images/getting-started/05_collection_ready.png" alt="A complete collection with both demonstration views ready" width="480"></a></p>
 
@@ -113,7 +115,9 @@ search field at the top is enabled. If **View Issues** appears, inspect the
 missing or ambiguous matches before opening the affected slide.
 
 After changing folders in an already configured collection, click **Reload
-Collection** to apply the changes. Details:
+Collection** to apply the changes. The existing collection remains available
+while only the changed inputs are indexed. If loading fails, it remains active;
+hover over the marked input for the error. Details:
 [Open a slide from the collection](USER_GUIDE.md#open-a-slide-from-the-collection).
 
 ## 4. Find and open a slide
@@ -409,7 +413,7 @@ Details: [Tabs](USER_GUIDE.md#tabs) and
 
 | What you see                                 | What to check or do                                                                  |
 | -------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Search is disabled                           | Select slide sources, a mask folder, and a mapping folder                            |
+| Search is disabled                           | Select slide sources, a mask folder, and a mapping folder; click Load Collection      |
 | A slide appears under View Issues            | Check for missing files or multiple matches; inspect View Issues for the slide name  |
 | Folder contents changed but search looks old | Click Reload Collection                                                              |
 | No Thresholds Entered                        | Enter and commit both LT and UT; placeholders are not values                         |
