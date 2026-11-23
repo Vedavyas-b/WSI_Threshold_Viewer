@@ -204,70 +204,92 @@ class CollectionSnapshot(LibrarySnapshot):
         return tuple(s for s in self.slides if s.source_ambiguous or len(s.mask_paths)>1 or len(s.csv_paths)>1)
 
 
-def build_collection(*,source_mode='images',image_folder='',list_file='',mask_folder='',mapping_folder=''):
-    if source_mode not in ('images','wsi','both'):
-        raise ValueError('Source mode must be images, wsi or both.')
-    paths,masks,mappings = (),{},{}
-    source_error = mask_error = mapping_error = ''
-    kinds = {}
-    def kind(path):
-        identity = path_identity(path)
-        if identity not in kinds:
-            with Image.open(path) as image:
-                kinds[identity] = ('base' if image.mode in ('RGB','RGBA') else
-                                   'mask' if image.mode in ('1','L') else 'unsupported')
-        return kinds[identity]
-    image_error = wsi_error = ''
-    images,wsis = (),()
-    files = {}
-    if image_folder:
-        try:
-            found,state = scan_folder(image_folder,IMAGE_EXTENSIONS)
-            images = tuple(p for p in found if kind(p)=='base')
-            if not images:
+@dataclass(frozen=True)
+class InputIndex:
+    """One input of a collection, indexed on its own. found: the base images or WSIs
+    (a tuple of paths) for a source, {slide id: paths} for the mask or mapping folder.
+    state: the files as they were (see CollectionSnapshot.files), or None on error."""
+    value: str = ''
+    found: object = ()
+    state: object = None
+    error: str = ''
+
+
+# How each input's failure is introduced.
+INPUT_ERRORS = {'image_folder':'Base images unavailable','list_file':'WSI list unavailable',
+                'mask_folder':'Mask folder unavailable','mapping_folder':'Mapping folder unavailable'}
+GROUPED = ('mask_folder','mapping_folder')
+
+
+def image_kind(path):
+    """'base' (RGB/RGBA), 'mask' (1-bit or grayscale) or 'unsupported', from the header."""
+    with Image.open(path) as image:
+        return 'base' if image.mode in ('RGB','RGBA') else 'mask' if image.mode in ('1','L') else 'unsupported'
+
+
+def index_input(name,value):
+    """Index one input (image_folder, list_file, mask_folder or mapping_folder) on its
+    own: what it holds and its files' state. Errors are returned, not raised, so one
+    input never hides another."""
+    empty = {} if name in GROUPED else ()
+    if not value:
+        return InputIndex(found=empty)
+    try:
+        if name == 'image_folder':
+            found,state = scan_folder(value,IMAGE_EXTENSIONS)
+            found = tuple(path for path in found if image_kind(path) == 'base')
+            if not found:
                 raise ValueError('No supported base images found.')
-            files['image_folder'] = state
-        except (OSError,ValueError) as exc:
-            image_error = f'Base images unavailable: {exc}'
-    if list_file:
-        try:
-            state = list_state(list_file)
-            wsis = read_slide_list(list_file)
-            files['list_file'] = state
-        except (OSError,ValueError,UnicodeError) as exc:
-            wsi_error = f'WSI list unavailable: {exc}'
-    paths = (*images,*wsis)
-    source_error = ' · '.join(error for error in (image_error,wsi_error) if error)
-    source_mode = 'both' if image_folder and list_file else 'wsi' if list_file else 'images'
-    if mask_folder:
-        try:
-            found,state = scan_folder(mask_folder,IMAGE_EXTENSIONS)
-            candidates = (p for p in found if kind(p) == 'mask')
-            masks = group_paths(candidates,lambda p:mask_id(p) or slide_id(p))
-            files['mask_folder'] = state
-        except (OSError,ValueError) as exc:
-            mask_error = f'Mask folder unavailable: {exc}'
-    if mapping_folder:
-        try:
-            found,state = scan_folder(mapping_folder,{'.csv'})
-            mappings = group_paths(found)
-            files['mapping_folder'] = state
-        except (OSError,ValueError) as exc:
-            mapping_error = f'Mapping folder unavailable: {exc}'
+        elif name == 'list_file':
+            state = list_state(value)
+            found = read_slide_list(value)
+        elif name == 'mask_folder':
+            found,state = scan_folder(value,IMAGE_EXTENSIONS)
+            found = group_paths((path for path in found if image_kind(path) == 'mask'),
+                                lambda path:mask_id(path) or slide_id(path))
+        elif name == 'mapping_folder':
+            found,state = scan_folder(value,{'.csv'})
+            found = group_paths(found)
+        else:
+            raise ValueError(f'Unknown collection input: {name}')
+    except (OSError,ValueError,UnicodeError) as exc:
+        return InputIndex(str(value),empty,None,f'{INPUT_ERRORS[name]}: {exc}')
+    return InputIndex(str(value),found,state)
+
+
+def combine_collection(indexes):
+    """The collection from its inputs' indexes ({input: InputIndex}): matching only,
+    in memory, with no file access."""
+    get = lambda name:indexes.get(name) or InputIndex(found={} if name in GROUPED else ())
+    images,wsis,masks,mappings = (get(name) for name in ('image_folder','list_file','mask_folder','mapping_folder'))
+    paths = (*images.found,*wsis.found)
+    source_error = ' · '.join(error for error in (images.error,wsis.error) if error)
+    source_mode = 'both' if images.value and wsis.value else 'wsi' if wsis.value else 'images'
+    files = {name:index.state for name,index in (('image_folder',images),('list_file',wsis),
+             ('mask_folder',masks),('mapping_folder',mappings)) if index.state is not None}
     def representation(path):
         return slide_id(path),('WSI' if ntpath.splitext(path)[1].casefold() in WSI_EXTENSIONS else 'PNG')
     sources = group_paths(paths,representation)
-    mask_ready = bool(mask_folder) and not mask_error
-    mapping_ready = bool(mapping_folder) and not mapping_error
+    mask_ready = bool(masks.value) and not masks.error
+    mapping_ready = bool(mappings.value) and not mappings.error
     slides = tuple(CollectionSlide(
         identity=path_identity(path),name=slide_id(path),path=path,
-        csv_paths=mappings.get(slide_id(path),()),mappings_available=mapping_ready,
-        mask_paths=masks.get(slide_id(path),()),masks_available=mask_ready,
+        csv_paths=mappings.found.get(slide_id(path),()),mappings_available=mapping_ready,
+        mask_paths=masks.found.get(slide_id(path),()),masks_available=mask_ready,
         source_paths=sources[representation(path)],
         folder_hint=ntpath.dirname(path) if len(sources[representation(path)])>1 else '') for path in paths)
-    return CollectionSnapshot(list_file=str(list_file),
-        mapping_folder=str(mapping_folder),slides=slides,list_error=source_error,
-        mapping_error=mapping_error,source_mode=source_mode,
-        image_folder=str(image_folder),
-        mask_folder=str(mask_folder),mask_error=mask_error,image_error=image_error,wsi_error=wsi_error,
+    return CollectionSnapshot(list_file=wsis.value,
+        mapping_folder=mappings.value,slides=slides,list_error=source_error,
+        mapping_error=mappings.error,source_mode=source_mode,
+        image_folder=images.value,
+        mask_folder=masks.value,mask_error=masks.error,image_error=images.error,wsi_error=wsis.error,
         files=files)
+
+
+def build_collection(*,source_mode='images',image_folder='',list_file='',mask_folder='',mapping_folder=''):
+    """Index every input and match them, in one go (see index_input and
+    combine_collection, which the window uses to index each input on its own)."""
+    if source_mode not in ('images','wsi','both'):
+        raise ValueError('Source mode must be images, wsi or both.')
+    values = dict(image_folder=image_folder,list_file=list_file,mask_folder=mask_folder,mapping_folder=mapping_folder)
+    return combine_collection({name:index_input(name,value) for name,value in values.items()})
