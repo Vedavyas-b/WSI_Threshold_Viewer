@@ -97,9 +97,10 @@ In **Slide Collection (Shared Across Tabs)**, select:
 2. **Select Mask Folder** containing the supplied final tissue masks.
 3. **Select Mapping Folder** containing the inference CSVs.
 
-You can choose these in any order and one straight after another: each is read
-as soon as you choose it, while you pick the next, and the mark beside each
-button shows its own progress. Choosing one again reads only that one.
+You can choose these in any order. Once all three selections are present, click
+**Load Collection**. One loading card covers the three selection buttons while
+the app reads the sources, masks and mappings in order. Its text names the
+current step. When it finishes, a notice reports how many views are ready.
 
 A folder can hold both base images and masks and be selected for both purposes.
 RGB/RGBA headers identify base images; grayscale/1-bit headers identify masks.
@@ -110,31 +111,32 @@ or white (0/255 after reading), and dimensions must match the analysis image.
 Provide a final mask incorporating any organ-specific ignore regions; separate
 ignore masks are not automatically subtracted.
 
-Search enables after all selections are indexed. The status reports how many
+Search enables after the collection loads. The status reports how many
 views are ready, for example **34/36 views ready to open**. **View Issues**
 shows affected slides; ready slides remain usable. Reload Collection refreshes
-filenames and image headers without decoding full images or opening WSIs; a
-short notice confirms when it finishes, with the number of views ready.
+only changed inputs, using cached indexes for the rest. It reads filenames and
+image headers without decoding full images or opening WSIs. It checks for added
+and removed folder files and compares the WSI list's contents. If nothing has
+changed, a short notice says so; otherwise the notice gives the number of views ready.
 Setup is session-only.
 
 ### Changes and Reload Collection
 
-While you are still setting up, each selection loads at once. Once the collection
-is complete, it stays as loaded until you click **Reload Collection**:
+Selecting a new path or removing a source stages the change. Click **Reload
+Collection** to apply it. The previous collection stays available during the
+load and remains active if any input fails; the affected button shows an error.
+After a successful load, the new collection becomes active:
 
 - **ⓘ on a folder or source button**: you chose a different folder or list, but it
   is not applied yet. Search and the open views keep using the loaded collection.
   Hover over it to see the new and the loaded paths. **Remove PNG Folder** and
-  **Remove WSI List** in the source menu apply at once, without Reload.
-- **⚠ (amber triangle) on Reload Collection**: files were added, removed or updated in
-  the loaded folders or WSI list since they were loaded. Hover over it to see how
-  many, then reload to use them. The app checks when you switch back to it and
-  every five minutes; it compares file names, sizes and times (and the WSI list's
-  contents, so an edit that is undone no longer counts).
-- **ⓘ on Reload Collection**: this tab's view uses an older mask or mapping CSV
-  than the collection, for example after a reload in another tab. Each view
-  remembers the contents of its mask and CSV, so if a changed file is put back
-  as it was, the ⓘ clears in every tab that still shows the original.
+  **Remove WSI List** in the source menu are also applied on Reload.
+- **Amber circular arrow on Reload Collection**: a selected input changed, files
+  were added, removed or updated on disk, this tab uses an older mask or mapping
+  CSV, or the last load failed. Hover over the button for the specific reason. The app
+  checks loaded files when you switch back to it and every five minutes. Each
+  view remembers its mask and CSV contents, so restoring a file to its original
+  contents clears its reload mark.
 
 Reload Collection updates the view of the tab where you click it: a changed
 mask or mapping CSV is swapped in and the distance map rebuilt, keeping the
@@ -151,19 +153,17 @@ folder) keeps its current files, and the notice says so.
 
 When every tab is closed, the screen shows the same collection buttons, with
 **New WSI Tab** and **Open Saved View…**. The collection stays loaded, and the top
-search still opens a slide in a new tab. With no views open there is nothing to
-keep as it was, so there is no Reload Collection: a folder or list you choose
-there applies at once, and files changed on disk are picked up by themselves.
-Changes still waiting for Reload are also applied when the last tab closes.
+search still opens a slide in a new tab. Changed inputs and files on disk still
+wait for **Reload Collection**, even when no tab is open.
 
 ### Search and opening
 
 Use the top search or Ctrl+F. Matches show a pastel **PNG** or **WSI** badge
-before mask and CSV availability. Selecting an image folder and a WSI TXT keeps
+before mask and CSV availability. Loading both an image folder and a WSI TXT keeps
 both indexed: 20 slides available in both forms give 40 selectable views. Each
-representation uses the matching supplied mask and CSV. Selecting one leaves
-already loaded tabs unchanged. The source menu can remove either selection from
-the collection without deleting files or closing tabs. PNG is the base-image
+representation uses the matching supplied mask and CSV. Loading a new source leaves
+already loaded tabs unchanged. The source menu can stage removal of either
+selection; Reload applies it without deleting files or closing tabs. PNG is the base-image
 badge; other supported raster formats still work.
 Choose by mouse or arrows/Enter; an unselected Enter opens only a unique match.
 Missing or ambiguous inputs block only that slide. Search reads its memory index,

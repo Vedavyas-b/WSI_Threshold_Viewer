@@ -252,12 +252,12 @@ entry is preferred over the plain key, so one file can serve both systems.
 Image headers classify RGB/RGBA versus L/1; source/mask/CSV identities and
 ambiguities are independent. Each input (base-image folder, WSI list, mask folder,
 mapping folder) is indexed on its own (`index_input`), and `combine_collection`
-matches them in memory. `collection_controller.py` runs one worker per input, so
-an input chosen while another is still indexing neither waits for it nor reads it
-again; a newer choice of the same input restarts only that input, and Reload
-Collection reads them all. The collection pickers open with `open_picker`
-(`QFileDialog.open()`, not a blocking static call), so indexing continues behind
-them. Configuration is session-only.
+matches them in memory. Selection only stages paths. **Load Collection** starts
+one worker that reads the selected inputs in order; later **Reload Collection**
+checks for changed files and reindexes only affected inputs, reusing the other
+indexes. A successful result replaces the collection atomically. A failed reload
+keeps the previous collection available. The pickers use nonblocking
+`QFileDialog.open()` calls. Configuration is session-only.
 
 `collection_controls.py` supplies the source menu, mask/mapping selectors, compact
 readiness status and View Issues. Top search and Compare pane search use the same

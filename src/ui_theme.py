@@ -193,7 +193,10 @@ QPushButton[keyboardFocus="true"]:focus { border-color: #0f7e87; }
 QPushButton[loaded="true"] { background: #eef8f8; border-color: #b4d8dc; color: #0b5f66; }
 QPushButton[loaded="true"]:hover { background: #dceff0; border-color: #b4d8dc; }
 QPushButton[loaded="true"]:pressed { background: #dceff0; border-color: #0f7e87; }
+QPushButton#sourceButton[popupOpen="true"] { background: #dceff0; }
 QPushButton[loaded="true"][keyboardFocus="true"]:focus { border-color: #0f7e87; }
+QPushButton#sourceButton[keyboardFocus="true"]:focus { border-color: #cbd5e1; }
+QPushButton#sourceButton[loaded="true"][keyboardFocus="true"]:focus { border-color: #b4d8dc; }
 QPushButton#inputChip { padding: 2px 10px; border-radius: 11px; font-size: 12px; min-height: 16px; }
 QPushButton#inputChip[loaded="true"]:hover { background: #dceff0; border-color: #0f7e87; }
 QPushButton#inputChip[loaded="false"] { background: #ffffff; border: 1px solid #cbd5e1; color: #64748b; }
@@ -223,6 +226,9 @@ QCheckBox { spacing: 8px; padding: 3px 0; }
 QFrame#workspaceLoadingCard { background: #ffffff; border: 1px solid #dce2ea; border-radius: 12px; }
 QLabel#workspaceLoadingTitle { color: #1d2939; font-size: 17px; font-weight: 600; background: transparent; border: none; }
 QLabel#workspaceLoadingText { color: #64748b; background: transparent; border: none; }
+QFrame#collectionLoadingCard { background: #ffffff; border: 1px solid #dce2ea; border-radius: 9px; }
+QLabel#collectionLoadingTitle { color: #1d2939; font-size: 12px; font-weight: 600; background: transparent; border: none; }
+QLabel#collectionLoadingText { color: #64748b; font-size: 11px; background: transparent; border: none; }
 QProgressBar { background: #eef2f6; border: none; border-radius: 3px; }
 QProgressBar::chunk { background: #91cbd0; border-radius: 3px; }
 QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }

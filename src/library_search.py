@@ -320,10 +320,10 @@ class SearchBox(W.QLineEdit):
         self.setEnabled(snapshot.search_ready and not loading)
         self.setPlaceholderText('Indexing slide collection…' if loading else
                                'Search WSI by name or ID… (Ctrl+F)' if snapshot.search_ready
-                               else 'Select Sources, Mask and Mapping Folders')
+                               else 'Select Sources, Mask and Mapping Folders, then Load')
         self.setToolTip('Indexing slide collection. Please wait…' if loading else
                         'Search by WSI name or ID (Ctrl+F).' if snapshot.search_ready else
-                        'Select slide sources, a Mask Folder and a Mapping Folder to enable search.')
+                        'Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
         if self.popup is not None:
             self.popup.dismiss()
 

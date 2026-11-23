@@ -63,21 +63,24 @@ WATCHED = {'image_folder':('Base images folder',IMAGE_EXTENSIONS),'list_file':('
            'mask_folder':('Mask folder',IMAGE_EXTENSIONS),'mapping_folder':('Mapping folder',{'.csv'})}
 
 
-def disk_changes(snapshot):
+def disk_changes(snapshot,*,strict=False):
     """{input: 'n added, n removed, n updated'} for files changed on disk since the
-    snapshot was built. Only names, sizes and times are read, never the files. An
-    unreachable folder is skipped: the check stays quiet rather than warn."""
+    snapshot was built. Folder checks read names, sizes and times, not pixels.
+    A routine check skips unreachable inputs; an explicit reload marks them so
+    the affected input is retried and can report its error. Explicit reloads
+    always hash the small WSI list, even if its size and time are unchanged."""
     changes = {}
     for key,before in snapshot.files.items():
         path = getattr(snapshot,key)
         try:
             if key == 'list_file':
-                # The small list is read again only when its size or time changed.
-                if file_state(path) != before[:2] and file_digest(path) != before[2]:
+                if (strict or file_state(path) != before[:2]) and file_digest(path) != before[2]:
                     changes[key] = 'updated'
                 continue
             now = scan_folder(path,WATCHED[key][1])[1]
         except (OSError,ValueError):
+            if strict:
+                changes[key] = 'unavailable'
             continue
         counts = ((len(now.keys()-before.keys()),'added'),(len(before.keys()-now.keys()),'removed'),
                   (sum(now[name] != before[name] for name in now.keys() & before.keys()),'updated'))

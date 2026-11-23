@@ -950,7 +950,7 @@ class WsiTab(W.QWidget):
 
     def update_controls(self):
         self.update_sidebar_panes()
-        # The ⓘ on Reload Collection follows this tab's views (it is cheap: at most two).
+        # The reload arrow follows this tab's views (it is cheap: at most two).
         self.library_controls.refresh_reload()
         self.compare.setEnabled(self.library_pending_key is None
                                 and not (self.busy and self.pane_library_request is not None))
@@ -2462,7 +2462,7 @@ class WsiTab(W.QWidget):
             return False
         library = self.window.library
         if library.loading or not library.snapshot.search_ready:
-            self.window.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder to enable search.')
+            self.window.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
             return False
         record = library.snapshot.resolve('',record.identity)
         if record is None:
@@ -2678,7 +2678,7 @@ class WsiTab(W.QWidget):
         return 'new '+' and '.join(('tissue mask' if key == 'mask' else 'mapping CSV') for key in changes)
 
     def stale_collection_text(self):
-        """For the ⓘ on Reload Collection: this tab's views that are older than the collection."""
+        """For Reload Collection's arrow: views older than the collection."""
         if self.busy:
             return ''
         updates,_ = self.collection_updates()

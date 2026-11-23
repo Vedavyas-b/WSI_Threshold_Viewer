@@ -1,8 +1,9 @@
-"""Ring icons (green tick / amber ! / info i) drawn for the exact size and screen scaling.
+"""Collection indicators drawn for the exact size and screen scaling.
 
 Source: KNN Distance Explorer, src/native_controls.py (same author, Vedavyas;
 internal project, no third-party licence).
 """
+import math
 from PySide6 import QtCore as C, QtGui as G
 
 SUCCESS_COLOR = "#1a8f4a"
@@ -33,9 +34,34 @@ def _draw_alert_icon(painter, side, color):
     painter.drawEllipse(C.QPointF(side * .5, side * .75), dot, dot)
 
 
+def _draw_reload_icon(painter, side, color):
+    """A clockwise open circle with an arrowhead, sized like the other hints."""
+    painter.setRenderHint(G.QPainter.RenderHint.Antialiasing)
+    width = max(1.5, side * .10)
+    pen = G.QPen(G.QColor(color), width)
+    pen.setCapStyle(C.Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(C.Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(C.Qt.BrushStyle.NoBrush)
+    inset = width / 2 + side * .08
+    circle = C.QRectF(inset, inset, side - 2 * inset, side - 2 * inset)
+    painter.drawArc(circle, 45 * 16, -300 * 16)
+    angle = math.radians(105)  # endpoint of the clockwise arc
+    radius = circle.width() / 2
+    tip = C.QPointF(side / 2 + radius * math.cos(angle),
+                    side / 2 - radius * math.sin(angle))
+    direction = C.QPointF(math.sin(angle), math.cos(angle))
+    back = tip - direction * (side * .19)
+    wing = C.QPointF(-direction.y(), direction.x()) * (side * .10)
+    painter.drawPolyline(G.QPolygonF([back + wing, tip, back - wing]))
+
+
 def _draw_ring_icon(painter, side, kind, color):
     if kind == "alert":
         _draw_alert_icon(painter, side, color)
+        return
+    if kind == "reload":
+        _draw_reload_icon(painter, side, color)
         return
     painter.setRenderHint(G.QPainter.RenderHint.Antialiasing)
     ring = max(1.5, side * .09)                 # ring line never thinner than 1.5 px
@@ -96,7 +122,7 @@ class _RingIconEngine(G.QIconEngine):
 
 def ring_icon(kind, color=None):
     """QIcon: "success" (green tick), "warning" (amber !), "alert" (amber ⚠ triangle)
-    or "info" (an i; give its color)."""
+    "reload" (amber circular arrow), or "info" (an i; give its color)."""
     return G.QIcon(_RingIconEngine(kind, color or (SUCCESS_COLOR if kind == "success" else WARNING_COLOR)))
 
 

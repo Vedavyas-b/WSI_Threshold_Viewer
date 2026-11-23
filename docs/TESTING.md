@@ -132,7 +132,7 @@ These checks do not measure real-slide memory or timing.
 | --- | --- |
 | `test_slide_library` | TXT parsing, filename coverage, missing and ambiguous mappings, duplicate slide names, ranking |
 | `test_library_workflow` | Session reset, mirrored sidebar controls, coalesced stale reloads, search keyboard/focus/animation, no file access per query, 10k-name timing (advisory), request and default snapshots, tab reuse and focus, manual overrides, cancellation/retry, CSV checks before expensive work |
-| `test_library_indicators` | Mapping folder accepted before any list, search disabled until the TXT, filename matching after the TXT, the change from loaded-folder success to a coverage warning |
+| `test_library_indicators` | Selected paths and input indicators, search readiness after Load Collection, missing matches and coverage warnings |
 | `test_library_focus` | Focus returning to the current image after choosing or cancelling a selector |
 | `test_search_suggestions` | Found/missing/ambiguous statuses, aligned right-hand labels, matching search and popup widths, narrow-field elision, full-name tooltips |
 | `test_mapping_issues_dialog` | Light palette, wrapped and selectable issue rows, no horizontal scroll, screen bounds, clearing the View Missing launcher on dismissal |
@@ -174,12 +174,16 @@ app.
 Run these on Windows with real data. Measure memory and shared-drive
 responsiveness separately before drawing performance conclusions.
 
-**Slide library.** Select a TXT with SVS and NDPI paths, then a mapping folder
-missing some CSVs. Check the coverage count and **View Missing**; unique,
+**Slide library.** Select a TXT with SVS and NDPI paths, a mask folder, and a
+mapping folder missing some CSVs. Click **Load Collection**. Check the coverage
+count and **View Issues**; unique,
 ambiguous and missing-CSV searches; Ctrl+F, arrows, mouse and Escape; layout at a
 screen edge and at 125% and 150% display scaling. Open two slides, change the
-library while a slide is loading, cancel and retry, then close and restart the
-app and confirm the library selections are empty.
+TXT and click **Reload Collection**: only the TXT should be indexed. Add and
+remove files from the selected folders, then reload and check the counts. Click
+Reload again without changes and check the no-change notice. Test a failed
+reload, then close and restart the app and confirm the collection selections
+are empty.
 
 **Supplied masks.** Open a slide through the library. Check the stage progress,
 the threshold prompt and normal results. Try Cancel/Retry, replacing the mask
