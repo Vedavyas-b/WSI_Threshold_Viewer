@@ -845,8 +845,28 @@ class WsiTab(W.QWidget):
             if not view.zoom_enabled:
                 view.zoom_press_position = None
         self.zoom_field.setEnabled(self.active_view.zoom_enabled)
-        self.fit_button.setEnabled(self.active_view.zoom_enabled)
+        self.update_fit_button()
+
+    def fit_needed(self,view):
+        """Whether Fit would change anything for view: it shows an image away from Fit,
+        or (linked in Compare) the other image is. Already at Fit, Fit is disabled."""
+        if not view.zoom_enabled:
+            return False
+        if self.comparing() and self.link_views.isChecked():
+            return any(other.zoom_enabled and other.zoomed_in() for other in (self.view,self.view_b))
+        return view.zoomed_in()
+
+    def update_fit_button(self):
+        """Fit follows the selected image's Fit state; enabling or disabling cross-fades."""
+        if not hasattr(self,'fit_button'):
+            return   # still being built
+        needed = self.fit_needed(self.active_view)
+        if needed != self.fit_button.isEnabled():
+            crossfade(self.fit_button)
+            self.fit_button.setEnabled(needed)
         self.fit_button.setToolTip(self.fit_tooltip())
+        if self.right_detached:
+            self.controls_updated.emit()   # the second window's Fit follows the right image
 
     def threshold_problem(self):
         missing,invalid = [],[]
@@ -1269,6 +1289,8 @@ class WsiTab(W.QWidget):
         self.zoom_field.setAccessibleName('Zoom percentage')
         self.zoom_field.setToolTip('Click an image location, then type a percentage and press Enter to zoom there. 100% is the base image’s native pixel scale, not microscope magnification.')
         self.zoom_field.editingFinished.connect(self.apply_zoom_field)
+        for view in (self.view,self.view_b):
+            view.fit_state_changed.connect(self.update_fit_button)
         self.view.zoom_changed.connect(lambda value:self.sync_zoom_percentage(value) if self.active_view is self.view else None)
         self.view_b.zoom_changed.connect(lambda value:self.sync_zoom_percentage(value) if self.active_view is self.view_b else None)
         zoom_row.addWidget(self.zoom_field)
@@ -1325,6 +1347,8 @@ class WsiTab(W.QWidget):
         self.active_view.set_zoom_percentage(self.zoom_field.value())
 
     def fit_tooltip(self):
+        if self.active_view.zoom_enabled and not self.fit_needed(self.active_view):
+            return 'Already fitted (F)'
         if self.comparing():
             return 'Fit both images (F)' if self.link_views.isChecked() else 'Fit active image (F)'
         return 'Fit image to workspace (F)'
@@ -1333,16 +1357,19 @@ class WsiTab(W.QWidget):
         self.update_zoom_availability()
         if not self.active_view.zoom_enabled:
             return
+        # Chosen by the user (the button or F): glide there rather than jump.
         if not self.comparing() or not self.link_views.isChecked():
-            self.active_view.fit()
+            self.active_view.fit(animate=True)
             return
         if self.view.zoom_enabled:
-            self.view.fit()
+            self.view.fit(animate=True)
         if self.comparing() and self.view_b.zoom_enabled:
-            self.view_b.fit()
+            self.view_b.fit(animate=True)
 
     def sync_views(self,source):
+        # Linked views glide to Fit side by side; each lands on its own exact Fit.
         if (self.syncing_views or self.sidebar_transition or self.view.frozen or self.view_b.frozen
+                or self.view.fit_path is not None or self.view_b.fit_path is not None
                 or not self.comparing() or not self.link_views.isChecked()
                 or not self.navigation_link_available()
                 or self.base is None or not self.right_has_image()):
@@ -1407,7 +1434,7 @@ class WsiTab(W.QWidget):
         if linked and not self.navigation_link_available():
             self.link_views.setChecked(False)
             return
-        self.fit_button.setToolTip(self.fit_tooltip())
+        self.update_fit_button()
         if linked:
             self.sync_views(self.active_view)
 

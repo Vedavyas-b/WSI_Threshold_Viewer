@@ -362,7 +362,7 @@ Controls are available only when they can be used:
 | **Show Overlay**, **Overlay Opacity** | A heatmap |
 | **Build Heatmap** | All three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing) |
 | Typed zoom, wheel zoom and click-to-zoom | An image shown on that side (a WSI or base image is enough; no mask, CSV or thresholds needed) |
-| **Fit (F)** | The same as zoom: an image shown on the selected side |
+| **Fit (F)** | An image shown on the selected side that is not already at Fit (with **Link Zoom and Pan**, either side). At Fit it is greyed out: **Already fitted (F)** |
 
 Keyboard shortcuts follow the same rules.
 
@@ -403,7 +403,9 @@ The **View** section holds **Compare (C)**, **Show Overlay (H)**, **Link Zoom an
 Pan** (in Compare), then the zoom percentage and **Fit (F)**.
 
 - New images open fitted to the workspace. Fit follows window and tab size
-  changes until you zoom; **Fit (F)** restores it.
+  changes until you zoom; **Fit (F)** restores it, gliding back over a fraction
+  of a second rather than jumping. Zooming or dragging during that glide stops it
+  where it is. Fit is greyed out while the image is already at Fit.
 - Fit is as far out as the view goes: the mouse wheel stops there, and a typed
   percentage below it shows the image fitted instead.
 - To zoom to a place, click it in the image, then type a zoom percentage and

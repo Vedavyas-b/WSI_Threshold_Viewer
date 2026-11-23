@@ -301,9 +301,14 @@ class CompanionSidebar(W.QWidget):
             self.status.setToolTip(tab.status.toolTip())
             if not self.zoom.hasFocus():
                 self.zoom.setValue(tab.view_b.transform().m11()*100)
-            for control in (self.zoom,self.fit):
-                control.setEnabled(tab.view_b.zoom_enabled)
-            self.fit.setToolTip(tab.fit_tooltip())
+            self.zoom.setEnabled(tab.view_b.zoom_enabled)
+            # Fit as in the main window: off while the right image is already at Fit.
+            needed = tab.fit_needed(tab.view_b)
+            if needed != self.fit.isEnabled():
+                crossfade(self.fit)
+                self.fit.setEnabled(needed)
+            self.fit.setToolTip('Already fitted (F)' if tab.view_b.zoom_enabled and not needed
+                                else tab.fit_tooltip())
         finally:
             del blockers
 
