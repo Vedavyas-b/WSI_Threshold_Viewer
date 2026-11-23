@@ -97,6 +97,10 @@ In **Slide Collection (Shared Across Tabs)**, select:
 2. **Select Mask Folder** containing the supplied final tissue masks.
 3. **Select Mapping Folder** containing the inference CSVs.
 
+You can choose these in any order and one straight after another: each is read
+as soon as you choose it, while you pick the next, and the mark beside each
+button shows its own progress. Choosing one again reads only that one.
+
 A folder can hold both base images and masks and be selected for both purposes.
 RGB/RGBA headers identify base images; grayscale/1-bit headers identify masks.
 Filename IDs pair the files: `slide.svs.png`, `slide.svs_mask.png` and `slide.csv`

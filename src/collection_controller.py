@@ -4,11 +4,15 @@ The loaded collection changes only when it is reloaded. Until the collection is
 complete (search ready), each chosen input loads at once; after that a changed
 input waits for Reload Collection and is only marked as changed. A light check
 in the background notices files added, removed or updated in the loaded inputs.
+
+Each input is indexed on its own worker, so choosing the mask folder while the
+WSI list is still being read neither waits for it nor reads it again. When an
+input finishes, the inputs are matched again in memory (combine_collection).
 """
 import time
 from PySide6 import QtCore as C, QtWidgets as W
 from file_tasks import Job
-from slide_collection import WATCHED, CollectionSnapshot, build_collection, disk_changes, file_digest
+from slide_collection import WATCHED, CollectionSnapshot, InputIndex, combine_collection, disk_changes, file_digest, index_input
 from slide_library import path_identity
 
 INPUTS = ('image_folder','list_file','mask_folder','mapping_folder')
@@ -61,9 +65,16 @@ class CollectionController(C.QObject):
         self.snapshot = CollectionSnapshot()
         self.loading = False
         self.revision = 0
-        self.job = None
+        # Each applied input's index, and its job while one runs: {input: (token, Job)}.
+        # A token newer than the running job's means it restarts when it ends.
+        self.indexes = {name:InputIndex(found={} if name in ('mask_folder','mapping_folder') else ())
+                        for name in INPUTS}
+        self.jobs = {}
+        self.tokens = dict.fromkeys(INPUTS,0)
+        # One worker per input: they mostly wait on the shared drive, so together they
+        # take about as long as the slowest one.
         self.pool = C.QThreadPool(self)
-        self.pool.setMaxThreadCount(1)
+        self.pool.setMaxThreadCount(len(INPUTS))
         # Files changed on disk since the collection was loaded: {input: description}.
         self.disk_changes = {}
         self.check_job = None
@@ -91,16 +102,20 @@ class CollectionController(C.QObject):
     def configure(self,*,source_mode=None,image_folder=None,list_file=None,mask_folder=None,mapping_folder=None):
         if source_mode is not None and source_mode not in ('images','wsi','both'):
             raise ValueError('Source mode must be images, wsi or both.')
+        chosen = []
         for name,value in (('image_folder',image_folder),('list_file',list_file),
                            ('mask_folder',mask_folder),('mapping_folder',mapping_folder)):
             if value is not None:
                 setattr(self,name,str(value))
+                chosen.append(name)
         self.source_mode = 'both' if self.image_folder and self.list_file else 'wsi' if self.list_file else 'images'
         if self.snapshot.search_ready and not self.apply_at_once:
             # A complete collection stays as loaded until Reload Collection.
             self.hints_changed.emit()
         else:
-            self.reload()
+            # Only what was chosen (read again even if it is the same folder) and any
+            # other change waiting: inputs already indexed keep their index.
+            self.apply_changed(chosen)
 
     def set_apply_at_once(self,value):
         """Called when the last tab closes (True) or a tab opens (False). Closing the
@@ -110,7 +125,7 @@ class CollectionController(C.QObject):
             return
         self.apply_at_once = value
         if value and (self.pending_inputs() or self.disk_changes):
-            self.reload()
+            self.apply_changed(self.disk_changes)
 
     def pending_inputs(self):
         """The inputs changed since the collection was loaded, in display order."""
@@ -125,41 +140,72 @@ class CollectionController(C.QObject):
             self.hints_changed.emit()   # it was never loaded: only its ⓘ goes away
             return
         self.applied[name] = ''
-        self._index()
+        self._index((name,))
 
     def reload(self):
+        """Reload Collection: every input is read again, changed or not."""
         self.applied = {name:getattr(self,name) for name in INPUTS}
-        self._index()
+        self._index(INPUTS)
 
-    def _index(self):
-        """Index the applied inputs in the background."""
+    def apply_changed(self,also=()):
+        """Load the inputs chosen since the collection was loaded, and those in also
+        (inputs whose files changed on disk). The others keep their index."""
+        names = set(self.pending_inputs())|set(also)
+        for name in names:
+            self.applied[name] = getattr(self,name)
+        self._index(tuple(name for name in INPUTS if name in names))
+
+    @property
+    def job(self):
+        """A running index job, or None once every input is indexed (closing waits for it)."""
+        return next((job for _,job in self.jobs.values()),None)
+
+    def input_loading(self,*names):
+        """Whether any of these inputs is being indexed."""
+        return any(name in self.jobs for name in names)
+
+    def _index(self,names):
+        """Index these inputs in the background, each on its own; the others keep theirs."""
         self.disk_changes = {}
         self.revision += 1
-        self.loading = True
+        for name in names:
+            self.tokens[name] += 1
+            if name not in self.jobs:
+                self._start(name)
+        self.loading = bool(self.jobs)
+        if not self.loading:
+            self._publish()   # only emptied inputs: nothing to read
         self.changed.emit()
-        if self.job is None:
-            self._start()
 
-    def _start(self):
-        revision = self.revision
-        config = {name:self.applied[name] for name in INPUTS}
-        config['source_mode'] = ('both' if config['image_folder'] and config['list_file']
-                                 else 'wsi' if config['list_file'] else 'images')
-        self.job = Job(lambda:build_collection(**config))
-        self.job.signals.done.connect(lambda result:self._finish(revision,result),C.Qt.QueuedConnection)
-        self.job.signals.error.connect(lambda message,details:self._finish(revision,
-            CollectionSnapshot(**config,list_error=message)),C.Qt.QueuedConnection)
-        self.pool.start(self.job)
-
-    def _finish(self,revision,snapshot):
-        self.job = None
-        if revision != self.revision:
-            self._start()
+    def _start(self,name):
+        token,value = self.tokens[name],self.applied[name]
+        if not value:
+            # Nothing to read: an emptied input is empty at once.
+            self.indexes[name] = index_input(name,'')
             return
-        self.snapshot = snapshot
-        self.loading = False
-        self.checked_at = time.monotonic()
+        job = Job(lambda:index_input(name,value))
+        job.signals.done.connect(lambda result:self._finish(name,token,result),C.Qt.QueuedConnection)
+        job.signals.error.connect(lambda message,details:self._finish(
+            name,token,InputIndex(value,{} if name in ('mask_folder','mapping_folder') else (),None,message)),
+            C.Qt.QueuedConnection)
+        self.jobs[name] = (token,job)
+        self.pool.start(job)
+
+    def _finish(self,name,token,index):
+        self.jobs.pop(name,None)
+        if token != self.tokens[name]:
+            self._start(name)   # chosen again meanwhile: read the newest choice
+        else:
+            self.indexes[name] = index
+        self.loading = bool(self.jobs)
+        self._publish()
         self.changed.emit()
+
+    def _publish(self):
+        """Match the inputs indexed so far; once none is loading, the collection is loaded."""
+        self.snapshot = combine_collection(self.indexes)
+        if not self.loading:
+            self.checked_at = time.monotonic()
 
     # ----- files changed on disk
 
@@ -182,7 +228,7 @@ class CollectionController(C.QObject):
             return
         self.disk_changes = changes
         if self.apply_at_once and changes:
-            self.reload()   # no tab open: pick up the files at once
+            self.apply_changed(changes)   # no tab open: pick up the changed files at once
             return
         self.hints_changed.emit()
 

@@ -8,6 +8,31 @@ from native_dialogs import MissingMappingsDialog, show_closing_on_outside_click
 from share_paths import shown_path, shown_paths
 
 
+def open_picker(parent,title,folder,chosen,closed,name_filter=''):
+    """A folder (folder=True) or file picker that does not stop the app: it stays in
+    front of the window until closed, while the app keeps running, so inputs chosen
+    a moment earlier go on indexing behind it. chosen(path) follows a choice;
+    closed() follows either way, after chosen."""
+    dialog = W.QFileDialog(parent,title)
+    dialog.setAttribute(C.Qt.WA_DeleteOnClose)
+    if folder:
+        dialog.setFileMode(W.QFileDialog.Directory)
+        dialog.setOption(W.QFileDialog.ShowDirsOnly,True)
+    else:
+        dialog.setFileMode(W.QFileDialog.ExistingFile)
+        if name_filter:
+            dialog.setNameFilter(name_filter)
+    def finished(result):
+        files = dialog.selectedFiles() if result == W.QDialog.Accepted else []
+        try:
+            if files and files[0]:
+                chosen(files[0])
+        finally:
+            closed()
+    dialog.finished.connect(finished)
+    dialog.open()
+    return dialog
+
 class SourceDropdown(W.QFrame):
     """Live child panel: a modal file picker disables it without dismissing it.
     It fades and slides in below its button, and fades out the same way. Like
@@ -347,30 +372,25 @@ class CollectionControls(W.QWidget):
     def select_source(self,kind):
         self.source_menu.set_selected_action(self.images_action if kind == 'images' else self.wsi_action)
         self.source_menu.picking = True
-        try:
-            if kind == 'images':
-                value = W.QFileDialog.getExistingDirectory(self,'Select Base Images Folder')
-                if value:
-                    self.library.configure(image_folder=value)
-            else:
-                value,_ = W.QFileDialog.getOpenFileName(self,'Select WSI Path List (.txt)','','Text files (*.txt)')
-                if value:
-                    self.library.configure(list_file=value)
-        finally:
+        def chosen(value):
+            self.library.configure(**{'image_folder' if kind == 'images' else 'list_file':value})
+        def closed():
             self.source_menu.picking = False
             self.source_menu.close_smoothly()
             self.list_button.clearFocus()
             self.refresh()
             self.selection_finished.emit()
+        if kind == 'images':
+            open_picker(self,'Select Base Images Folder',True,chosen,closed)
+        else:
+            open_picker(self,'Select WSI Path List (.txt)',False,chosen,closed,'Text files (*.txt)')
 
     def select_folder(self,key,button):
-        try:
-            value = W.QFileDialog.getExistingDirectory(self,'Select Mask Folder' if key=='mask_folder' else 'Select Mapping Folder')
-            if value:
-                self.library.configure(**{key:value})
-        finally:
+        def closed():
             button.clearFocus()
             self.selection_finished.emit()
+        open_picker(self,'Select Mask Folder' if key == 'mask_folder' else 'Select Mapping Folder',True,
+                    lambda value:self.library.configure(**{key:value}),closed)
 
     def reload_collection(self):
         self.reload_requested = True
@@ -433,14 +453,17 @@ class CollectionControls(W.QWidget):
         pending = lib.pending_inputs()
         values = ((self.list_button,self.list_indicator,sources(lib.image_folder,lib.list_file),
                    sources(applied['image_folder'],applied['list_file']),
-                   bool({'image_folder','list_file'} & set(pending)),s.ready,s.list_error,()),
+                   bool({'image_folder','list_file'} & set(pending)),s.ready,s.list_error,(),
+                   lib.input_loading('image_folder','list_file')),
                   (self.mask_button,self.mask_indicator,lib.mask_folder,applied['mask_folder'],
                    'mask_folder' in pending,s.masks_ready,s.mask_error,
-                   tuple(x for x in s.slides if not x.mask_paths or len(x.mask_paths)>1) if s.ready else ()),
+                   tuple(x for x in s.slides if not x.mask_paths or len(x.mask_paths)>1) if s.ready else (),
+                   lib.input_loading('mask_folder')),
                   (self.mapping_button,self.mapping_indicator,lib.mapping_folder,applied['mapping_folder'],
                    'mapping_folder' in pending,s.mappings_ready,s.mapping_error,
-                   tuple(x for x in s.slides if not x.csv_paths or len(x.csv_paths)>1) if s.ready else ()))
-        for button,indicator,path,loaded_path,changed,ready,error,issues in values:
+                   tuple(x for x in s.slides if not x.csv_paths or len(x.csv_paths)>1) if s.ready else (),
+                   lib.input_loading('mapping_folder')))
+        for button,indicator,path,loaded_path,changed,ready,error,issues,indexing in values:
             if changed:
                 # ⓘ: chosen but not applied; the collection still uses what it loaded.
                 kind = 'info'
@@ -448,7 +471,8 @@ class CollectionControls(W.QWidget):
                                   +'\nLoaded: '+(shown_paths(loaded_path).replace('\n','\nLoaded: ') or 'none')
                                   +'\nClick Reload Collection to use it.')
             else:
-                kind = ('info' if lib.loading and path else 'warning' if path and (error or issues)
+                # Each row follows its own input: one still indexing does not hide another's ✓.
+                kind = ('info' if indexing and path else 'warning' if path and (error or issues)
                         else 'success' if path and ready else None)
                 explanation = error or lib.status()
                 if path and ready and issues:

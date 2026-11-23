@@ -58,6 +58,11 @@ render from their small sample heatmaps and never wait for a click. They use
 synthetic arrays, temporary TXT/CSV/PNG files and mocked OpenSlide readers; no
 real slide or company dataset is read.
 
+Tests that measure text (the no-tabs card's width in `test_empty_workspace`, the
+toolbar collection name in `test_windows_and_collection_label`) need the screen:
+off screen, Qt has no fonts to measure with, so they fail there. Run them with the
+variable cleared, `set "WSI_TEST_HIDE="` (in cmd it stays set for that window).
+
 ### Core application
 
 ```powershell
