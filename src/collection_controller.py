@@ -1,18 +1,8 @@
-"""Session-only supplied-mask collection configuration and background indexing.
-
-The loaded collection changes only when it is reloaded. Until the collection is
-complete (search ready), each chosen input loads at once; after that a changed
-input waits for Reload Collection and is only marked as changed. A light check
-in the background notices files added, removed or updated in the loaded inputs.
-
-Each input is indexed on its own worker, so choosing the mask folder while the
-WSI list is still being read neither waits for it nor reads it again. When an
-input finishes, the inputs are matched again in memory (combine_collection).
-"""
+"""Session-only collection choices and explicit, atomic background loading."""
 import time
 from PySide6 import QtCore as C, QtWidgets as W
 from file_tasks import Job
-from slide_collection import WATCHED, CollectionSnapshot, InputIndex, combine_collection, disk_changes, file_digest, index_input
+from slide_collection import WATCHED, CollectionSnapshot, combine_collection, disk_changes, file_digest, index_input
 from slide_library import path_identity
 
 INPUTS = ('image_folder','list_file','mask_folder','mapping_folder')
@@ -53,28 +43,25 @@ def collection_name(mapping_folder,mask_folder=''):
 class CollectionController(C.QObject):
     changed = C.Signal()         # the loaded collection, or its loading state, changed
     hints_changed = C.Signal()   # only the changed-input or changed-on-disk marks changed
+    progress_changed = C.Signal(str)  # current input, shown in the shared loading card
 
     def __init__(self,parent=None):
         super().__init__(parent)
         self.source_mode = 'images'
-        # True while no tab is open: with no views to keep as they are, every
-        # change applies at once and there is nothing to reload.
-        self.apply_at_once = False
         self.image_folder = self.list_file = self.mask_folder = self.mapping_folder = ''
-        self.applied = dict.fromkeys(INPUTS,'')   # the inputs of the loaded (or loading) collection
+        self.applied = dict.fromkeys(INPUTS,'')   # inputs of the last successful load
         self.snapshot = CollectionSnapshot()
         self.loading = False
+        self.loading_stage = ''
+        self.load_errors = {}
+        self.last_load_succeeded = False
+        self.last_load_changed = False
         self.revision = 0
-        # Each applied input's index, and its job while one runs: {input: (token, Job)}.
-        # A token newer than the running job's means it restarts when it ends.
-        self.indexes = {name:InputIndex(found={} if name in ('mask_folder','mapping_folder') else ())
-                        for name in INPUTS}
-        self.jobs = {}
-        self.tokens = dict.fromkeys(INPUTS,0)
-        # One worker per input: they mostly wait on the shared drive, so together they
-        # take about as long as the slowest one.
+        # Indexes from the last successful load; unchanged inputs can be reused.
+        self.indexes = {}
+        self.load_job = None
         self.pool = C.QThreadPool(self)
-        self.pool.setMaxThreadCount(len(INPUTS))
+        self.pool.setMaxThreadCount(1)
         # Files changed on disk since the collection was loaded: {input: description}.
         self.disk_changes = {}
         self.check_job = None
@@ -102,110 +89,117 @@ class CollectionController(C.QObject):
     def configure(self,*,source_mode=None,image_folder=None,list_file=None,mask_folder=None,mapping_folder=None):
         if source_mode is not None and source_mode not in ('images','wsi','both'):
             raise ValueError('Source mode must be images, wsi or both.')
-        chosen = []
         for name,value in (('image_folder',image_folder),('list_file',list_file),
                            ('mask_folder',mask_folder),('mapping_folder',mapping_folder)):
             if value is not None:
                 setattr(self,name,str(value))
-                chosen.append(name)
+                self.load_errors.pop(name,None)
         self.source_mode = 'both' if self.image_folder and self.list_file else 'wsi' if self.list_file else 'images'
-        if self.snapshot.search_ready and not self.apply_at_once:
-            # A complete collection stays as loaded until Reload Collection.
-            self.hints_changed.emit()
-        else:
-            # Only what was chosen (read again even if it is the same folder) and any
-            # other change waiting: inputs already indexed keep their index.
-            self.apply_changed(chosen)
-
-    def set_apply_at_once(self,value):
-        """Called when the last tab closes (True) or a tab opens (False). Closing the
-        last tab applies changed inputs and files changed on disk."""
-        value = bool(value)
-        if value == self.apply_at_once:
-            return
-        self.apply_at_once = value
-        if value and (self.pending_inputs() or self.disk_changes):
-            self.apply_changed(self.disk_changes)
+        self.hints_changed.emit()
 
     def pending_inputs(self):
         """The inputs changed since the collection was loaded, in display order."""
         return tuple(name for name in INPUTS if not same_path(getattr(self,name),self.applied[name]))
 
     def remove(self,name):
-        """Remove the PNG folder or WSI list at once: an explicit removal needs no
-        Reload. Other changed inputs stay pending."""
+        """Stage removal of one source; the active collection stays intact."""
         setattr(self,name,'')
         self.source_mode = 'both' if self.image_folder and self.list_file else 'wsi' if self.list_file else 'images'
-        if not self.applied[name]:
-            self.hints_changed.emit()   # it was never loaded: only its ⓘ goes away
-            return
-        self.applied[name] = ''
-        self._index((name,))
+        self.load_errors.pop(name,None)
+        self.hints_changed.emit()
+
+    @property
+    def has_collection(self):
+        return self.snapshot.search_ready
+
+    @property
+    def choices_complete(self):
+        return bool((self.image_folder or self.list_file) and self.mask_folder and self.mapping_folder)
 
     def reload(self):
-        """Reload Collection: every input is read again, changed or not."""
-        self.applied = {name:getattr(self,name) for name in INPUTS}
-        self._index(INPUTS)
+        """Read changed inputs in one worker, then publish only a valid result."""
+        if self.loading or not self.choices_complete:
+            return
+        selected = {name:getattr(self,name) for name in INPUTS}
+        pending = set(self.pending_inputs())
+        retry = set(self.load_errors)
+        previous = self.snapshot
+        indexes = dict(self.indexes)
+        self.loading = True
+        self.loading_stage = 'Preparing slide collection…'
+        self.load_errors = {}
+        self.last_load_succeeded = False
+        self.last_load_changed = False
+        self.load_job = Job(lambda stage:self._build(selected,pending,retry,previous,indexes,stage),stages=True)
+        self.load_job.signals.stage.connect(self._stage,C.Qt.QueuedConnection)
+        self.load_job.signals.done.connect(lambda result:self._finish_load(selected,result),C.Qt.QueuedConnection)
+        self.load_job.signals.error.connect(lambda message,details:self._fail_load(message),C.Qt.QueuedConnection)
+        self.changed.emit()
+        self.pool.start(self.load_job)
 
-    def apply_changed(self,also=()):
-        """Load the inputs chosen since the collection was loaded, and those in also
-        (inputs whose files changed on disk). The others keep their index."""
-        names = set(self.pending_inputs())|set(also)
-        for name in names:
-            self.applied[name] = getattr(self,name)
-        self._index(tuple(name for name in INPUTS if name in names))
+    @staticmethod
+    def _build(selected,pending,retry,previous,indexes,stage):
+        labels = {'image_folder':'Reading base images…','list_file':'Reading WSI path list…',
+                  'mask_folder':'Reading mask folder…','mapping_folder':'Reading mapping folder…'}
+        if previous.search_ready:
+            stage('Checking collection changes…')
+            names = pending | set(disk_changes(previous,strict=True)) | retry
+            if 'collection' in names:
+                names = set(INPUTS)
+        else:
+            names = set(INPUTS)
+        if not names:
+            return indexes,previous,()
+        for name in INPUTS:
+            if name in names:
+                if selected[name]:
+                    stage(labels[name])
+                elif name in indexes and indexes[name].value:
+                    stage('Removing unused slide source…')
+                indexes[name] = index_input(name,selected[name])
+        stage('Matching slides, masks and mappings…')
+        return indexes,combine_collection(indexes),tuple(name for name in INPUTS if name in names)
+
+    def _stage(self,text):
+        if self.loading:
+            self.loading_stage = text
+            self.progress_changed.emit(text)
+
+    def _finish_load(self,selected,result):
+        indexes,snapshot,changed = result
+        errors = {name:index.error for name,index in indexes.items() if index.error}
+        if not errors and not snapshot.search_ready:
+            source = 'image_folder' if selected['image_folder'] else 'list_file'
+            errors = {source:'No slides were found in the selected sources.'}
+        if errors:
+            self.load_errors = errors
+            self.last_load_succeeded = False
+        else:
+            self.snapshot = snapshot
+            self.applied = selected
+            self.indexes = indexes
+            self.disk_changes = {}
+            self.revision += 1
+            self.checked_at = time.monotonic()
+            self.last_load_succeeded = True
+            self.last_load_changed = bool(changed)
+        self.load_job = None
+        self.loading = False
+        self.loading_stage = ''
+        self.changed.emit()
+
+    def _fail_load(self,message):
+        self.load_errors = {'collection':message}
+        self.last_load_succeeded = False
+        self.load_job = None
+        self.loading = False
+        self.loading_stage = ''
+        self.changed.emit()
 
     @property
     def job(self):
-        """A running index job, or None once every input is indexed (closing waits for it)."""
-        return next((job for _,job in self.jobs.values()),None)
-
-    def input_loading(self,*names):
-        """Whether any of these inputs is being indexed."""
-        return any(name in self.jobs for name in names)
-
-    def _index(self,names):
-        """Index these inputs in the background, each on its own; the others keep theirs."""
-        self.disk_changes = {}
-        self.revision += 1
-        for name in names:
-            self.tokens[name] += 1
-            if name not in self.jobs:
-                self._start(name)
-        self.loading = bool(self.jobs)
-        if not self.loading:
-            self._publish()   # only emptied inputs: nothing to read
-        self.changed.emit()
-
-    def _start(self,name):
-        token,value = self.tokens[name],self.applied[name]
-        if not value:
-            # Nothing to read: an emptied input is empty at once.
-            self.indexes[name] = index_input(name,'')
-            return
-        job = Job(lambda:index_input(name,value))
-        job.signals.done.connect(lambda result:self._finish(name,token,result),C.Qt.QueuedConnection)
-        job.signals.error.connect(lambda message,details:self._finish(
-            name,token,InputIndex(value,{} if name in ('mask_folder','mapping_folder') else (),None,message)),
-            C.Qt.QueuedConnection)
-        self.jobs[name] = (token,job)
-        self.pool.start(job)
-
-    def _finish(self,name,token,index):
-        self.jobs.pop(name,None)
-        if token != self.tokens[name]:
-            self._start(name)   # chosen again meanwhile: read the newest choice
-        else:
-            self.indexes[name] = index
-        self.loading = bool(self.jobs)
-        self._publish()
-        self.changed.emit()
-
-    def _publish(self):
-        """Match the inputs indexed so far; once none is loading, the collection is loaded."""
-        self.snapshot = combine_collection(self.indexes)
-        if not self.loading:
-            self.checked_at = time.monotonic()
+        """The current load job, if any; closing waits for it."""
+        return self.load_job
 
     # ----- files changed on disk
 
@@ -227,9 +221,6 @@ class CollectionController(C.QObject):
         if changes is None or revision != self.revision or self.loading or changes == self.disk_changes:
             return
         self.disk_changes = changes
-        if self.apply_at_once and changes:
-            self.apply_changed(changes)   # no tab open: pick up the changed files at once
-            return
         self.hints_changed.emit()
 
     def remember_digest(self,path,state,digest):
@@ -266,7 +257,14 @@ class CollectionController(C.QObject):
 
     def status(self):
         if self.loading:
-            return 'Indexing slide collection…'
+            return self.loading_stage
+        if self.load_errors:
+            prefix = ('Collection load failed. Previous collection remains active.' if self.has_collection
+                      else 'Collection load failed.')
+            return prefix+'\n'+'\n'.join(self.load_errors.values())
+        if not self.has_collection:
+            return ('Ready to load: click Load Collection.' if self.choices_complete else
+                    'Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
         s = self.snapshot
         errors = [s.list_error,s.mask_error,s.mapping_error]
         error_text = ' · '.join(error for error in errors if error)
