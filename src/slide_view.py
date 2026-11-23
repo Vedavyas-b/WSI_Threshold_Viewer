@@ -11,6 +11,9 @@ HEATMAP_FADE_IN_MS = 220
 # New thresholds recolour the shown heatmap over a brief cross-fade: just enough
 # not to be an instant jump, short enough never to feel like waiting.
 RECOLOUR_MS = 120
+# Fit chosen by the user (the button or F) glides back from a zoom over this long,
+# as briefly as the cards fade; fits that follow layout changes stay instant.
+FIT_MS = 180
 
 
 # The light shade under a notice card: the slide stays clearly visible.
@@ -44,6 +47,7 @@ class SlideView(W.QGraphicsView):
     activated = C.Signal()
     # The card or its zoom state changed (the title row shows a short form of it).
     notice_state_changed = C.Signal()
+    fit_state_changed = C.Signal()   # the image went to Fit, or left it (zoomed_in)
     # When the last touchpad step came (native_controls.touchpad_scroll).
     last_touchpad_scroll = float('-inf')
 
@@ -116,6 +120,15 @@ class SlideView(W.QGraphicsView):
         self.zoom_fade = C.QVariantAnimation(self)
         self.zoom_fade.setEasingCurve(C.QEasingCurve.OutCubic)
         self.zoom_fade.valueChanged.connect(self.set_notice_zoom)
+        # A Fit chosen by the user glides from the current zoom and centre (fit(animate=True)).
+        self.fit_motion = C.QVariantAnimation(self)
+        self.fit_motion.setDuration(FIT_MS)
+        self.fit_motion.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fit_motion.setStartValue(0.)
+        self.fit_motion.setEndValue(1.)
+        self.fit_motion.valueChanged.connect(self.step_fit)
+        self.fit_motion.finished.connect(self.finish_fit_motion)
+        self.fit_path = None   # ((scale, centre) from, (scale, centre) to)
         self.wsi_source = None
         self.tile_items = {}
         self.tile_requests = {}
@@ -213,7 +226,8 @@ class SlideView(W.QGraphicsView):
         self.schedule_tiles()
 
     def update_tiles(self):
-        if self.wsi_source is None or self.detail_error or not self.isVisible() or self.frozen:
+        if (self.wsi_source is None or self.detail_error or not self.isVisible() or self.frozen
+                or self.fit_path is not None):
             return
         if self.wsi_source.token in self.tile_store.errors:
             self.tile_failed(self.wsi_source.token,'Previously failed detail source')
@@ -331,7 +345,45 @@ class SlideView(W.QGraphicsView):
             self.viewport().update()
             self.schedule_tiles()
 
+    def fit_moving(self):
+        return self.fit_motion.state() == C.QAbstractAnimation.Running
+
+    def step_fit(self,progress):
+        """One frame of a gliding Fit: the zoom changes evenly to the eye (by ratio)
+        and the centre moves in step. Detail tiles wait until it lands."""
+        if self.fit_path is None or not self.fit_moving():
+            return
+        if self.frozen or self.item.pixmap().isNull():
+            self.fit_motion.stop()
+            return
+        (scale,centre),(target,goal) = self.fit_path
+        progress = float(progress)
+        now = scale*(target/scale)**progress
+        self.setTransform(G.QTransform.fromScale(now,now))
+        self.centerOn(centre+(goal-centre)*progress)
+        self.zoom_changed.emit(now*100)
+
+    def finish_fit_motion(self):
+        """Land exactly where an instant Fit puts the image."""
+        if self.fit_path is None:
+            return
+        self.fit_path = None
+        self.fit_to_viewport()
+
+    def stop_fit_motion(self):
+        """The user zooms or drags mid-glide: stay where it is and hand over."""
+        if self.fit_path is None:
+            return
+        self.fit_path = None
+        self.fit_motion.stop()
+        self.auto_fit = False
+        self.follow_fit()
+
     def fit_to_viewport(self):
+        if self.fit_path is not None:
+            # A layout change or a second F mid-glide: finish it at once, exactly.
+            self.fit_path = None
+            self.fit_motion.stop()
         if self.frozen or not self.auto_fit or self.item.pixmap().isNull():
             return
         self.fitInView(self.item,C.Qt.KeepAspectRatio)
@@ -340,6 +392,7 @@ class SlideView(W.QGraphicsView):
 
     def mousePressEvent(self,event):
         self.activated.emit()
+        self.stop_fit_motion()
         if event.button() == C.Qt.LeftButton and self.zoom_enabled:
             self.zoom_press_position = event.position().toPoint()
         super().mousePressEvent(event)
@@ -358,7 +411,10 @@ class SlideView(W.QGraphicsView):
     def paintEvent(self,event):
         if self.frozen:
             return
-        self.follow_fit()   # also catches Fit set by the tab (linked views, shared views)
+        # Fit set by the tab itself (linked views, shared views) is caught here, and
+        # followed just after this paint: its followers (the Fit button) may redraw.
+        if self.zoomed_in() != self.notice_hidden_by_zoom:
+            C.QTimer.singleShot(0,self,self.follow_fit)
         super().paintEvent(event)
         if self.item.pixmap().isNull():
             painter = G.QPainter(self.viewport())
@@ -463,6 +519,7 @@ class SlideView(W.QGraphicsView):
             self.zoom_fade.setEndValue(target)
             self.zoom_fade.start()
         self.notice_state_changed.emit()
+        self.fit_state_changed.emit()
 
     def set_notice_zoom(self,value):
         self.notice_zoom = float(value)
@@ -693,8 +750,21 @@ class SlideView(W.QGraphicsView):
         fit = self.fit_scale()
         return fit is not None and scale < fit*(1-1e-6)
 
-    def fit(self):
+    def fit(self,animate=False):
+        """Show the whole image. animate: glide there from the current zoom (a Fit the
+        user chose); otherwise at once, as layout changes and new images do."""
         self.zoom_point = None
+        if (animate and self.zoomed_in() and self.isVisible() and not self.frozen
+                and self.fit_scale() is not None):
+            start = (self.transform().m11(),self.mapToScene(self.viewport().rect().center()))
+            end = (self.fit_scale(),self.item.sceneBoundingRect().center())
+            self.auto_fit = True
+            self.follow_fit()          # the Fit button and the image card follow at once
+            self.fit_timer.stop()
+            self.fit_path = (start,end)
+            self.fit_motion.stop()
+            self.fit_motion.start()
+            return
         self.auto_fit = True
         self.follow_fit()
         self.fit_to_viewport()
@@ -704,6 +774,7 @@ class SlideView(W.QGraphicsView):
     def set_zoom_percentage(self,percentage):
         if self.item.pixmap().isNull() or not np.isfinite(percentage) or not .1 <= percentage <= 10000:
             return
+        self.stop_fit_motion()
         if self.below_fit(percentage/100):
             # Never smaller than the whole image: Fit is as far out as the view goes.
             self.fit()
@@ -732,6 +803,7 @@ class SlideView(W.QGraphicsView):
         """Mouse wheel zooms; touchpad scrolling pans and zooms with Ctrl.
         Shift pans horizontally with either."""
         self.activated.emit()
+        self.stop_fit_motion()
         modifiers = event.modifiers()
         touchpad = self.from_touchpad(event)
         if not modifiers & C.Qt.ControlModifier and (touchpad or modifiers & C.Qt.ShiftModifier):
