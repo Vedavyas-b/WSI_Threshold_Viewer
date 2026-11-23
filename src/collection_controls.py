@@ -167,6 +167,9 @@ class SourceDropdown(W.QFrame):
         self.move(point-C.QPoint(0,self.SLIDE))
         self.effect.setOpacity(0.)
         self.show()
+        self.anchor.setProperty('popupOpen',True)
+        self.anchor.style().unpolish(self.anchor)
+        self.anchor.style().polish(self.anchor)
         self.raise_()
         self.opened_at = self.anchor_place()
         W.QApplication.instance().installEventFilter(self)
@@ -175,6 +178,9 @@ class SourceDropdown(W.QFrame):
         self.setFocus(C.Qt.PopupFocusReason)
 
     def hideEvent(self,event):
+        self.anchor.setProperty('popupOpen',False)
+        self.anchor.style().unpolish(self.anchor)
+        self.anchor.style().polish(self.anchor)
         self.set_selected_action(None)
         for button in self.buttons.values():
             button.clearFocus()
@@ -305,6 +311,7 @@ class CollectionControls(W.QWidget):
         layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(6)
         self.list_button = SourceButton('Select Slide Sources')
+        self.list_button.setObjectName('sourceButton')
         self.source_menu = SourceDropdown(self.list_button,self)
         self.destroyed.connect(self.source_menu.deleteLater)
         self.images_action = self.source_menu.addAction('PNG / Base Images Folder…')

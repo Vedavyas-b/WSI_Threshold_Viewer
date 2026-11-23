@@ -193,7 +193,10 @@ QPushButton[keyboardFocus="true"]:focus { border-color: #0f7e87; }
 QPushButton[loaded="true"] { background: #eef8f8; border-color: #b4d8dc; color: #0b5f66; }
 QPushButton[loaded="true"]:hover { background: #dceff0; border-color: #b4d8dc; }
 QPushButton[loaded="true"]:pressed { background: #dceff0; border-color: #0f7e87; }
+QPushButton#sourceButton[popupOpen="true"] { background: #dceff0; }
 QPushButton[loaded="true"][keyboardFocus="true"]:focus { border-color: #0f7e87; }
+QPushButton#sourceButton[keyboardFocus="true"]:focus { border-color: #cbd5e1; }
+QPushButton#sourceButton[loaded="true"][keyboardFocus="true"]:focus { border-color: #b4d8dc; }
 QPushButton#inputChip { padding: 2px 10px; border-radius: 11px; font-size: 12px; min-height: 16px; }
 QPushButton#inputChip[loaded="true"]:hover { background: #dceff0; border-color: #0f7e87; }
 QPushButton#inputChip[loaded="false"] { background: #ffffff; border: 1px solid #cbd5e1; color: #64748b; }
