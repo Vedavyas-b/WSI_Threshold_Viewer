@@ -4,6 +4,9 @@ import heapq
 import ntpath
 import os
 from pathlib import Path, PureWindowsPath
+import sys
+
+from share_paths import linux_path_on_windows
 
 
 def path_identity(path):
@@ -16,10 +19,16 @@ def slide_stem(path):
     return ntpath.splitext(ntpath.basename(str(path)))[0]
 
 
-def read_slide_list(path):
-    """UTF-8/BOM; quoted/relative paths and # comments; deduplicate by path."""
+def read_slide_list(path, windows=None, mappings=None, exists=os.path.isdir):
+    """UTF-8/BOM; quoted/relative paths and # comments; deduplicate by path.
+
+    On Windows, a Linux path on a network share (/mnt/cl006/...) is read as the
+    drive mapped to that share, or the share's UNC path (share_paths.
+    linux_path_on_windows), so one list works on both systems."""
+    windows = sys.platform.startswith('win') if windows is None else windows
     root = Path(path).absolute().parent
     paths, seen = [], set()
+    roots = {}   # each share is looked up once for the whole list
     with open(path, encoding='utf-8-sig') as stream:
         for line_number, line in enumerate(stream, 1):
             text = line.strip()
@@ -31,6 +40,16 @@ def read_slide_list(path):
                 text = text[1:-1].strip()
             if ntpath.splitext(text)[1].lower() not in ('.svs', '.ndpi'):
                 raise ValueError(f'WSI list line {line_number}: expected an SVS or NDPI path.')
+            if windows and text.startswith('/') and not text.startswith('//'):
+                local = linux_path_on_windows(text, mappings, exists, roots)
+                if local is None:
+                    folders = [part for part in text.split('/') if part][:2]
+                    share = folders[-1] if folders else text
+                    raise ValueError(
+                        f'WSI list line {line_number}: {text} is a Linux path, and this computer '
+                        f'has no drive mapped to its network share ({share}). Map the share '
+                        f'to a drive letter in Windows, then reload the collection.')
+                text = local
             if PureWindowsPath(text).is_absolute():
                 text = ntpath.normpath(text)
             elif not os.path.isabs(text):
