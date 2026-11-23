@@ -42,10 +42,9 @@ class ToolbarMenu(W.QMenu):
 
     It opens and closes at once. Fading a translucent menu window (its window
     opacity) made it blink on Windows as it appeared, so only the button's ▾
-    turns; OPEN_MS and CLOSE_MS time that turn."""
+    turns. OPEN_MS and CLOSE_MS provide the arrow's base timings."""
     OPEN_MS,OPEN_CURVE = 160,C.QEasingCurve.OutCubic
     CLOSE_MS,CLOSE_CURVE = 120,C.QEasingCurve.InCubic
-    BUTTON_TRANSITION_MS,BUTTON_TRANSITION_CURVE = OPEN_MS,OPEN_CURVE   # the button's turning ▾
     PANEL_MARGIN = 6
     PANEL_GAP = 4
 
@@ -163,9 +162,8 @@ class DropdownToolButton(W.QToolButton):
     def __init__(self,text,parent=None):
         super().__init__(parent)
         self.setText(text)
-        # Fade the menu and turn its arrow with the same timing and easing.
-        self.arrow = DropdownArrow(self,duration_ms=ToolbarMenu.BUTTON_TRANSITION_MS,
-                                   easing=ToolbarMenu.BUTTON_TRANSITION_CURVE)
+        # The shared arrow timing matches Select Slide Sources (320 ms / 240 ms).
+        self.arrow = DropdownArrow(self)
 
     def setMenu(self,menu):
         super().setMenu(menu)
