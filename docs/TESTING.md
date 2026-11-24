@@ -183,7 +183,13 @@ TXT and click **Reload Collection**: only the TXT should be indexed. Add and
 remove files from the selected folders, then reload and check the counts. Click
 Reload again without changes and check the no-change notice. Test a failed
 reload, then close and restart the app and confirm the collection selections
-are empty.
+are empty. During a load of a large mask folder, click **Cancel Loading**: the
+button shows Cancelling…, then Load or Reload Collection; the previous collection
+and the teal dots stay, and a second load is faster for the masks already checked.
+While it loads, the bar waits at 0% while folders are listed, then moves steadily
+(no long holds followed by jumps), and the percentage matches the bar's fill.
+Choose a folder before loading: its button shows a teal dot centred on the text's
+middle (check at 100%, 125% and 150% display scaling), not an amber mark.
 
 **Supplied masks.** Open a slide through the library. Check the stage progress,
 the threshold prompt and normal results. Try Cancel/Retry, replacing the mask

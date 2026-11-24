@@ -494,7 +494,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
         return page
 
     def update_empty_hint(self):
-        if self.library.snapshot.search_ready and not self.library.loading:
+        if self.library.snapshot.search_ready:   # a reload keeps the loaded collection searchable
             text = 'Use the search bar (Ctrl+F) to open a slide, or start a new tab.'
         else:
             text = 'Start a new tab, open a saved view, or set up a collection to search your slides.'

@@ -1,15 +1,22 @@
-"""Supplied-mask collection indexing. Read image headers, never full pixels."""
+"""Supplied-mask collection indexing. Image headers tell base images from masks;
+only RGB/RGBA files in the mask folder are decoded, to tell binary masks from
+colour images."""
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 import hashlib
 import ntpath
 import os
 from PIL import Image
-from mask_pixels import read_binary_mask
 from slide_library import LibrarySlide, LibrarySnapshot, path_identity, read_slide_list
 
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
 WSI_EXTENSIONS = {'.svs','.ndpi'}
 MAX_FILES = 100_000
+# Files checked at once. A network share answers several requests together, and
+# Pillow decodes without holding Python's lock, so the checks overlap.
+CHECK_WORKERS = 4
+# A file that cannot be opened as an image is skipped, not fatal to its folder.
+UNREADABLE = (OSError,ValueError,Image.DecompressionBombError)
 
 
 def slide_id(path):
@@ -107,6 +114,36 @@ def disk_changes(snapshot,*,strict=False):
     return changes
 
 
+@dataclass(frozen=True)
+class Listing:
+    """An input as listed before it is indexed, without opening its files: a folder's
+    paths and state (as scan_folder gives them), or the WSI list's state and lines."""
+    paths: tuple = ()
+    state: object = None
+    lines: int = 0
+
+
+def list_input(name,value,found=None):
+    """List one input (see Listing). found(count) follows as a folder's files are
+    found. Raises OSError, ValueError or UnicodeError, as index_input reports them."""
+    if name == 'list_file':
+        info = os.stat(value)
+        with open(value,'rb') as stream:
+            data = stream.read()
+        lines = data.count(b'\n')+(1 if data and not data.endswith(b'\n') else 0)
+        return Listing(state=(info.st_size,info.st_mtime_ns,hashlib.sha256(data).hexdigest()),lines=lines)
+    listed = (lambda count,total:found(count) if total is None else None) if found else None
+    return Listing(*scan_folder(value,WATCHED[name][1],listed))
+
+
+def changed_since(name,before,now):
+    """Whether an input's state (see CollectionSnapshot.files) differs from before.
+    The WSI list counts as changed only if its contents did."""
+    if before is None or now is None:
+        return True
+    return before[2] != now[2] if name == 'list_file' else before != now
+
+
 def mask_id(path):
     stem = ntpath.splitext(ntpath.basename(str(path)))[0]
     if not stem.casefold().endswith('_mask'):
@@ -176,6 +213,8 @@ class CollectionSnapshot(LibrarySnapshot):
     # Each loaded input's files as they were on disk: {input: {name: (size, modified)}},
     # or (size, modified, contents hash) for the WSI list. The disk check compares against it.
     files: dict = field(default_factory=dict,compare=False,repr=False)
+    # Image files that could not be read and were skipped: {input: (paths)}.
+    unreadable: dict = field(default_factory=dict,compare=False,repr=False)
 
     def find(self,identity):
         """The slide with this path identity, or None. The lookup is built once."""
@@ -228,11 +267,13 @@ class CollectionSnapshot(LibrarySnapshot):
 class InputIndex:
     """One input of a collection, indexed on its own. found: the base images or WSIs
     (a tuple of paths) for a source, {slide id: paths} for the mask or mapping folder.
-    state: the files as they were (see CollectionSnapshot.files), or None on error."""
+    state: the files as they were (see CollectionSnapshot.files), or None on error.
+    unreadable: image files skipped because they could not be read."""
     value: str = ''
     found: object = ()
     state: object = None
     error: str = ''
+    unreadable: tuple = ()
 
 
 # How each input's failure is introduced.
@@ -247,75 +288,141 @@ def image_kind(path):
         return 'base' if image.mode in ('RGB','RGBA') else 'mask' if image.mode in ('1','L') else 'unsupported'
 
 
+def base_image(path):
+    return image_kind(path) == 'base'
+
+
+# The colours an RGB or RGBA mask may hold (the rule read_binary_mask applies on opening).
+BINARY_COLOURS = {'RGB':{(0,0,0),(255,255,255)},'RGBA':{(0,0,0,255),(255,255,255,255)}}
+
+
 def mask_candidate(path):
-    kind = image_kind(path)
-    if kind == 'mask':
-        return True
-    if kind == 'base':
-        # Shared source/mask folders must not match ordinary color images as
-        # masks. Decode only these extra RGB/RGBA candidates to distinguish them.
-        try:
-            read_binary_mask(path)
-        except ValueError:
+    """Whether path is a mask: 1-bit or grayscale storage (from the header), or RGB/RGBA
+    storage holding only opaque black and white. A folder can hold base images and
+    masks together, so RGB/RGBA files are decoded to tell the two apart; Pillow counts
+    their colours itself, without a copy of the pixels."""
+    with Image.open(path) as image:
+        if image.mode in ('1','L'):
+            return True
+        allowed = BINARY_COLOURS.get(image.mode)
+        if allowed is None:
             return False
-        return True
-    return False
+        colours = image.getcolors(len(allowed))   # None: more colours than a mask has
+        return colours is not None and all(colour in allowed for _,colour in colours)
 
 
-def index_input(name,value,progress=None):
+def input_check(name):
+    """The per-file check an input's files get (None: its files are not opened).
+    Looked up when called, so tests can replace the check functions."""
+    return {'image_folder':base_image,'mask_folder':mask_candidate}.get(name)
+
+
+def check_key(check,path,state):
+    return (check.__name__,path,state.get(ntpath.basename(path).casefold()))
+
+
+def files_to_open(name,listing,known):
+    """How many of a listed input's files indexing will open: those whose check is
+    not already known (see check_files)."""
+    check = input_check(name)
+    if check is None:
+        return 0
+    known = known or {}
+    return sum(check_key(check,path,listing.state) not in known for path in listing.paths)
+
+
+def check_files(paths,check,state,known,report):
+    """(paths for which check(path) is true, in their order; paths that could not be read).
+
+    CHECK_WORKERS files are checked at once. known caches the answers across loads by
+    (check, path, size and time), so an unchanged file is not opened again; files
+    that could not be read are left out of it and tried again next time.
+    report(checked, passed, opened) follows each file: checked and passed count every
+    file, opened is the fraction of the files to open that have been. Raising in it
+    (a cancel) stops the files not yet started and waits for those being read."""
+    known = {} if known is None else known
+    passed,unreadable,todo = {},[],[]
+    for path in paths:
+        key = check_key(check,path,state)
+        if key in known:
+            passed[path] = known[key]
+        else:
+            todo.append((path,key))
+    done,count = len(passed),sum(passed.values())
+    if todo:
+        pool = ThreadPoolExecutor(CHECK_WORKERS,thread_name_prefix='collection-check')
+        try:
+            futures = {pool.submit(check,path):(path,key) for path,key in todo}
+            for opened,future in enumerate(as_completed(futures),1):
+                path,key = futures[future]
+                try:
+                    passed[path] = known[key] = bool(future.result())
+                    count += passed[path]
+                except UNREADABLE:
+                    unreadable.append(path)
+                done += 1
+                report(done,count,opened/len(todo))
+        finally:
+            pool.shutdown(wait=True,cancel_futures=True)
+    elif paths:
+        report(done,count,1.)
+    return [path for path in paths if passed.get(path)],tuple(sorted(unreadable,key=lambda p:(p.casefold(),p)))
+
+
+def failed_input(name,value,exc):
+    empty = {} if name in GROUPED else ()
+    return InputIndex(str(value),empty,None,f'{INPUT_ERRORS[name]}: {exc}')
+
+
+def index_input(name,value,progress=None,known=None,listing=None):
     """Index one input (image_folder, list_file, mask_folder or mapping_folder) on its
     own: what it holds and its files' state. Errors are returned, not raised, so one
-    input never hides another."""
+    input never hides another. known: see check_files. listing: the input as
+    list_input gave it, so it is not listed again.
+
+    progress(fraction, detail): fraction is the share of this input's work done
+    (the files it opens, or the WSI list's lines), or None while it only lists."""
     empty = {} if name in GROUPED else ()
     if not value:
         return InputIndex(found=empty)
     def report(fraction,detail):
         if progress is not None:
             progress(fraction,detail)
-    def folder_progress(checked,total):
-        if total is None:
-            report(None,f'{checked:,} files found')
-        elif name == 'mapping_folder':
-            report(.95*checked/total,f'{checked:,}/{total:,} CSV files checked')
-        else:
-            report(.5*checked/total,f'{checked:,}/{total:,} file details')
+    def listed():
+        if listing is None:
+            return scan_folder(value,WATCHED[name][1],(lambda count,total:report(
+                None,f'{count:,} files found') if total is None else None) if progress else None)
+        return listing.paths,listing.state
+    unreadable = ()
     try:
         if name == 'image_folder':
-            found,state = scan_folder(value,IMAGE_EXTENSIONS,folder_progress if progress else None)
+            found,state = listed()
             total = len(found)
-            bases = []
-            for checked,path in enumerate(found,1):
-                if image_kind(path) == 'base':
-                    bases.append(path)
-                report(.5+.5*checked/total,
-                       f'{len(bases):,} images · {checked:,}/{total:,} checked')
-            found = tuple(bases)
+            found,unreadable = check_files(found,input_check(name),state,known,lambda checked,count,opened:report(
+                opened,f'{count:,} images · {checked:,}/{total:,} checked'))
+            found = tuple(found)
             if not found:
                 raise ValueError('No supported base images found.')
         elif name == 'list_file':
-            state = list_state(value)
+            state = list_state(value) if listing is None else listing.state
             found = read_slide_list(value,progress=(
-                lambda checked,total,slides:report(.95*checked/total,
+                lambda checked,total,slides:report(checked/total,
                     f'{slides:,} paths · {checked:,}/{total:,} lines')) if progress else None)
         elif name == 'mask_folder':
-            found,state = scan_folder(value,IMAGE_EXTENSIONS,folder_progress if progress else None)
+            found,state = listed()
             total = len(found)
-            masks = []
-            for checked,path in enumerate(found,1):
-                if mask_candidate(path):
-                    masks.append(path)
-                report(.5+.5*checked/total,
-                       f'{len(masks):,} masks · {checked:,}/{total:,} checked')
+            masks,unreadable = check_files(found,input_check(name),state,known,lambda checked,count,opened:report(
+                opened,f'{count:,} masks · {checked:,}/{total:,} checked'))
             found = group_paths(masks,lambda path:mask_id(path) or slide_id(path))
         elif name == 'mapping_folder':
-            found,state = scan_folder(value,{'.csv'},folder_progress if progress else None)
+            found,state = listed()
             found = group_paths(found)
         else:
             raise ValueError(f'Unknown collection input: {name}')
     except (OSError,ValueError,UnicodeError) as exc:
-        return InputIndex(str(value),empty,None,f'{INPUT_ERRORS[name]}: {exc}')
+        return failed_input(name,value,exc)
     report(1.,'Index complete')
-    return InputIndex(str(value),found,state)
+    return InputIndex(str(value),found,state,unreadable=unreadable)
 
 
 def combine_collection(indexes):
@@ -344,7 +451,8 @@ def combine_collection(indexes):
         mapping_error=mappings.error,source_mode=source_mode,
         image_folder=images.value,
         mask_folder=masks.value,mask_error=masks.error,image_error=images.error,wsi_error=wsis.error,
-        files=files)
+        files=files,unreadable={name:index.unreadable for name,index in
+                                (('image_folder',images),('mask_folder',masks)) if index.unreadable})
 
 
 def build_collection(*,source_mode='images',image_folder='',list_file='',mask_folder='',mapping_folder=''):

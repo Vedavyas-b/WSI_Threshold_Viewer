@@ -2,10 +2,11 @@
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from collection_controller import collection_name
 from library_controls import LibraryControls
-from icons import ring_icon, ring_pixmap
+from icons import dot_pixmap, ring_icon, ring_pixmap
 from native_controls import DropdownArrow, paint_panel_shadow
 from native_dialogs import MissingMappingsDialog, show_closing_on_outside_click
 from share_paths import shown_path, shown_paths
+from workspace_loading import GlidingBar
 
 
 def open_picker(parent,title,folder,chosen,closed,name_filter=''):
@@ -311,12 +312,9 @@ class CollectionLoadingOverlay(W.QWidget):
         layout = W.QVBoxLayout(self.card)
         layout.setContentsMargins(14,10,14,10)
         layout.setSpacing(5)
-        title = W.QLabel('Loading slide collection')
+        self.title = title = W.QLabel('Loading slide collection')
         title.setObjectName('collectionLoadingTitle')
-        self.bar = W.QProgressBar()
-        self.bar.setRange(0,100)
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(5)
+        self.bar = GlidingBar()   # the same bar as the workspace loading card
         self.stage = W.QLabel('Preparing slide collection…')
         self.stage.setObjectName('collectionLoadingText')
         self.detail = W.QLabel()
@@ -340,7 +338,9 @@ class CollectionLoadingOverlay(W.QWidget):
         layout.addSpacing(4)
         layout.addWidget(self.stage)
         layout.addLayout(count_row)
+        self.bar.valueChanged.connect(self.show_percent)
         self.set_fraction(0.)
+        self.show_percent()
         self.opacity = W.QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self.opacity)
         self.opacity.setOpacity(0.)
@@ -388,10 +388,14 @@ class CollectionLoadingOverlay(W.QWidget):
                                if text == 'Reading mask folder…' else '')
 
     def set_fraction(self,fraction):
-        self.bar.setValue(round(100*fraction))
-        self.percent.setText(f'{self.bar.value()}%')
+        self.bar.set_fraction(fraction)   # the percentage follows the fill (show_percent)
+
+    def show_percent(self):
+        self.percent.setText(self.bar.percent())
 
     def begin(self,text,fraction=0.,detail=''):
+        if not self.active:
+            self.bar.reset()   # a new load starts from 0, not from the last one's end
         self.set_stage(text,detail)
         self.set_fraction(fraction)
         if self.active:
@@ -458,6 +462,10 @@ class CollectionControls(W.QWidget):
         self.mapping_indicator = self.input_indicator(self.mapping_button)
         for button in (self.mask_button,self.mapping_button):
             button.layout().setContentsMargins(0,0,30,0)
+        self.indicators = {self.list_button:self.list_indicator,self.mask_button:self.mask_indicator,
+                           self.mapping_button:self.mapping_indicator}
+        for button in self.indicators:
+            button.installEventFilter(self)   # keeps the pending dot on the text's middle
         self.input_group = W.QWidget()
         input_layout = W.QVBoxLayout(self.input_group)
         input_layout.setContentsMargins(0,0,0,0)
@@ -529,8 +537,12 @@ class CollectionControls(W.QWidget):
                     lambda value:self.library.configure(**{key:value}),closed)
 
     def reload_collection(self):
+        # One button: Load / Reload Collection, and Cancel Loading while a load runs.
         self.reload_requested = True
         self.reload_button.clearFocus()
+        if self.library.loading:
+            self.library.cancel()
+            return
         self.source_menu.close_smoothly()
         self.library.reload()
 
@@ -544,7 +556,10 @@ class CollectionControls(W.QWidget):
         notice = getattr(self.window(),'copy_notice',None)
         if notice is None:
             return
-        if lib.load_errors:
+        if lib.last_load_cancelled:
+            text,duration = ('Loading cancelled. The previous collection is still active.' if lib.has_collection
+                             else 'Loading cancelled.'),2600
+        elif lib.load_errors:
             text = ('Collection load failed. Previous collection kept.' if lib.has_collection
                     else 'Collection load failed.')
             detail = ('See collection status for details.' if 'collection' in lib.load_errors
@@ -563,7 +578,12 @@ class CollectionControls(W.QWidget):
         """Show the amber reload arrow when this button has work to apply."""
         lib = self.library
         lines = []
-        if lib.loading or not lib.has_collection:
+        if lib.loading:
+            self.reload_button.set_hint(None)
+            self.reload_button.setToolTip('Stopping after the files being read now…' if lib.cancelling else
+                                          'Stop loading. The slide collection stays as it was.')
+            return
+        if not lib.has_collection:
             kind = None
         else:
             disk = lib.disk_text()
@@ -613,11 +633,15 @@ class CollectionControls(W.QWidget):
                 kind = 'warning'
                 button.setToolTip(load_error+'\nPrevious collection is still active. Correct the input and load again.')
             elif changed:
-                # ⓘ: chosen but not applied; the collection still uses what it loaded.
-                kind = 'info'
-                button.setToolTip('Changed, not applied yet.\nNew: '+(shown_paths(path).replace('\n','\nNew: ') or 'none')
-                                  +'\nLoaded: '+(shown_paths(loaded_path).replace('\n','\nLoaded: ') or 'none')
-                                  +'\nClick '+('Reload Collection' if lib.has_collection else 'Load Collection')+' to use it.')
+                # Teal dot: chosen but not loaded yet; the collection still uses what it loaded.
+                kind = 'pending'
+                if lib.has_collection:
+                    button.setToolTip('Changed, not applied yet.\nNew: '+(shown_paths(path).replace('\n','\nNew: ') or 'none')
+                                      +'\nLoaded: '+(shown_paths(loaded_path).replace('\n','\nLoaded: ') or 'none')
+                                      +'\nClick Reload Collection to use it.')
+                else:
+                    button.setToolTip('Selected, not loaded yet:\n'+shown_paths(path)
+                                      +'\nClick Load Collection to use it.')
             else:
                 kind = ('warning' if path and (error or issues)
                         else 'success' if path and ready else None)
@@ -627,10 +651,9 @@ class CollectionControls(W.QWidget):
                 button.setToolTip((shown_paths(path)+'\n' if path else '')+explanation)
             self.set_loaded(button,kind=='success')
             indicator.setVisible(kind is not None)
-            if kind:
-                indicator.setPixmap(ring_pixmap(kind,16,screen=button.screen()))
+            self.draw_indicator(button,kind)
         if lib.loading:
-            summary = 'Checking collection…'
+            summary = 'Cancelling…' if lib.cancelling else 'Loading slide collection…'
         elif lib.load_errors:
             summary = 'Load failed; previous collection kept' if lib.has_collection else 'Collection load failed'
         elif not lib.has_collection:
@@ -643,20 +666,53 @@ class CollectionControls(W.QWidget):
             summary = 'Collection setup incomplete'
         self.status.setText(summary)
         self.status.setToolTip(lib.status())
-        self.status.setProperty('warning',bool(lib.load_errors or s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous))
+        self.status.setProperty('warning',bool(lib.load_errors or s.list_error or s.mask_error or s.mapping_error
+                                               or s.missing or s.ambiguous or s.unreadable))
         self.status.style().unpolish(self.status); self.status.style().polish(self.status)
-        self.reload_button.setText('Reload Collection' if lib.has_collection else 'Load Collection')
-        self.reload_button.setEnabled(lib.choices_complete and not lib.loading)
+        if lib.loading:
+            self.reload_button.setText('Cancelling…' if lib.cancelling else 'Cancel Loading')
+            self.reload_button.setEnabled(not lib.cancelling)
+        else:
+            self.reload_button.setText('Reload Collection' if lib.has_collection else 'Load Collection')
+            self.reload_button.setEnabled(lib.choices_complete)
         self.missing_button.setVisible(bool(s.missing or s.ambiguous))
         for button in (self.list_button,self.mask_button,self.mapping_button):
             button.setEnabled(not lib.loading)
         if lib.loading:
             self.source_menu.close_smoothly()
             self.loading_overlay.begin(lib.loading_stage,lib.loading_fraction,lib.loading_detail)
+            self.loading_overlay.title.setText('Cancelling load' if lib.cancelling else 'Loading slide collection')
         else:
             self.loading_overlay.end()
         self.refresh_reload()
         self.report_reload()
+
+    def draw_indicator(self,button,kind):
+        indicator = self.indicators[button]
+        indicator.kind = kind
+        if kind == 'pending':
+            indicator.setPixmap(dot_pixmap(16,self.text_middle(button,indicator),button.screen()))
+        elif kind:
+            indicator.setPixmap(ring_pixmap(kind,16,screen=button.screen()))
+
+    @staticmethod
+    def text_middle(button,indicator):
+        """How far the middle of the button text's capitals lies below the middle of
+        the indicator: the dot is drawn there, so it lines up with the text and, as
+        the text is centred, with the box. The indicator is centred by the button's
+        layout ((height-16)//2), and the text's line by the style (equal padding)."""
+        metrics = button.fontMetrics()
+        height = button.height()
+        capitals = (height-metrics.height())/2+metrics.ascent()-metrics.capHeight()/2
+        middle = (height-indicator.height())//2+indicator.height()/2
+        return max(-4.,min(4.,capitals-middle))
+
+    def eventFilter(self,watched,event):
+        indicator = self.indicators.get(watched)
+        if (indicator is not None and getattr(indicator,'kind',None) == 'pending'
+                and event.type() in (C.QEvent.Resize,C.QEvent.FontChange,C.QEvent.StyleChange)):
+            self.draw_indicator(watched,'pending')
+        return super().eventFilter(watched,event)
 
     def show_missing(self):
         s = self.library.snapshot
@@ -706,8 +762,8 @@ class MiddleElidedLabel(W.QLabel):
 
 
 class CollectionLabel(W.QWidget):
-    """The window's slide collection in the toolbar: its run name and
-    the same ✓ / ⓘ / ⚠ mark as the sidebar. Only shows; clicking does nothing.
+    """The window's slide collection in the toolbar: its run name and a mark
+    (✓ loaded, teal ● changes not loaded yet, ! issues, ⚠ files changed on disk). Only shows; clicking does nothing.
     Hovering lists the loaded folders. With several windows it tells them apart."""
     def __init__(self,library,parent=None):
         super().__init__(parent)
@@ -742,8 +798,9 @@ class CollectionLabel(W.QWidget):
         if lib.disk_changes:
             return 'alert'
         if lib.pending_inputs():
-            return 'info'
-        if lib.load_errors or s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous:
+            return 'pending'
+        if (lib.load_errors or s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous
+                or s.unreadable):
             return 'warning'
         return 'success' if s.search_ready else None
 
@@ -760,7 +817,8 @@ class CollectionLabel(W.QWidget):
         if kind:
             self.mark.setPixmap(ring_pixmap(kind,16,screen=self.screen()))
         if lib.loading:
-            lines = ['Loading a new slide collection. The previous collection remains active.']
+            lines = ['Loading a new slide collection. The current one stays active until it finishes.'
+                     if lib.has_collection else 'Loading the slide collection…']
         elif self.name:
             lines = ['Slide collection of this window']
             for key,label in (('image_folder','PNG folder'),('list_file','WSI list'),

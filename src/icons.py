@@ -8,6 +8,16 @@ from PySide6 import QtCore as C, QtGui as G
 
 SUCCESS_COLOR = "#1a8f4a"
 WARNING_COLOR = "#b7791f"
+PENDING_COLOR = "#0f7e87"   # the app's teal: chosen, not loaded yet (not a warning)
+
+
+def _draw_pending_dot(painter, side, color, offset=0.):
+    """●: a filled dot half the box wide, centred in it; offset moves it down."""
+    painter.setRenderHint(G.QPainter.RenderHint.Antialiasing)
+    painter.setPen(C.Qt.PenStyle.NoPen)
+    painter.setBrush(G.QColor(color))
+    radius = side * .25
+    painter.drawEllipse(C.QPointF(side / 2, side / 2 + offset), radius, radius)
 
 
 def _draw_alert_icon(painter, side, color):
@@ -62,6 +72,9 @@ def _draw_ring_icon(painter, side, kind, color):
         return
     if kind == "reload":
         _draw_reload_icon(painter, side, color)
+        return
+    if kind == "pending":
+        _draw_pending_dot(painter, side, color)
         return
     painter.setRenderHint(G.QPainter.RenderHint.Antialiasing)
     ring = max(1.5, side * .09)                 # ring line never thinner than 1.5 px
@@ -122,8 +135,9 @@ class _RingIconEngine(G.QIconEngine):
 
 def ring_icon(kind, color=None):
     """QIcon: "success" (green tick), "warning" (amber !), "alert" (amber ⚠ triangle)
-    "reload" (amber circular arrow), or "info" (an i; give its color)."""
-    return G.QIcon(_RingIconEngine(kind, color or (SUCCESS_COLOR if kind == "success" else WARNING_COLOR)))
+    "reload" (amber circular arrow), "pending" (teal dot), or "info" (an i; give its color)."""
+    default = {"success": SUCCESS_COLOR, "pending": PENDING_COLOR}.get(kind, WARNING_COLOR)
+    return G.QIcon(_RingIconEngine(kind, color or default))
 
 
 def ring_pixmap(kind, size, color=None, screen=None):
@@ -131,3 +145,18 @@ def ring_pixmap(kind, size, color=None, screen=None):
     screen = screen or G.QGuiApplication.primaryScreen()
     ratio = screen.devicePixelRatio() if screen else 1.0
     return ring_icon(kind, color).pixmap(C.QSize(size, size), ratio)
+
+
+def dot_pixmap(size, offset=0., screen=None):
+    """The pending dot for a QLabel of size × size, moved down by offset (logical
+    pixels, rounded to whole screen pixels so its edge stays sharp)."""
+    screen = screen or G.QGuiApplication.primaryScreen()
+    ratio = screen.devicePixelRatio() if screen else 1.0
+    side = max(1, round(size * ratio))
+    pixmap = G.QPixmap(side, side)
+    pixmap.fill(C.Qt.GlobalColor.transparent)
+    painter = G.QPainter(pixmap)
+    _draw_pending_dot(painter, side, PENDING_COLOR, round(offset * ratio))
+    painter.end()
+    pixmap.setDevicePixelRatio(ratio)
+    return pixmap

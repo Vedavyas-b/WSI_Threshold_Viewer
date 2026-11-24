@@ -253,10 +253,24 @@ Image headers classify RGB/RGBA versus L/1; source/mask/CSV identities and
 ambiguities are independent. Each input (base-image folder, WSI list, mask folder,
 mapping folder) is indexed on its own (`index_input`), and `combine_collection`
 matches them in memory. Selection only stages paths. **Load Collection** starts
-one worker that reads the selected inputs in order; later **Reload Collection**
-checks for changed files and reindexes only affected inputs, reusing the other
+one background job that reads the selected inputs in order; inside it,
+`check_files` checks image files `CHECK_WORKERS` (4) at a time and caches each
+answer by path, size and time (`CollectionController.file_checks`), so unchanged
+files are not opened again. Unreadable image files are skipped and listed in the
+status rather than failing their folder. `CollectionController._build` first
+lists every input (`list_input`: names, sizes and times; the WSI list's hash and
+lines), then indexes with that listing, so nothing is listed twice. Its progress
+is weighted by real work: each file still to open counts 1 (`files_to_open`), a
+list line `LINE_WORK`, and matching takes the last `MATCH_SHARE`. Both loading
+cards use `workspace_loading.GlidingBar`, which glides to each value; the
+percentages beside it read its fill (`percent()`), never the latest report.
+Later **Reload Collection** lists the loaded inputs, compares them with the
+collection (`changed_since`) and reindexes only affected inputs, reusing the other
 indexes. A successful result replaces the collection atomically. A failed reload
-keeps the previous collection available. The pickers use nonblocking
+keeps the previous collection available. While loading, the same button is
+**Cancel Loading**: `cancel()` sets an event that the job checks for every listed
+file, list line and checked image; the job raises `CancelledError`, nothing it read
+is published, and the previous load errors are restored. The pickers use nonblocking
 `QFileDialog.open()` calls. Configuration is session-only.
 
 `collection_controls.py` supplies the source menu, mask/mapping selectors, compact

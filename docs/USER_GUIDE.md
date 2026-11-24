@@ -44,7 +44,8 @@ shortcuts behave the same way.
 The collection's name appears left of **Menu ▾**: the run folder, the mapping
 folder's parent's parent (for `…\Merck_Coreset_Run_20x_224_40x_224\Augmentation_WSIs\mapping`
 it reads **Merck_Coreset_Run_20x_224_40x_224**), with the same
-✓ / ⓘ / ⚠ mark as the sidebar. Long names are shortened in the middle, keeping
+marks as the sidebar (✓ loaded, a teal dot for changes not loaded yet, ! or ⚠
+for issues). Long names are shortened in the middle, keeping
 their start and end. It only shows the collection; hover over it for the loaded
 folders. The window title starts with the same name. The version is in **About**.
 
@@ -100,12 +101,20 @@ In **Slide Collection (Shared Across Tabs)**, select:
 You can choose these in any order. Once all three selections are present, click
 **Load Collection**. One loading card covers the three selection buttons while
 the app reads the sources, masks and mappings in order. Its text names the
-current step. When it finishes, a notice reports how many views are ready.
+current step. First the folders are listed: the bar stays at 0% while the card
+counts the files found. Then the bar moves evenly with the files actually opened,
+and its percentage always matches how far it is filled. When it finishes, a
+notice reports how many views are ready.
+While it loads, the button reads **Cancel Loading**: it stops once the files being
+read are done, and the collection, your selections and their marks stay as they
+were. After a successful load the button reads **Reload Collection**.
 
 A folder can hold both base images and masks and be selected for both purposes.
 RGB/RGBA headers identify base images. Masks may use grayscale/1-bit storage,
 or RGB/RGBA storage containing only black and white pixels. RGB/RGBA mask
-candidates are checked during indexing; RGBA masks must be fully opaque.
+candidates are checked during indexing; RGBA masks must be fully opaque. An image
+file that cannot be read (damaged or unusually large) is skipped, and the status
+names it; the rest of its folder still loads.
 Filename IDs pair the files: `slide.svs.png`, `slide.svs_mask.png` and `slide.csv`
 match. A grayscale `slide.png` can also match a base `slide.jpg`. Multiple matches
 are reported as ambiguous, never selected arbitrarily. Mask pixels must be black
@@ -117,7 +126,9 @@ Search enables after the collection loads. The status reports how many
 views are ready, for example **34/36 views ready to open**. **View Issues**
 shows affected slides; ready slides remain usable. Reload Collection refreshes
 only changed inputs, using cached indexes for the rest. It reads filenames and
-image headers without decoding full images or opening WSIs. It checks for added
+image headers and never opens WSIs; only RGB/RGBA images in the mask folder are
+decoded, several at a time, to tell binary masks from colour images. Each file's
+answer is remembered for the session, so an unchanged file is not read again. It checks for added
 and removed folder files and compares the WSI list's contents. If nothing has
 changed, a short notice says so; otherwise the notice gives the number of views ready.
 Setup is session-only.
@@ -129,13 +140,14 @@ Collection** to apply it. The previous collection stays available during the
 load and remains active if any input fails; the affected button shows an error.
 After a successful load, the new collection becomes active:
 
-- **ⓘ on a folder or source button**: you chose a different folder or list, but it
-  is not applied yet. Search and the open views keep using the loaded collection.
+- **Teal dot on a folder or source button**: you chose this folder or list, but it
+  is not loaded yet. It is not a problem: click Load Collection (or Reload
+  Collection) to use it. Search and the open views keep using the loaded collection.
   Hover over it to see the new and the loaded paths. **Remove PNG Folder** and
   **Remove WSI List** in the source menu are also applied on Reload.
 - **Amber circular arrow on Reload Collection**: a selected input changed, files
   were added, removed or updated on disk, this tab uses an older mask or mapping
-  CSV, or the last load failed. Hover over the button for the specific reason. The app
+  CSV, or the last reload failed. Hover over the button for the specific reason. The app
   checks loaded files when you switch back to it and every five minutes. Each
   view remembers its mask and CSV contents, so restoring a file to its original
   contents clears its reload mark.
@@ -148,7 +160,7 @@ against normalized), and the fields' examples and the slider follow the new
 distances. A slide opened from the collection always starts with empty
 thresholds (LT and UT), whichever Mapping Folder it comes from.
 Other tabs keep their views
-unchanged, with the ⓘ, so you can compare the old and new results side by side;
+unchanged, with the reload arrow, so you can compare the old and new results side by side;
 click Reload Collection in such a tab to update it too. A slide that the reloaded
 collection can no longer open (for example, its CSV is missing in the new mapping
 folder) keeps its current files, and the notice says so.
@@ -207,7 +219,8 @@ analysis images and reconstruction arrays need memory beyond tile caches.
 
 Slide reading and mapping reconstruction show a centred card
 over a softly faded workspace, with the current stage, elapsed time and a
-percentage of completed steps. A single native image read cannot report progress
+percentage of completed steps. The bar glides to each new value, and the
+percentage follows the bar. A single native image read cannot report progress
 of its own, so the bar holds until it finishes. In Compare, a load into one side
 covers only that side.
 

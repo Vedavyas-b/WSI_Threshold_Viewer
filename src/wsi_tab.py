@@ -457,6 +457,11 @@ class WsiTab(W.QWidget):
             overlay.cancelled.connect(self.cancel_loading)
         for stack,overlay in zip(self.pane_stacks,self.pane_loading_overlays):
             stack.currentChanged.connect(overlay.raise_above_content)
+        for overlay in (self.loading_overlay,*self.pane_loading_overlays):
+            # The card's percentage follows its bar as it glides.
+            overlay.bar.valueChanged.connect(lambda value,bar=overlay.bar:self.update_processing()
+                                             if bar is self.processing_bar and self.processing_fraction is not None
+                                             else None)
         self.processing_overlay = self.loading_overlay
         # Existing progress accessors now refer to the on-canvas card.
         self.processing_label = self.processing_overlay.label
@@ -2461,7 +2466,8 @@ class WsiTab(W.QWidget):
         if self.busy or self.importing or not self.comparing() or self.pane_has_image(pane):
             return False
         library = self.window.library
-        if library.loading or not library.snapshot.search_ready:
+        # While a reload runs, the loaded collection stays usable (as in the top search).
+        if not library.snapshot.search_ready:
             self.window.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
             return False
         record = library.snapshot.resolve('',record.identity)
@@ -2860,12 +2866,13 @@ class WsiTab(W.QWidget):
         if self.processing_fraction is None:
             text = f'{self.processing_stage} — {elapsed:.1f} s elapsed'
         else:
-            text = f'{self.processing_stage} — {self.processing_fraction:.0%} · {elapsed:.1f} s'
+            # The bar's fill, not the latest report: the two always match while it glides.
+            text = f'{self.processing_stage} — {self.processing_bar.percent()} · {elapsed:.1f} s'
         self.processing_overlay.update_text(text)
 
     def show_progress(self,fraction):
         self.processing_fraction = fraction
-        self.processing_bar.setValue(round(fraction*100))
+        self.processing_bar.set_fraction(fraction)
         self.update_processing()
 
     def finish_processing(self):
@@ -2888,8 +2895,7 @@ class WsiTab(W.QWidget):
         self.cancel_load_button = selected.cancel_button
         self.processing_stage = stage
         self.processing_fraction = 0. if progress else None
-        self.processing_bar.setRange(0,100 if progress else 0)
-        self.processing_bar.setValue(0)
+        self.processing_bar.set_busy(not progress)
         self.processing_clock.start()
         self.update_processing()
         if show_loading:
