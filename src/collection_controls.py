@@ -299,7 +299,7 @@ class HintButton(W.QPushButton):
 
 
 class CollectionLoadingOverlay(W.QWidget):
-    """One translucent veil and one loading card over the three input buttons."""
+    """One continuous background and loading card over the three input buttons."""
     def __init__(self,parent):
         super().__init__(parent)
         self.setAttribute(C.Qt.WA_TranslucentBackground)
@@ -331,8 +331,13 @@ class CollectionLoadingOverlay(W.QWidget):
         count_row.setSpacing(5)
         count_row.addWidget(self.detail,1)
         count_row.addWidget(self.percent)
+        for label in (title,self.stage,self.detail,self.percent):
+            label.ensurePolished()
+            label.setMinimumHeight(label.fontMetrics().height()+2)
         layout.addWidget(title)
+        layout.addSpacing(4)
         layout.addWidget(self.bar)
+        layout.addSpacing(4)
         layout.addWidget(self.stage)
         layout.addLayout(count_row)
         self.set_fraction(0.)
@@ -360,21 +365,26 @@ class CollectionLoadingOverlay(W.QWidget):
         width = max(1,self.width()-10)
         self.card.setFixedWidth(width)
         self.card.layout().activate()
-        height = min(self.height(),self.card.layout().sizeHint().height())
+        height = self.card.layout().sizeHint().height()
+        # Keep text rows and bar spacing intact even with scaled Windows fonts.
+        self.parentWidget().setMinimumHeight(height+10)
         self.card.setFixedHeight(height)
         self.card.move((self.width()-width)//2,(self.height()-height)//2)
 
     def paintEvent(self,event):
         painter = G.QPainter(self)
+        # Cover the complete button area, including the rounded corners and
+        # rightmost pixel, so no underlying button borders show through.
+        painter.fillRect(self.rect(),G.QColor('#ffffff'))
         painter.setRenderHint(G.QPainter.Antialiasing)
         painter.setPen(C.Qt.NoPen)
-        painter.setBrush(G.QColor(248,250,252,205))
-        painter.drawRoundedRect(self.rect().adjusted(0,0,-1,-1),8,8)
+        painter.setBrush(G.QColor('#f8fafc'))
+        painter.drawRoundedRect(C.QRectF(self.rect()),8,8)
 
     def set_stage(self,text,detail=''):
         self.stage.setText(text)
         self.detail.setText(detail)
-        self.detail.setToolTip('Only grayscale or 1-bit images count as masks.'
+        self.detail.setToolTip('Masks may use grayscale, 1-bit, binary RGB or fully opaque binary RGBA storage.'
                                if text == 'Reading mask folder…' else '')
 
     def set_fraction(self,fraction):
