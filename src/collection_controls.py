@@ -760,7 +760,8 @@ class CollectionLabel(W.QWidget):
         if kind:
             self.mark.setPixmap(ring_pixmap(kind,16,screen=self.screen()))
         if lib.loading:
-            lines = ['Loading a new slide collection. The previous collection remains active.']
+            lines = ['Loading a new slide collection. The current one stays active until it finishes.'
+                     if lib.has_collection else 'Loading the slide collection…']
         elif self.name:
             lines = ['Slide collection of this window']
             for key,label in (('image_folder','PNG folder'),('list_file','WSI list'),

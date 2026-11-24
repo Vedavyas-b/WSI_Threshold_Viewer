@@ -282,7 +282,7 @@ class PaneLibrarySearch(W.QWidget):
         self.animate_list(self.wanted_list_height())
         count = len(self.matches)
         if self.library.loading and not ready:
-            text = 'Indexing slide collection…'
+            text = 'Loading slide collection…'
         elif not ready:
             text = 'Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection to search here.'
         elif not query:

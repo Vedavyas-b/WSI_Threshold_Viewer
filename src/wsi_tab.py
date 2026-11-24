@@ -2461,7 +2461,8 @@ class WsiTab(W.QWidget):
         if self.busy or self.importing or not self.comparing() or self.pane_has_image(pane):
             return False
         library = self.window.library
-        if library.loading or not library.snapshot.search_ready:
+        # While a reload runs, the loaded collection stays usable (as in the top search).
+        if not library.snapshot.search_ready:
             self.window.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
             return False
         record = library.snapshot.resolve('',record.identity)

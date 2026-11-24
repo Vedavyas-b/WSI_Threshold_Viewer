@@ -318,10 +318,10 @@ class SearchBox(W.QLineEdit):
     def set_snapshot(self, snapshot, loading=False):
         self.snapshot = snapshot
         self.setEnabled(snapshot.search_ready and not loading)
-        self.setPlaceholderText('Indexing slide collection…' if loading else
+        self.setPlaceholderText('Loading slide collection…' if loading else
                                'Search WSI by name or ID… (Ctrl+F)' if snapshot.search_ready
                                else 'Select Sources, Mask and Mapping Folders, then Load')
-        self.setToolTip('Indexing slide collection. Please wait…' if loading else
+        self.setToolTip('Loading slide collection. Please wait…' if loading else
                         'Search by WSI name or ID (Ctrl+F).' if snapshot.search_ready else
                         'Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
         if self.popup is not None:

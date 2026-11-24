@@ -135,7 +135,7 @@ After a successful load, the new collection becomes active:
   **Remove WSI List** in the source menu are also applied on Reload.
 - **Amber circular arrow on Reload Collection**: a selected input changed, files
   were added, removed or updated on disk, this tab uses an older mask or mapping
-  CSV, or the last load failed. Hover over the button for the specific reason. The app
+  CSV, or the last reload failed. Hover over the button for the specific reason. The app
   checks loaded files when you switch back to it and every five minutes. Each
   view remembers its mask and CSV contents, so restoring a file to its original
   contents clears its reload mark.
@@ -148,7 +148,7 @@ against normalized), and the fields' examples and the slider follow the new
 distances. A slide opened from the collection always starts with empty
 thresholds (LT and UT), whichever Mapping Folder it comes from.
 Other tabs keep their views
-unchanged, with the ⓘ, so you can compare the old and new results side by side;
+unchanged, with the reload arrow, so you can compare the old and new results side by side;
 click Reload Collection in such a tab to update it too. A slide that the reloaded
 collection can no longer open (for example, its CSV is missing in the new mapping
 folder) keeps its current files, and the notice says so.
