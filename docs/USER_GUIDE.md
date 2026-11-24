@@ -103,7 +103,9 @@ the app reads the sources, masks and mappings in order. Its text names the
 current step. When it finishes, a notice reports how many views are ready.
 
 A folder can hold both base images and masks and be selected for both purposes.
-RGB/RGBA headers identify base images; grayscale/1-bit headers identify masks.
+RGB/RGBA headers identify base images. Masks may use grayscale/1-bit storage,
+or RGB/RGBA storage containing only black and white pixels. RGB/RGBA mask
+candidates are checked during indexing; RGBA masks must be fully opaque.
 Filename IDs pair the files: `slide.svs.png`, `slide.svs_mask.png` and `slide.csv`
 match. A grayscale `slide.png` can also match a base `slide.jpg`. Multiple matches
 are reported as ambiguous, never selected arbitrarily. Mask pixels must be black

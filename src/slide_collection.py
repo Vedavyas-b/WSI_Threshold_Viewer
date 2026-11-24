@@ -4,6 +4,7 @@ import hashlib
 import ntpath
 import os
 from PIL import Image
+from mask_pixels import read_binary_mask
 from slide_library import LibrarySlide, LibrarySnapshot, path_identity, read_slide_list
 
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
@@ -246,6 +247,21 @@ def image_kind(path):
         return 'base' if image.mode in ('RGB','RGBA') else 'mask' if image.mode in ('1','L') else 'unsupported'
 
 
+def mask_candidate(path):
+    kind = image_kind(path)
+    if kind == 'mask':
+        return True
+    if kind == 'base':
+        # Shared source/mask folders must not match ordinary color images as
+        # masks. Decode only these extra RGB/RGBA candidates to distinguish them.
+        try:
+            read_binary_mask(path)
+        except ValueError:
+            return False
+        return True
+    return False
+
+
 def index_input(name,value,progress=None):
     """Index one input (image_folder, list_file, mask_folder or mapping_folder) on its
     own: what it holds and its files' state. Errors are returned, not raised, so one
@@ -286,7 +302,7 @@ def index_input(name,value,progress=None):
             total = len(found)
             masks = []
             for checked,path in enumerate(found,1):
-                if image_kind(path) == 'mask':
+                if mask_candidate(path):
                     masks.append(path)
                 report(.5+.5*checked/total,
                        f'{len(masks):,} masks · {checked:,}/{total:,} checked')
