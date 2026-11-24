@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from engine import mapping_labels
 from mask_pixels import read_binary_mask
 
 # Study-wide settings remain part of reconstruction, scoring and export.
@@ -134,7 +135,6 @@ def validate_slide_names(paths):
 def validate_mapping_csv(path):
     with open(path,newline='',encoding='utf-8-sig') as handle:
         reader = csv.DictReader(handle)
-        if not {'Imgs','distance','Labels'} <= set(reader.fieldnames or []):
-            raise ValueError('CSV requires Imgs, distance and Labels columns.')
+        mapping_labels(reader.fieldnames)   # Labels, or laplacian_label from the RNS pipeline
         if next(reader,None) is None:
             raise ValueError('CSV contains no patches.')
