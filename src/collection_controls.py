@@ -2,7 +2,7 @@
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from collection_controller import collection_name
 from library_controls import LibraryControls
-from icons import ring_icon, ring_pixmap
+from icons import dot_pixmap, ring_icon, ring_pixmap
 from native_controls import DropdownArrow, paint_panel_shadow
 from native_dialogs import MissingMappingsDialog, show_closing_on_outside_click
 from share_paths import shown_path, shown_paths
@@ -462,6 +462,10 @@ class CollectionControls(W.QWidget):
         self.mapping_indicator = self.input_indicator(self.mapping_button)
         for button in (self.mask_button,self.mapping_button):
             button.layout().setContentsMargins(0,0,30,0)
+        self.indicators = {self.list_button:self.list_indicator,self.mask_button:self.mask_indicator,
+                           self.mapping_button:self.mapping_indicator}
+        for button in self.indicators:
+            button.installEventFilter(self)   # keeps the pending dot on the text's middle
         self.input_group = W.QWidget()
         input_layout = W.QVBoxLayout(self.input_group)
         input_layout.setContentsMargins(0,0,0,0)
@@ -629,11 +633,15 @@ class CollectionControls(W.QWidget):
                 kind = 'warning'
                 button.setToolTip(load_error+'\nPrevious collection is still active. Correct the input and load again.')
             elif changed:
-                # ⓘ: chosen but not applied; the collection still uses what it loaded.
-                kind = 'info'
-                button.setToolTip('Changed, not applied yet.\nNew: '+(shown_paths(path).replace('\n','\nNew: ') or 'none')
-                                  +'\nLoaded: '+(shown_paths(loaded_path).replace('\n','\nLoaded: ') or 'none')
-                                  +'\nClick '+('Reload Collection' if lib.has_collection else 'Load Collection')+' to use it.')
+                # Teal dot: chosen but not loaded yet; the collection still uses what it loaded.
+                kind = 'pending'
+                if lib.has_collection:
+                    button.setToolTip('Changed, not applied yet.\nNew: '+(shown_paths(path).replace('\n','\nNew: ') or 'none')
+                                      +'\nLoaded: '+(shown_paths(loaded_path).replace('\n','\nLoaded: ') or 'none')
+                                      +'\nClick Reload Collection to use it.')
+                else:
+                    button.setToolTip('Selected, not loaded yet:\n'+shown_paths(path)
+                                      +'\nClick Load Collection to use it.')
             else:
                 kind = ('warning' if path and (error or issues)
                         else 'success' if path and ready else None)
@@ -643,8 +651,7 @@ class CollectionControls(W.QWidget):
                 button.setToolTip((shown_paths(path)+'\n' if path else '')+explanation)
             self.set_loaded(button,kind=='success')
             indicator.setVisible(kind is not None)
-            if kind:
-                indicator.setPixmap(ring_pixmap(kind,16,screen=button.screen()))
+            self.draw_indicator(button,kind)
         if lib.loading:
             summary = 'Cancelling…' if lib.cancelling else 'Loading slide collection…'
         elif lib.load_errors:
@@ -679,6 +686,33 @@ class CollectionControls(W.QWidget):
             self.loading_overlay.end()
         self.refresh_reload()
         self.report_reload()
+
+    def draw_indicator(self,button,kind):
+        indicator = self.indicators[button]
+        indicator.kind = kind
+        if kind == 'pending':
+            indicator.setPixmap(dot_pixmap(16,self.text_middle(button,indicator),button.screen()))
+        elif kind:
+            indicator.setPixmap(ring_pixmap(kind,16,screen=button.screen()))
+
+    @staticmethod
+    def text_middle(button,indicator):
+        """How far the middle of the button text's capitals lies below the middle of
+        the indicator: the dot is drawn there, so it lines up with the text and, as
+        the text is centred, with the box. The indicator is centred by the button's
+        layout ((height-16)//2), and the text's line by the style (equal padding)."""
+        metrics = button.fontMetrics()
+        height = button.height()
+        capitals = (height-metrics.height())/2+metrics.ascent()-metrics.capHeight()/2
+        middle = (height-indicator.height())//2+indicator.height()/2
+        return max(-4.,min(4.,capitals-middle))
+
+    def eventFilter(self,watched,event):
+        indicator = self.indicators.get(watched)
+        if (indicator is not None and getattr(indicator,'kind',None) == 'pending'
+                and event.type() in (C.QEvent.Resize,C.QEvent.FontChange,C.QEvent.StyleChange)):
+            self.draw_indicator(watched,'pending')
+        return super().eventFilter(watched,event)
 
     def show_missing(self):
         s = self.library.snapshot
@@ -728,8 +762,8 @@ class MiddleElidedLabel(W.QLabel):
 
 
 class CollectionLabel(W.QWidget):
-    """The window's slide collection in the toolbar: its run name and
-    the same ✓ / ⓘ / ⚠ mark as the sidebar. Only shows; clicking does nothing.
+    """The window's slide collection in the toolbar: its run name and a mark
+    (✓ loaded, teal ● changes not loaded yet, ! issues, ⚠ files changed on disk). Only shows; clicking does nothing.
     Hovering lists the loaded folders. With several windows it tells them apart."""
     def __init__(self,library,parent=None):
         super().__init__(parent)
@@ -764,7 +798,7 @@ class CollectionLabel(W.QWidget):
         if lib.disk_changes:
             return 'alert'
         if lib.pending_inputs():
-            return 'info'
+            return 'pending'
         if (lib.load_errors or s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous
                 or s.unreadable):
             return 'warning'

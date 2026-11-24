@@ -44,7 +44,8 @@ shortcuts behave the same way.
 The collection's name appears left of **Menu ▾**: the run folder, the mapping
 folder's parent's parent (for `…\Merck_Coreset_Run_20x_224_40x_224\Augmentation_WSIs\mapping`
 it reads **Merck_Coreset_Run_20x_224_40x_224**), with the same
-✓ / ⓘ / ⚠ mark as the sidebar. Long names are shortened in the middle, keeping
+marks as the sidebar (✓ loaded, a teal dot for changes not loaded yet, ! or ⚠
+for issues). Long names are shortened in the middle, keeping
 their start and end. It only shows the collection; hover over it for the loaded
 folders. The window title starts with the same name. The version is in **About**.
 
@@ -139,8 +140,9 @@ Collection** to apply it. The previous collection stays available during the
 load and remains active if any input fails; the affected button shows an error.
 After a successful load, the new collection becomes active:
 
-- **ⓘ on a folder or source button**: you chose a different folder or list, but it
-  is not applied yet. Search and the open views keep using the loaded collection.
+- **Teal dot on a folder or source button**: you chose this folder or list, but it
+  is not loaded yet. It is not a problem: click Load Collection (or Reload
+  Collection) to use it. Search and the open views keep using the loaded collection.
   Hover over it to see the new and the loaded paths. **Remove PNG Folder** and
   **Remove WSI List** in the source menu are also applied on Reload.
 - **Amber circular arrow on Reload Collection**: a selected input changed, files
