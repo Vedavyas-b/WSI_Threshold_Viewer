@@ -21,9 +21,43 @@ def grid_position(image_name):
     return y, x
 
 
+MAPPING_COLUMNS_ERROR = 'CSV requires Imgs, distance and Labels (or laplacian_label) columns.'
+# How a laplacian_label of 1 is read: as a blurred patch, like Labels 3, 4 and 5.
+BLUR_LABEL = 3.
+
+
+def laplacian_label(text):
+    """A laplacian_label value as a Labels value: 0 (clean) stays 0, 1 (blurred) is BLUR_LABEL."""
+    value = float(text)
+    if value not in (0., 1.):
+        raise ValueError(f'laplacian_label {text!r} is neither 0 nor 1')
+    return BLUR_LABEL if value else 0.
+
+
+def mapping_labels(fieldnames):
+    """How a mapping CSV with these columns gives each patch's label:
+    (column, read, wanted), where read(text) turns a cell into a Labels value and
+    wanted describes a valid cell for error messages.
+
+    Labels (or new_Labels, in threshold-analysis exports) is read as it is:
+    0 a clean patch, 3, 4 and 5 blur or QC. CSVs from the rare-normal-suppression
+    pipeline have laplacian_label instead (0 clean, 1 blurred); it is read as
+    label 0 or BLUR_LABEL, so both formats load, score and grey blur alike. A
+    CSV with both uses Labels. Other columns (ood, distance_raw, ...) are ignored.
+    """
+    names = set(fieldnames or [])
+    if not {'Imgs', 'distance'} <= names or not names & {'Labels', 'laplacian_label'}:
+        raise ValueError(MAPPING_COLUMNS_ERROR)
+    if 'Labels' in names:
+        column = 'new_Labels' if 'new_Labels' in names else 'Labels'
+        return column, float, f'numbers in distance and {column}'
+    return 'laplacian_label', laplacian_label, 'a number in distance and a 0 or 1 in laplacian_label'
+
+
 def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5, progress=None):
     """Average overlapping patch distances into a map the size of shape.
 
+    Patch labels come from Labels, new_Labels or laplacian_label (see mapping_labels).
     progress, if given, is called with the fraction done (0 to 1), based on
     how much of the CSV has been read.
     """
@@ -50,22 +84,20 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5, progr
     with open(path, 'rb') as raw, io.TextIOWrapper(raw, encoding='utf-8-sig', newline='') as handle:
         size = max(os.fstat(raw.fileno()).st_size, 1)
         reader = csv.DictReader(handle)
-        if not {'Imgs', 'distance', 'Labels'} <= set(reader.fieldnames or []):
-            raise ValueError('CSV requires Imgs, distance and Labels columns.')
+        label_column, read_label, wanted = mapping_labels(reader.fieldnames)
         # Threshold-analysis exports retain original labels but provide revised
         # labels and average all raw distances (threshold_analysis.py).
-        revised = 'new_Labels' in reader.fieldnames
-        label_column = 'new_Labels' if revised else 'Labels'
+        revised = label_column == 'new_Labels'
         for line, row in enumerate(reader, 2):
             try:
                 y, x = grid_position(row['Imgs'])
-                d, label = float(row['distance']), float(row[label_column])
+                d, label = float(row['distance']), read_label(row[label_column])
                 if not math.isfinite(d) or not math.isfinite(label) or min(x,y) < 0:
                     raise ValueError('non-finite value or negative coordinate')
             except Exception as exc:
                 # The exact cause stays in the log (as __cause__ in the traceback).
                 parse_error = ValueError(f'Row {line} of the mapping CSV could not be read. Each row needs a patch '
-                                         f'name in Imgs and numbers in distance and {label_column}; check that row '
+                                         f'name in Imgs and {wanted}; check that row '
                                          'or export the CSV again.')
                 parse_error.__cause__ = exc
                 break

@@ -248,6 +248,12 @@ The analysis uses fixed values (see [Fixed values](#fixed-values)). A CSV alone
 cannot establish its coordinate scale, and matching dimensions do not prove slide
 identity: check the displayed filenames.
 
+A mapping CSV needs **Imgs**, **distance** and patch labels: either a **Labels**
+column, or the **laplacian_label** column written by the rare-normal-suppression
+pipeline (0 for a clean patch, 1 for a blurred one). Blurred patches are shown
+grey and left out of **Anomaly %** and the score, whichever column marks them.
+Other columns, such as `ood` or `rare_normal_vote`, are ignored.
+
 ## Fixed values
 
 These values are built into the app; there are no controls or settings file to

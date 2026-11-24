@@ -205,6 +205,14 @@ For original inference CSVs, reconstruction follows `knn_ood_multi_input.py`:
 Equal lower and upper thresholds use a binary cutoff. The saved `ood` column is
 not used for recalculation.
 
+CSVs from the rare-normal-suppression pipeline have no `Labels` column; they give
+`laplacian_label` (0 clean, 1 blurred). `engine.mapping_labels` reads it as label 0
+or `BLUR_LABEL` (3), so these files follow the rules above: blurred patches are
+zero contributions, grey, and left out of the anomaly percentage and score. Any
+other value refuses the row. Their `distance` column is used as it is (it equals
+`distance_remapped`); `ood`, `distance_raw`, `distance_remapped` and
+`rare_normal_vote` are ignored. A CSV with both columns uses `Labels`.
+
 For threshold-analysis CSVs containing `new_Labels`, the viewer uses those
 updated labels for blur, QC and the anomaly percentage. It averages all raw
 distances as in `threshold_analysis.py`, without zeroing blur and QC distances.

@@ -77,6 +77,7 @@ variable cleared, `set "WSI_TEST_HIDE="` (in cmd it stays set for that window).
 | `test_zoomed_png` | Save Visualization PNG following the view: the whole slide at Fit, the visible region when zoomed (cropped, enlarged, `_zoom` name) |
 | `test_second_monitor` | Compare across two monitors (a second screen is pretended): the right image moving to its own window by itself and back, following tabs, Compare off, closing, a lost second screen, the window's layout, the right thresholds moving over and back, and the shared controls kept in step |
 | `test_normalized_mapping` | Normalized mapping CSVs, plain and with `new_Labels`: loading, anomaly percentage and anomaly score |
+| `test_rns_mapping` | Rare-normal-suppression CSVs with `laplacian_label` instead of `Labels`: same map, blur and labels as the `Labels` format, blurred patches left out of percentage and score, invalid values named by row |
 | `test_controls` | Build Heatmap availability, shortcuts, tabs, Compare sides, saving PNGs, captions, the sidebar and dialogs |
 | `test_logging_export` | Log files, crash logging, progress reporting and the settings CSV |
 | `test_shared_views` | Share paths across drive letters, the `.wsiview` format and its checks, export and open round trips, the imported tab, missing and damaged files, handing files to the running app |
