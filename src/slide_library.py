@@ -19,7 +19,7 @@ def slide_stem(path):
     return ntpath.splitext(ntpath.basename(str(path)))[0]
 
 
-def read_slide_list(path, windows=None, mappings=None, exists=os.path.isdir):
+def read_slide_list(path, windows=None, mappings=None, exists=os.path.isdir, progress=None):
     """UTF-8/BOM; quoted/relative paths and # comments; deduplicate by path.
 
     On Windows, a Linux path on a network share (/mnt/cl006/...) is read as the
@@ -30,9 +30,14 @@ def read_slide_list(path, windows=None, mappings=None, exists=os.path.isdir):
     paths, seen = [], set()
     roots = {}   # each share is looked up once for the whole list
     with open(path, encoding='utf-8-sig') as stream:
+        if progress is not None:
+            total_lines = sum(1 for _ in stream)
+            stream.seek(0)
         for line_number, line in enumerate(stream, 1):
             text = line.strip()
             if not text or text.startswith('#'):
+                if progress is not None:
+                    progress(line_number,total_lines,len(paths))
                 continue
             if text[0] in ('"', "'"):
                 if len(text) < 2 or text[-1] != text[0]:
@@ -62,6 +67,8 @@ def read_slide_list(path, windows=None, mappings=None, exists=os.path.isdir):
                 paths.append(text)
             if len(paths) > 100_000:
                 raise ValueError('The WSI list exceeds the 100,000-slide indexing limit.')
+            if progress is not None:
+                progress(line_number,total_lines,len(paths))
     if not paths:
         raise ValueError('The WSI list contains no SVS or NDPI paths.')
     return tuple(paths)

@@ -1,5 +1,4 @@
 """Release Slide Collection controls; all configuration is session-only."""
-import math
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from collection_controller import collection_name
 from library_controls import LibraryControls
@@ -299,43 +298,8 @@ class HintButton(W.QPushButton):
         painter.end()
 
 
-class CollectionActivityBar(W.QWidget):
-    """A full-width pulse that never leaves a clipped fragment at either edge."""
-    def __init__(self,parent=None):
-        super().__init__(parent)
-        self.setFixedHeight(5)
-        self.phase = 0.
-        self.motion = C.QVariantAnimation(self)
-        self.motion.setStartValue(0.)
-        self.motion.setEndValue(1.)
-        self.motion.setDuration(1500)
-        self.motion.setLoopCount(-1)
-        self.motion.valueChanged.connect(self.set_phase)
-
-    def set_phase(self,value):
-        self.phase = float(value)
-        self.update()
-
-    def start(self):
-        if self.motion.state() != C.QAbstractAnimation.Running:
-            self.motion.start()
-
-    def stop(self):
-        self.motion.stop()
-
-    def paintEvent(self,event):
-        painter = G.QPainter(self)
-        painter.setRenderHint(G.QPainter.Antialiasing)
-        track = G.QPainterPath()
-        track.addRoundedRect(C.QRectF(self.rect()),2.5,2.5)
-        painter.fillPath(track,G.QColor('#eef2f6'))
-        color = G.QColor('#91cbd0')
-        color.setAlphaF(.58+.38*(1-math.cos(2*math.pi*self.phase))/2)
-        painter.fillPath(track,color)
-
-
 class CollectionLoadingOverlay(W.QWidget):
-    """One translucent veil and one loading card over the three input buttons."""
+    """One continuous background and loading card over the three input buttons."""
     def __init__(self,parent):
         super().__init__(parent)
         self.setAttribute(C.Qt.WA_TranslucentBackground)
@@ -349,13 +313,34 @@ class CollectionLoadingOverlay(W.QWidget):
         layout.setSpacing(5)
         title = W.QLabel('Loading slide collection')
         title.setObjectName('collectionLoadingTitle')
-        self.bar = CollectionActivityBar()
+        self.bar = W.QProgressBar()
+        self.bar.setRange(0,100)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(5)
         self.stage = W.QLabel('Preparing slide collection…')
         self.stage.setObjectName('collectionLoadingText')
-        self.stage.setWordWrap(True)
+        self.detail = W.QLabel()
+        self.detail.setObjectName('collectionLoadingText')
+        self.detail.setMinimumWidth(0)
+        self.detail.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
+        self.percent = W.QLabel('0%')
+        self.percent.setObjectName('collectionLoadingText')
+        self.percent.setAlignment(C.Qt.AlignRight|C.Qt.AlignVCenter)
+        count_row = W.QHBoxLayout()
+        count_row.setContentsMargins(0,0,0,0)
+        count_row.setSpacing(5)
+        count_row.addWidget(self.detail,1)
+        count_row.addWidget(self.percent)
+        for label in (title,self.stage,self.detail,self.percent):
+            label.ensurePolished()
+            label.setMinimumHeight(label.fontMetrics().height()+2)
         layout.addWidget(title)
+        layout.addSpacing(4)
         layout.addWidget(self.bar)
+        layout.addSpacing(4)
         layout.addWidget(self.stage)
+        layout.addLayout(count_row)
+        self.set_fraction(0.)
         self.opacity = W.QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self.opacity)
         self.opacity.setOpacity(0.)
@@ -380,22 +365,35 @@ class CollectionLoadingOverlay(W.QWidget):
         width = max(1,self.width()-10)
         self.card.setFixedWidth(width)
         self.card.layout().activate()
-        height = min(self.height(),self.card.layout().sizeHint().height())
+        height = self.card.layout().sizeHint().height()
+        # Keep text rows and bar spacing intact even with scaled Windows fonts.
+        self.parentWidget().setMinimumHeight(height+10)
         self.card.setFixedHeight(height)
         self.card.move((self.width()-width)//2,(self.height()-height)//2)
 
     def paintEvent(self,event):
         painter = G.QPainter(self)
+        # Cover the complete button area, including the rounded corners and
+        # rightmost pixel, so no underlying button borders show through.
+        painter.fillRect(self.rect(),G.QColor('#ffffff'))
         painter.setRenderHint(G.QPainter.Antialiasing)
         painter.setPen(C.Qt.NoPen)
-        painter.setBrush(G.QColor(248,250,252,205))
-        painter.drawRoundedRect(self.rect().adjusted(0,0,-1,-1),8,8)
+        painter.setBrush(G.QColor('#f8fafc'))
+        painter.drawRoundedRect(C.QRectF(self.rect()),8,8)
 
-    def set_stage(self,text):
+    def set_stage(self,text,detail=''):
         self.stage.setText(text)
+        self.detail.setText(detail)
+        self.detail.setToolTip('Masks may use grayscale, 1-bit, binary RGB or fully opaque binary RGBA storage.'
+                               if text == 'Reading mask folder…' else '')
 
-    def begin(self,text):
-        self.set_stage(text)
+    def set_fraction(self,fraction):
+        self.bar.setValue(round(100*fraction))
+        self.percent.setText(f'{self.bar.value()}%')
+
+    def begin(self,text,fraction=0.,detail=''):
+        self.set_stage(text,detail)
+        self.set_fraction(fraction)
         if self.active:
             return
         self.active = True
@@ -403,14 +401,12 @@ class CollectionLoadingOverlay(W.QWidget):
         self.place_card()
         self.show()
         self.raise_()
-        self.bar.start()
         self._animate(1.)
 
     def end(self):
         if not self.active:
             return
         self.active = False
-        self.bar.stop()
         self._animate(0.)
 
     def _animate(self,target):
@@ -495,6 +491,7 @@ class CollectionControls(W.QWidget):
         library.changed.connect(self.refresh)
         library.hints_changed.connect(self.refresh)
         library.progress_changed.connect(self.loading_overlay.set_stage)
+        library.fraction_changed.connect(self.loading_overlay.set_fraction)
         self.refresh()
 
     def size_source_menu(self):
@@ -655,7 +652,7 @@ class CollectionControls(W.QWidget):
             button.setEnabled(not lib.loading)
         if lib.loading:
             self.source_menu.close_smoothly()
-            self.loading_overlay.begin(lib.loading_stage)
+            self.loading_overlay.begin(lib.loading_stage,lib.loading_fraction,lib.loading_detail)
         else:
             self.loading_overlay.end()
         self.refresh_reload()

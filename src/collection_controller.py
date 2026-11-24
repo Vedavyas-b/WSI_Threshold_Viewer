@@ -43,7 +43,8 @@ def collection_name(mapping_folder,mask_folder=''):
 class CollectionController(C.QObject):
     changed = C.Signal()         # the loaded collection, or its loading state, changed
     hints_changed = C.Signal()   # only the changed-input or changed-on-disk marks changed
-    progress_changed = C.Signal(str)  # current input, shown in the shared loading card
+    progress_changed = C.Signal(str,str)  # current input and its live count
+    fraction_changed = C.Signal(float)  # completed indexing steps, 0 to 1
 
     def __init__(self,parent=None):
         super().__init__(parent)
@@ -53,6 +54,8 @@ class CollectionController(C.QObject):
         self.snapshot = CollectionSnapshot()
         self.loading = False
         self.loading_stage = ''
+        self.loading_detail = ''
+        self.loading_fraction = 0.
         self.load_errors = {}
         self.last_load_succeeded = False
         self.last_load_changed = False
@@ -127,18 +130,22 @@ class CollectionController(C.QObject):
         indexes = dict(self.indexes)
         self.loading = True
         self.loading_stage = 'Preparing slide collection…'
+        self.loading_detail = ''
+        self.loading_fraction = 0.
         self.load_errors = {}
         self.last_load_succeeded = False
         self.last_load_changed = False
-        self.load_job = Job(lambda stage:self._build(selected,pending,retry,previous,indexes,stage),stages=True)
+        self.load_job = Job(lambda stage,progress:self._build(
+            selected,pending,retry,previous,indexes,stage,progress),progress=True,stages=True)
         self.load_job.signals.stage.connect(self._stage,C.Qt.QueuedConnection)
+        self.load_job.signals.progress.connect(self._progress,C.Qt.QueuedConnection)
         self.load_job.signals.done.connect(lambda result:self._finish_load(selected,result),C.Qt.QueuedConnection)
         self.load_job.signals.error.connect(lambda message,details:self._fail_load(message),C.Qt.QueuedConnection)
         self.changed.emit()
         self.pool.start(self.load_job)
 
     @staticmethod
-    def _build(selected,pending,retry,previous,indexes,stage):
+    def _build(selected,pending,retry,previous,indexes,stage,progress):
         labels = {'image_folder':'Reading base images…','list_file':'Reading WSI path list…',
                   'mask_folder':'Reading mask folder…','mapping_folder':'Reading mapping folder…'}
         if previous.search_ready:
@@ -147,23 +154,47 @@ class CollectionController(C.QObject):
             if 'collection' in names:
                 names = set(INPUTS)
         else:
-            names = set(INPUTS)
+            names = {name for name in INPUTS if selected[name]}
         if not names:
+            progress(1.)
             return indexes,previous,()
+        # Count completed inputs and the final match. Checking the disk can take
+        # time, so the bar remains at zero until that check has finished.
+        steps = len(names)+1
+        completed = 0
         for name in INPUTS:
             if name in names:
                 if selected[name]:
                     stage(labels[name])
                 elif name in indexes and indexes[name].value:
                     stage('Removing unused slide source…')
-                indexes[name] = index_input(name,selected[name])
+                last_update = 0.
+                def item_progress(fraction,detail):
+                    nonlocal last_update
+                    now = time.monotonic()
+                    if now-last_update < .06 and fraction != 1.:
+                        return
+                    last_update = now
+                    if fraction is not None:
+                        progress((completed+fraction)/steps)
+                    stage(f'{labels[name]}\n{detail}')
+                indexes[name] = index_input(name,selected[name],item_progress)
+                completed += 1
+                progress(completed/steps)
         stage('Matching slides, masks and mappings…')
-        return indexes,combine_collection(indexes),tuple(name for name in INPUTS if name in names)
+        snapshot = combine_collection(indexes)
+        progress(1.)
+        return indexes,snapshot,tuple(name for name in INPUTS if name in names)
 
     def _stage(self,text):
         if self.loading:
-            self.loading_stage = text
-            self.progress_changed.emit(text)
+            self.loading_stage,_,self.loading_detail = text.partition('\n')
+            self.progress_changed.emit(self.loading_stage,self.loading_detail)
+
+    def _progress(self,fraction):
+        if self.loading:
+            self.loading_fraction = float(fraction)
+            self.fraction_changed.emit(self.loading_fraction)
 
     def _finish_load(self,selected,result):
         indexes,snapshot,changed = result
@@ -186,6 +217,7 @@ class CollectionController(C.QObject):
         self.load_job = None
         self.loading = False
         self.loading_stage = ''
+        self.loading_detail = ''
         self.changed.emit()
 
     def _fail_load(self,message):
@@ -194,6 +226,7 @@ class CollectionController(C.QObject):
         self.load_job = None
         self.loading = False
         self.loading_stage = ''
+        self.loading_detail = ''
         self.changed.emit()
 
     @property

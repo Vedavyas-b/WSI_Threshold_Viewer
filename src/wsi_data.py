@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from mask_pixels import read_binary_mask
 
 # Study-wide settings remain part of reconstruction, scoring and export.
 MAPPING_PARAMETERS = {
@@ -96,6 +97,8 @@ def read_study_images(paths):
 
 
 def read_image(path,mode):
+    if mode == 'L':
+        return read_binary_mask(path)
     with Image.open(path) as image:
         return np.array(image.convert(mode))
 
