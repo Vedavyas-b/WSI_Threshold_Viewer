@@ -272,6 +272,32 @@ class ErrorDialog(MessageDialog):
                          details or None,'FILES TO CHECK' if mismatch else details_heading)
 
 
+def collection_issues_hint(slides):
+    """What to do about these slides' issues, for the Collection Issues footer:
+    the files that are missing (tissue masks, mapping CSVs) and the kinds of
+    match that are ambiguous (more than one source, mask or CSV for a slide)."""
+    slides = {s.identity:s for s in slides}.values()   # a slide can be both missing and ambiguous
+    masks = sum(getattr(s,'masks_available',False) and not getattr(s,'mask_paths',()) for s in slides)
+    csvs = sum(s.mappings_available and not s.csv_paths for s in slides)
+    steps = []
+    if masks and csvs:
+        steps.append('add the missing tissue masks and mapping CSVs to their folders')
+    elif masks:
+        steps.append('add the missing tissue mask'+('s' if masks > 1 else '')+' to the mask folder')
+    elif csvs:
+        steps.append('add the missing mapping CSV'+('s' if csvs > 1 else '')+' to the mapping folder')
+    ambiguous = [kind for kind,found in (
+        ('source',any(getattr(s,'source_ambiguous',False) for s in slides)),
+        ('tissue mask',any(len(getattr(s,'mask_paths',())) > 1 for s in slides)),
+        ('mapping CSV',any(len(s.csv_paths) > 1 for s in slides))) if found]
+    if ambiguous:
+        steps.append('keep one '+' and one '.join(ambiguous)+' per slide')
+    if not steps:
+        return 'Update the collection folders, then click Reload Collection.'
+    text = ' and '.join(steps)+', then click Reload Collection.'
+    return text[0].upper()+text[1:]
+
+
 class MissingMappingsDialog(PaintedTitleBar,W.QDialog):
     """Readable, wrapped mapping issues in the same light card style as the app."""
     def __init__(self,parent,missing,ambiguous):
@@ -317,8 +343,11 @@ class MissingMappingsDialog(PaintedTitleBar,W.QDialog):
             name.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
             name.setTextInteractionFlags(C.Qt.TextSelectableByMouse)
             heading.addWidget(name,1)
-            status = W.QLabel(getattr(slide,'collection_status',slide.mapping_status))
+            # One part per line (Mask found / CSV missing) rather than wrapped mid-phrase.
+            parts = getattr(slide,'collection_status',slide.mapping_status).split(' · ')
+            status = W.QLabel('\n'.join(parts))
             status.setObjectName('mappingIssueStatus')
+            status.setTextFormat(C.Qt.PlainText)
             status.setWordWrap(True)
             status.setMaximumWidth(220)
             heading.addWidget(status,0,C.Qt.AlignTop)
@@ -338,7 +367,7 @@ class MissingMappingsDialog(PaintedTitleBar,W.QDialog):
         layout.addWidget(self.issues_scroll,1)
         footer = W.QHBoxLayout()
         footer.setSpacing(16)
-        hint = W.QLabel('Update the mapping folder, then select Reload Library.')
+        hint = W.QLabel(collection_issues_hint((*missing,*ambiguous)))
         hint.setObjectName('mappingIssuesHint')
         hint.setWordWrap(True)
         footer.addWidget(hint,1)
