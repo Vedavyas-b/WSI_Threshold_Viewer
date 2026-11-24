@@ -1,6 +1,68 @@
 """Workspace loading veil. It never resizes or snapshots the slide itself."""
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
+# Every loading bar's height. With the theme's 3 px corners (ui_theme, QProgressBar)
+# it keeps round ends; much thinner and Qt draws them flat.
+BAR_HEIGHT = 7
+
+
+class GlidingBar(W.QProgressBar):
+    """The loading bar of both loading cards. It glides to each new fraction instead
+    of jumping; progress arrives many times a second, so each glide picks up from
+    where the bar is and the bar moves continuously. Going back (a new load) is
+    immediate. set_busy() shows activity without a fraction (Qt's moving chunk)."""
+    STEPS = 1000          # fine enough that a glide moves by under a pixel a step
+    GLIDE_MS = 240
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setRange(0,self.STEPS)
+        self.setTextVisible(False)
+        self.setFixedHeight(BAR_HEIGHT)
+        self.target = 0
+        self.glide = C.QVariantAnimation(self)
+        self.glide.setDuration(self.GLIDE_MS)
+        self.glide.setEasingCurve(C.QEasingCurve.OutQuad)
+        self.glide.valueChanged.connect(lambda value:self.setValue(int(value)))
+
+    def fraction(self):
+        """Where the bar is heading (it may still be gliding there), 0 to 1."""
+        return self.target/self.STEPS
+
+    def shown(self):
+        """How far the bar is filled now, 0 to 1. Percentages shown beside the bar
+        use this (and valueChanged), so the number always matches the fill."""
+        return self.value()/self.STEPS if self.maximum() else 0.
+
+    def percent(self):
+        # Whole numbers, rounded down: never ahead of the fill (and no float 28.999… for 29).
+        return f'{self.value()*100//self.STEPS if self.maximum() else 0}%'
+
+    def set_fraction(self,fraction):
+        target = round(max(0.,min(1.,float(fraction)))*self.STEPS)
+        if target == self.target and self.maximum():
+            return
+        self.target = target
+        self.glide.stop()
+        if not self.maximum():
+            self.setRange(0,self.STEPS)
+        if target <= self.value() or not self.isVisible():
+            self.setValue(target)
+            return
+        self.glide.setStartValue(self.value())
+        self.glide.setEndValue(target)
+        self.glide.start()
+
+    def set_busy(self,busy):
+        """Activity without a fraction (busy), or a fraction starting from 0."""
+        self.glide.stop()
+        self.target = 0
+        self.setRange(0,0 if busy else self.STEPS)
+        self.setValue(0)
+
+    def reset(self):
+        self.set_busy(False)
+
 
 class WorkspaceLoading(W.QWidget):
     cancelled = C.Signal()
@@ -29,10 +91,7 @@ class WorkspaceLoading(W.QWidget):
         self.label.setFixedHeight(self.label.fontMetrics().lineSpacing()*2)
         self.label.setMinimumWidth(0)
         self.label.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
-        self.bar = W.QProgressBar()
-        self.bar.setRange(0,100)
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(7)
+        self.bar = GlidingBar()
         self.cancel_button = W.QPushButton('Cancel Loading')
         self.cancel_button.setMinimumHeight(24)
         cancel_policy = self.cancel_button.sizePolicy()

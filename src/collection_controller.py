@@ -1,11 +1,23 @@
 """Session-only collection choices and explicit, atomic background loading."""
+from concurrent.futures import CancelledError
+import ntpath
+import threading
 import time
 from PySide6 import QtCore as C, QtWidgets as W
 from file_tasks import Job
-from slide_collection import WATCHED, CollectionSnapshot, combine_collection, disk_changes, file_digest, index_input
+from slide_collection import (WATCHED, CollectionSnapshot, changed_since, combine_collection, disk_changes,
+                              failed_input, file_digest, files_to_open, index_input, list_input)
 from slide_library import path_identity
 
 INPUTS = ('image_folder','list_file','mask_folder','mapping_folder')
+LISTING = {'image_folder':'Listing base images…','list_file':'Checking WSI path list…',
+           'mask_folder':'Listing mask folder…','mapping_folder':'Listing mapping folder…'}
+READING = {'image_folder':'Reading base images…','list_file':'Reading WSI path list…',
+           'mask_folder':'Reading mask folder…','mapping_folder':'Reading mapping folder…'}
+# The loading bar's weights: one image file opened counts 1; a WSI list line is
+# read far faster. Matching in memory takes the bar's last part.
+LINE_WORK = .02
+MATCH_SHARE = .02
 CHECK_EVERY_MS = 5*60_000   # light on the shared drive; returning to the app also checks
 CHECK_AT_MOST_EVERY = 5   # seconds: switching windows back and forth checks once
 
@@ -53,16 +65,23 @@ class CollectionController(C.QObject):
         self.applied = dict.fromkeys(INPUTS,'')   # inputs of the last successful load
         self.snapshot = CollectionSnapshot()
         self.loading = False
+        self.cancelling = False   # Cancel Loading was clicked; the job is stopping
         self.loading_stage = ''
         self.loading_detail = ''
         self.loading_fraction = 0.
         self.load_errors = {}
+        self.errors_before = {}   # restored when a load is cancelled
         self.last_load_succeeded = False
         self.last_load_changed = False
+        self.last_load_cancelled = False
         self.revision = 0
         # Indexes from the last successful load; unchanged inputs can be reused.
         self.indexes = {}
+        # Per-file answers of the image checks, kept across loads (even failed or
+        # cancelled ones): only the load job reads and writes it. See check_files.
+        self.file_checks = {}
         self.load_job = None
+        self.cancel_event = None
         self.pool = C.QThreadPool(self)
         self.pool.setMaxThreadCount(1)
         # Files changed on disk since the collection was loaded: {input: description}.
@@ -120,7 +139,8 @@ class CollectionController(C.QObject):
         return bool((self.image_folder or self.list_file) and self.mask_folder and self.mapping_folder)
 
     def reload(self):
-        """Read changed inputs in one worker, then publish only a valid result."""
+        """Read changed inputs in one background job (image files are checked
+        CHECK_WORKERS at a time), then publish only a valid result."""
         if self.loading or not self.choices_complete:
             return
         selected = {name:getattr(self,name) for name in INPUTS}
@@ -128,75 +148,131 @@ class CollectionController(C.QObject):
         retry = set(self.load_errors)
         previous = self.snapshot
         indexes = dict(self.indexes)
+        cancel = self.cancel_event = threading.Event()
+        known = self.file_checks
         self.loading = True
+        self.cancelling = False
         self.loading_stage = 'Preparing slide collection…'
         self.loading_detail = ''
         self.loading_fraction = 0.
+        self.errors_before = self.load_errors
         self.load_errors = {}
         self.last_load_succeeded = False
         self.last_load_changed = False
+        self.last_load_cancelled = False
         self.load_job = Job(lambda stage,progress:self._build(
-            selected,pending,retry,previous,indexes,stage,progress),progress=True,stages=True)
+            selected,pending,retry,previous,indexes,stage,progress,cancel=cancel,known=known),
+            progress=True,stages=True)
         self.load_job.signals.stage.connect(self._stage,C.Qt.QueuedConnection)
         self.load_job.signals.progress.connect(self._progress,C.Qt.QueuedConnection)
         self.load_job.signals.done.connect(lambda result:self._finish_load(selected,result),C.Qt.QueuedConnection)
         self.load_job.signals.error.connect(lambda message,details:self._fail_load(message),C.Qt.QueuedConnection)
+        self.load_job.signals.cancelled.connect(self._cancelled,C.Qt.QueuedConnection)
         self.changed.emit()
         self.pool.start(self.load_job)
 
+    def cancel(self):
+        """Stop the load once the files being read now are done. Nothing it read
+        is used: the collection, its inputs and their marks stay as they were."""
+        if not self.loading or self.cancelling:
+            return
+        self.cancelling = True
+        self.cancel_event.set()
+        self.loading_stage = 'Cancelling after the files being read now…'
+        self.loading_detail = ''
+        self.progress_changed.emit(self.loading_stage,self.loading_detail)
+        self.changed.emit()
+
     @staticmethod
-    def _build(selected,pending,retry,previous,indexes,stage,progress):
-        labels = {'image_folder':'Reading base images…','list_file':'Reading WSI path list…',
-                  'mask_folder':'Reading mask folder…','mapping_folder':'Reading mapping folder…'}
-        if previous.search_ready:
-            stage('Checking collection changes…')
-            names = pending | set(disk_changes(previous,strict=True)) | retry
+    def _build(selected,pending,retry,previous,indexes,stage,progress,*,cancel=None,known=None):
+        """The load itself, in the load job. Three phases:
+
+        1. List: every input to index, and on a reload every loaded input, to see
+           which changed. Names, sizes and times only; the bar stays at 0 while
+           the card counts the files found (their number is not known before).
+        2. Index the changed inputs. The bar follows the real work: each file
+           opened counts 1 (files already checked count 0), each WSI list line
+           LINE_WORK, so it moves at an even pace instead of in equal slices.
+        3. Match in memory, the last MATCH_SHARE of the bar.
+
+        Every listed file, checked file and list line checks for a cancel."""
+        def check():
+            if cancel is not None and cancel.is_set():
+                raise CancelledError
+        last_update = 0.
+        def tell(text,fraction=None,now=False):
+            # Throttled: a share answers thousands of files a second.
+            nonlocal last_update
+            check()
+            moment = time.monotonic()
+            if not now and moment-last_update < .06:
+                return
+            last_update = moment
+            if fraction is not None:
+                progress(fraction)
+            stage(text)
+        reloading = previous.search_ready
+        if reloading:
+            names = pending | retry
             if 'collection' in names:
                 names = set(INPUTS)
         else:
             names = {name for name in INPUTS if selected[name]}
+        listings,failed = {},set()
+        for name in INPUTS:
+            value = selected[name]
+            if not value or not (reloading or name in names):
+                continue
+            tell(LISTING[name],now=True)
+            try:
+                listings[name] = list_input(name,value,lambda count,name=name:tell(
+                    f'{LISTING[name]}\n{count:,} files found'))
+            except (OSError,ValueError,UnicodeError) as exc:
+                indexes[name] = failed_input(name,value,exc)
+                failed.add(name)
+                names.add(name)
+                continue
+            if changed_since(name,previous.files.get(name),listings[name].state):
+                names.add(name)
         if not names:
             progress(1.)
             return indexes,previous,()
-        # Count completed inputs and the final match. Checking the disk can take
-        # time, so the bar remains at zero until that check has finished.
-        steps = len(names)+1
-        completed = 0
+        work = {name:(listings[name].lines*LINE_WORK if name == 'list_file' else
+                      files_to_open(name,listings[name],known)) for name in names if name in listings}
+        total = sum(work.values())
+        done = 0.
+        def share(amount):
+            return (1.-MATCH_SHARE)*(amount/total if total else 1.)
         for name in INPUTS:
-            if name in names:
-                if selected[name]:
-                    stage(labels[name])
-                elif name in indexes and indexes[name].value:
-                    stage('Removing unused slide source…')
-                last_update = 0.
-                def item_progress(fraction,detail):
-                    nonlocal last_update
-                    now = time.monotonic()
-                    if now-last_update < .06 and fraction != 1.:
-                        return
-                    last_update = now
-                    if fraction is not None:
-                        progress((completed+fraction)/steps)
-                    stage(f'{labels[name]}\n{detail}')
-                indexes[name] = index_input(name,selected[name],item_progress)
-                completed += 1
-                progress(completed/steps)
-        stage('Matching slides, masks and mappings…')
+            if name not in names or name in failed:
+                continue
+            label = READING[name] if selected[name] else 'Removing unused slide source…'
+            tell(label,now=True)
+            def item_progress(fraction,detail,name=name,label=label):
+                tell(f'{label}\n{detail}',None if fraction is None or not total else
+                     share(done+fraction*work.get(name,0.)),now=fraction == 1.)
+            indexes[name] = index_input(name,selected[name],item_progress,known,listings.get(name))
+            done += work.get(name,0.)
+        tell('Matching slides, masks and mappings…',share(total),now=True)
         snapshot = combine_collection(indexes)
         progress(1.)
         return indexes,snapshot,tuple(name for name in INPUTS if name in names)
 
     def _stage(self,text):
-        if self.loading:
+        if self.loading and not self.cancelling:
             self.loading_stage,_,self.loading_detail = text.partition('\n')
             self.progress_changed.emit(self.loading_stage,self.loading_detail)
 
     def _progress(self,fraction):
-        if self.loading:
+        if self.loading and not self.cancelling:
             self.loading_fraction = float(fraction)
             self.fraction_changed.emit(self.loading_fraction)
 
     def _finish_load(self,selected,result):
+        if self.cancelling:
+            # It finished before it saw the cancel; it is still not used.
+            self._cancelled()
+            return
         indexes,snapshot,changed = result
         errors = {name:index.error for name,index in indexes.items() if index.error}
         if not errors and not snapshot.search_ready:
@@ -214,17 +290,28 @@ class CollectionController(C.QObject):
             self.checked_at = time.monotonic()
             self.last_load_succeeded = True
             self.last_load_changed = bool(changed)
-        self.load_job = None
-        self.loading = False
-        self.loading_stage = ''
-        self.loading_detail = ''
-        self.changed.emit()
+        self._end_load()
 
     def _fail_load(self,message):
+        if self.cancelling:
+            self._cancelled()
+            return
         self.load_errors = {'collection':message}
         self.last_load_succeeded = False
+        self._end_load()
+
+    def _cancelled(self):
+        self.load_errors = self.errors_before
+        self.last_load_succeeded = False
+        self.last_load_changed = False
+        self.last_load_cancelled = True
+        self._end_load()
+
+    def _end_load(self):
         self.load_job = None
+        self.cancel_event = None
         self.loading = False
+        self.cancelling = False
         self.loading_stage = ''
         self.loading_detail = ''
         self.changed.emit()
@@ -288,6 +375,16 @@ class CollectionController(C.QObject):
 
     # ----- text
 
+    def unreadable_text(self):
+        """A line for each folder with image files that could not be read, or ''."""
+        lines = []
+        for name,paths in self.snapshot.unreadable.items():
+            first = ntpath.basename(paths[0])
+            more = f' and {len(paths)-1:,} more' if len(paths) > 1 else ''
+            lines.append(f'{WATCHED[name][0]}: {len(paths):,} unreadable image '
+                         f'{"file" if len(paths) == 1 else "files"} skipped ({first}{more}).')
+        return '\n'.join(lines)
+
     def status(self):
         if self.loading:
             return self.loading_stage
@@ -300,7 +397,8 @@ class CollectionController(C.QObject):
                     'Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
         s = self.snapshot
         errors = [s.list_error,s.mask_error,s.mapping_error]
-        error_text = ' · '.join(error for error in errors if error)
+        error_text = '\n'.join(filter(None,(' · '.join(error for error in errors if error),
+                                            self.unreadable_text())))
         pending = []
         if not s.ready:
             pending.append('Slide Sources')

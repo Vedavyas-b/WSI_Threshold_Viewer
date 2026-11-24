@@ -6,6 +6,7 @@ from icons import ring_icon, ring_pixmap
 from native_controls import DropdownArrow, paint_panel_shadow
 from native_dialogs import MissingMappingsDialog, show_closing_on_outside_click
 from share_paths import shown_path, shown_paths
+from workspace_loading import GlidingBar
 
 
 def open_picker(parent,title,folder,chosen,closed,name_filter=''):
@@ -311,12 +312,9 @@ class CollectionLoadingOverlay(W.QWidget):
         layout = W.QVBoxLayout(self.card)
         layout.setContentsMargins(14,10,14,10)
         layout.setSpacing(5)
-        title = W.QLabel('Loading slide collection')
+        self.title = title = W.QLabel('Loading slide collection')
         title.setObjectName('collectionLoadingTitle')
-        self.bar = W.QProgressBar()
-        self.bar.setRange(0,100)
-        self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(5)
+        self.bar = GlidingBar()   # the same bar as the workspace loading card
         self.stage = W.QLabel('Preparing slide collection…')
         self.stage.setObjectName('collectionLoadingText')
         self.detail = W.QLabel()
@@ -340,7 +338,9 @@ class CollectionLoadingOverlay(W.QWidget):
         layout.addSpacing(4)
         layout.addWidget(self.stage)
         layout.addLayout(count_row)
+        self.bar.valueChanged.connect(self.show_percent)
         self.set_fraction(0.)
+        self.show_percent()
         self.opacity = W.QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self.opacity)
         self.opacity.setOpacity(0.)
@@ -388,10 +388,14 @@ class CollectionLoadingOverlay(W.QWidget):
                                if text == 'Reading mask folder…' else '')
 
     def set_fraction(self,fraction):
-        self.bar.setValue(round(100*fraction))
-        self.percent.setText(f'{self.bar.value()}%')
+        self.bar.set_fraction(fraction)   # the percentage follows the fill (show_percent)
+
+    def show_percent(self):
+        self.percent.setText(self.bar.percent())
 
     def begin(self,text,fraction=0.,detail=''):
+        if not self.active:
+            self.bar.reset()   # a new load starts from 0, not from the last one's end
         self.set_stage(text,detail)
         self.set_fraction(fraction)
         if self.active:
@@ -529,8 +533,12 @@ class CollectionControls(W.QWidget):
                     lambda value:self.library.configure(**{key:value}),closed)
 
     def reload_collection(self):
+        # One button: Load / Reload Collection, and Cancel Loading while a load runs.
         self.reload_requested = True
         self.reload_button.clearFocus()
+        if self.library.loading:
+            self.library.cancel()
+            return
         self.source_menu.close_smoothly()
         self.library.reload()
 
@@ -544,7 +552,10 @@ class CollectionControls(W.QWidget):
         notice = getattr(self.window(),'copy_notice',None)
         if notice is None:
             return
-        if lib.load_errors:
+        if lib.last_load_cancelled:
+            text,duration = ('Loading cancelled. The previous collection is still active.' if lib.has_collection
+                             else 'Loading cancelled.'),2600
+        elif lib.load_errors:
             text = ('Collection load failed. Previous collection kept.' if lib.has_collection
                     else 'Collection load failed.')
             detail = ('See collection status for details.' if 'collection' in lib.load_errors
@@ -563,7 +574,12 @@ class CollectionControls(W.QWidget):
         """Show the amber reload arrow when this button has work to apply."""
         lib = self.library
         lines = []
-        if lib.loading or not lib.has_collection:
+        if lib.loading:
+            self.reload_button.set_hint(None)
+            self.reload_button.setToolTip('Stopping after the files being read now…' if lib.cancelling else
+                                          'Stop loading. The slide collection stays as it was.')
+            return
+        if not lib.has_collection:
             kind = None
         else:
             disk = lib.disk_text()
@@ -630,7 +646,7 @@ class CollectionControls(W.QWidget):
             if kind:
                 indicator.setPixmap(ring_pixmap(kind,16,screen=button.screen()))
         if lib.loading:
-            summary = 'Checking collection…'
+            summary = 'Cancelling…' if lib.cancelling else 'Loading slide collection…'
         elif lib.load_errors:
             summary = 'Load failed; previous collection kept' if lib.has_collection else 'Collection load failed'
         elif not lib.has_collection:
@@ -643,16 +659,22 @@ class CollectionControls(W.QWidget):
             summary = 'Collection setup incomplete'
         self.status.setText(summary)
         self.status.setToolTip(lib.status())
-        self.status.setProperty('warning',bool(lib.load_errors or s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous))
+        self.status.setProperty('warning',bool(lib.load_errors or s.list_error or s.mask_error or s.mapping_error
+                                               or s.missing or s.ambiguous or s.unreadable))
         self.status.style().unpolish(self.status); self.status.style().polish(self.status)
-        self.reload_button.setText('Reload Collection' if lib.has_collection else 'Load Collection')
-        self.reload_button.setEnabled(lib.choices_complete and not lib.loading)
+        if lib.loading:
+            self.reload_button.setText('Cancelling…' if lib.cancelling else 'Cancel Loading')
+            self.reload_button.setEnabled(not lib.cancelling)
+        else:
+            self.reload_button.setText('Reload Collection' if lib.has_collection else 'Load Collection')
+            self.reload_button.setEnabled(lib.choices_complete)
         self.missing_button.setVisible(bool(s.missing or s.ambiguous))
         for button in (self.list_button,self.mask_button,self.mapping_button):
             button.setEnabled(not lib.loading)
         if lib.loading:
             self.source_menu.close_smoothly()
             self.loading_overlay.begin(lib.loading_stage,lib.loading_fraction,lib.loading_detail)
+            self.loading_overlay.title.setText('Cancelling load' if lib.cancelling else 'Loading slide collection')
         else:
             self.loading_overlay.end()
         self.refresh_reload()
@@ -743,7 +765,8 @@ class CollectionLabel(W.QWidget):
             return 'alert'
         if lib.pending_inputs():
             return 'info'
-        if lib.load_errors or s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous:
+        if (lib.load_errors or s.list_error or s.mask_error or s.mapping_error or s.missing or s.ambiguous
+                or s.unreadable):
             return 'warning'
         return 'success' if s.search_ready else None
 
