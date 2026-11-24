@@ -23,18 +23,34 @@ def slide_id(path):
     return name.casefold()
 
 
-def scan_folder(folder,extensions):
+def scan_folder(folder,extensions,progress=None):
     """(sorted paths, {name: (size, modified)}) of the folder's files with these extensions.
-    On Windows the sizes and times come with the listing itself, at no extra cost."""
+    On Windows the sizes and times come with the listing itself, at no extra cost.
+    When requested, report (found, None) while listing and (checked, total)
+    while collecting file details."""
     paths,state = [],{}
     with os.scandir(folder) as entries:
-        for entry in entries:
-            if ntpath.splitext(entry.name)[1].casefold() in extensions and entry.is_file():
+        if progress is None:
+            for entry in entries:
+                if ntpath.splitext(entry.name)[1].casefold() in extensions and entry.is_file():
+                    paths.append(entry.path)
+                    if len(paths) > MAX_FILES:
+                        raise ValueError('Folder exceeds the 100,000-file indexing limit.')
+                    info = entry.stat()
+                    state[entry.name.casefold()] = (info.st_size,info.st_mtime_ns)
+        else:
+            matches = []
+            for entry in entries:
+                if ntpath.splitext(entry.name)[1].casefold() in extensions and entry.is_file():
+                    matches.append(entry)
+                    if len(matches) > MAX_FILES:
+                        raise ValueError('Folder exceeds the 100,000-file indexing limit.')
+                    progress(len(matches),None)
+            for checked,entry in enumerate(matches,1):
                 paths.append(entry.path)
-                if len(paths) > MAX_FILES:
-                    raise ValueError('Folder exceeds the 100,000-file indexing limit.')
                 info = entry.stat()
                 state[entry.name.casefold()] = (info.st_size,info.st_mtime_ns)
+                progress(checked,len(matches))
     return tuple(sorted(paths,key=lambda p:(p.casefold(),p))),state
 
 
@@ -230,33 +246,59 @@ def image_kind(path):
         return 'base' if image.mode in ('RGB','RGBA') else 'mask' if image.mode in ('1','L') else 'unsupported'
 
 
-def index_input(name,value):
+def index_input(name,value,progress=None):
     """Index one input (image_folder, list_file, mask_folder or mapping_folder) on its
     own: what it holds and its files' state. Errors are returned, not raised, so one
     input never hides another."""
     empty = {} if name in GROUPED else ()
     if not value:
         return InputIndex(found=empty)
+    def report(fraction,detail):
+        if progress is not None:
+            progress(fraction,detail)
+    def folder_progress(checked,total):
+        if total is None:
+            report(None,f'{checked:,} files found')
+        elif name == 'mapping_folder':
+            report(.95*checked/total,f'{checked:,}/{total:,} CSV files checked')
+        else:
+            report(.5*checked/total,f'{checked:,}/{total:,} file details')
     try:
         if name == 'image_folder':
-            found,state = scan_folder(value,IMAGE_EXTENSIONS)
-            found = tuple(path for path in found if image_kind(path) == 'base')
+            found,state = scan_folder(value,IMAGE_EXTENSIONS,folder_progress if progress else None)
+            total = len(found)
+            bases = []
+            for checked,path in enumerate(found,1):
+                if image_kind(path) == 'base':
+                    bases.append(path)
+                report(.5+.5*checked/total,
+                       f'{len(bases):,} images · {checked:,}/{total:,} checked')
+            found = tuple(bases)
             if not found:
                 raise ValueError('No supported base images found.')
         elif name == 'list_file':
             state = list_state(value)
-            found = read_slide_list(value)
+            found = read_slide_list(value,progress=(
+                lambda checked,total,slides:report(.95*checked/total,
+                    f'{slides:,} paths · {checked:,}/{total:,} lines')) if progress else None)
         elif name == 'mask_folder':
-            found,state = scan_folder(value,IMAGE_EXTENSIONS)
-            found = group_paths((path for path in found if image_kind(path) == 'mask'),
-                                lambda path:mask_id(path) or slide_id(path))
+            found,state = scan_folder(value,IMAGE_EXTENSIONS,folder_progress if progress else None)
+            total = len(found)
+            masks = []
+            for checked,path in enumerate(found,1):
+                if image_kind(path) == 'mask':
+                    masks.append(path)
+                report(.5+.5*checked/total,
+                       f'{len(masks):,} masks · {checked:,}/{total:,} checked')
+            found = group_paths(masks,lambda path:mask_id(path) or slide_id(path))
         elif name == 'mapping_folder':
-            found,state = scan_folder(value,{'.csv'})
+            found,state = scan_folder(value,{'.csv'},folder_progress if progress else None)
             found = group_paths(found)
         else:
             raise ValueError(f'Unknown collection input: {name}')
     except (OSError,ValueError,UnicodeError) as exc:
         return InputIndex(str(value),empty,None,f'{INPUT_ERRORS[name]}: {exc}')
+    report(1.,'Index complete')
     return InputIndex(str(value),found,state)
 
 
