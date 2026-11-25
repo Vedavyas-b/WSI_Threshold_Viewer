@@ -133,7 +133,7 @@ state with `WsiTab.view_state()` and adds the file entries in the background.
 | `app_version`, `exported_by`, `exported_at` | Exporting app version, the user's name, UTC time |
 | `created_by`, `created_at`, `edits` | From 1.5.1: who first exported the view and when, and each later export that changed it (`by`, `at`, `changes` in words; see `view_file.history_of`, `next_history`, `describe_changes`). Files without them count `exported_by` as the creator |
 | `mode`, `active_pane` | `single` or `compare`; `left` or `right` |
-| `analysis` | Patch size, stride, magnifications and anomaly cutoff; must match the app's |
+| `analysis` | Patch size, mask magnification and anomaly cutoff (must match the app's), and the left image's magnification and stride (newer views also give each pane its own `analysis`: `magnification`, `stride`; `view_file.pane_analysis` falls back to this one for older files) |
 | `display` | `opacity` (0 to 1), `show_overlay` |
 | `comparison` | `link_zoom_and_pan`, `same_thresholds` (Compare only) |
 | `panes` | One per image: `side`, `files`, `thresholds`, `view` (`fit`, `zoom_percent`, `center` as image fractions), `results` (`anomaly_percent`, `anomaly_score` from 1.5.1, `nonoverlapping_patches`), optional `show_overlay`, optional `title` (from 1.5.1; a label, not compared as an edit) and, for schema-2 mask assets, `mask_provenance` |
@@ -144,7 +144,10 @@ and `modified`. [share_paths.py](../src/share_paths.py) finds the share of a pat
 from the Windows drive mappings (`WNetGetConnectionW`) or the Linux mount table,
 and on opening tries, in order: a drive mapped to the same share, the share's UNC
 path, and `as_saved`. Files on a local disk have no share and are exported with a
-warning.
+warning. `SHARE_ALIASES` lists shares read as another (`cl002` → `cl006`):
+`share_paths.aliased` rewrites a Linux, UNC or mapped-drive path on one, and
+`candidates`, `linux_path_on_windows` and `slide_library.read_slide_list` apply it,
+so WSI lists and views naming cl002 open the files on cl006.
 
 Reading refuses files over 1 MB, other formats, newer schema versions, other
 analysis settings, non-finite numbers, an upper threshold below the lower one, and
@@ -184,12 +187,27 @@ as `views/folder`; neither is tied to the app version.
 ## Calculations
 
 The fixed values the user guide lists under *Fixed values* live in one place each:
-`MAPPING_PARAMETERS` in `src/wsi_data.py` (patch size 224, stride 112, analysis
-magnification 40, mask magnification 2.5), `ANOMALY_CUTOFF` in
-`src/heatmap_export.py` (0.25), and `DEFAULT_OPACITY` (0.6) and the `e.g. 500` /
-`e.g. 580` threshold examples in `src/wsi_tab.py`. View files and the settings CSV
-record the analysis values (`view_file.analysis_settings`), and a view with other
-values is refused when opened.
+`PATCH_SIZE` (224) and `MASK_MAGNIFICATION` (2.5) in `src/analysis_settings.py`,
+`ANOMALY_CUTOFF` in `src/heatmap_export.py` (0.25), and `DEFAULT_OPACITY` (0.6) and
+the `e.g. 500` / `e.g. 580` threshold examples in `src/wsi_tab.py`.
+
+The magnification and stride belong to each mapping run, so each `Slide` keeps its own
+(`Slide.analysis`, an `analysis_settings.Analysis`; `DEFAULT` is 40x and 112).
+`analysis_settings.settings_for` reads them from the run's `config_knn.json` (beside the
+CSV, else one folder up), using the last entry of a list as the pipeline stitches its
+maps with it; `Slide.analysis_source` is that file, `FROM_VIEW` for a view's, or None
+when set by hand. With a config, `WsiTab.show_analysis` greys out the other
+magnifications and turns Stride off. Without one, a slide uses the window's values
+(`Window.run_settings`): a change in any tab goes through `Window.set_run_settings`
+to every tab's `apply_run_settings`, which rebuilds the slides concerned. Until those
+builds finish, `WsiTab.run_settings_trial` keeps the values from before; a failed
+build (`WsiTab.error`) sends the whole window back to them (`undo_run_settings`,
+`Window.revert_run_settings`), and a tab whose build succeeded meanwhile follows. Collection loads read the config in their worker
+and pass the values to `load_supplied_study`; manual loads read it with the CSV check;
+`start_build` passes `parameters(slide.analysis)` to `engine.reconstruct`. View files
+and the settings CSV record each image's values, and a view with other fixed values
+is refused when opened. A WSI read directly needs a reported objective only: its 2.5x
+level is chosen from it, whatever the run's magnification.
 
 ### Reconstruction
 

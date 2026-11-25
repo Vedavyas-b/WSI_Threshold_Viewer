@@ -222,6 +222,10 @@ QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { background: #fff
 QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { min-height: 22px; }
 QDoubleSpinBox:focus, QLineEdit#thresholdField:focus, QLineEdit#nameField:focus { border-color: #0f7e87; background: white; }
 QDoubleSpinBox:disabled, QLineEdit#thresholdField:disabled { color: #94a3b8; background: #f8fafc; border-color: #e2e8f0; }
+QToolButton#choiceField { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 9px; min-height: 22px; }
+QToolButton#choiceField:hover { background: #ffffff; border-color: #94a3b8; }
+QToolButton#choiceField[keyboardFocus="true"]:focus, QToolButton#choiceField[popupOpen="true"] { border-color: #0f7e87; }
+QToolButton#choiceField:disabled { color: #94a3b8; background: #f8fafc; border-color: #e2e8f0; }
 QCheckBox { spacing: 8px; padding: 3px 0; }
 QFrame#workspaceLoadingCard { background: #ffffff; border: 1px solid #dce2ea; border-radius: 12px; }
 QLabel#workspaceLoadingTitle { color: #1d2939; font-size: 17px; font-weight: 600; background: transparent; border: none; }

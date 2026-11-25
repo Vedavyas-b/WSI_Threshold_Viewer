@@ -5,16 +5,12 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from analysis_settings import DEFAULT, MASK_MAGNIFICATION, mapping_parameters
 from engine import mapping_labels
 from mask_pixels import read_binary_mask
 
-# Study-wide settings remain part of reconstruction, scoring and export.
-MAPPING_PARAMETERS = {
-    'Patch size': 224,
-    'Stride': 112,
-    'Analysis magnification': 40.,
-    'Mask magnification': 2.5,
-}
+# The settings of a run without config_knn.json; each slide keeps its own (Slide.analysis).
+MAPPING_PARAMETERS = mapping_parameters(DEFAULT)
 INPUT_NAMES = {'base':'Base image','mask':'Tissue mask','csv':'Mapping CSV'}
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
 WSI_EXTENSIONS = {'.svs','.ndpi'}
@@ -35,7 +31,8 @@ def is_wsi(path):
 def read_base_image(path,mask_shape=None,source_ready=None):
     """Read a raster or a complete stored analysis-level WSI image, not sharp tiles.
 
-    Stage 1 supports the existing 40x-to-2.5x analysis geometry only. Never
+    The stored level at the mask magnification (2.5x) is read, whatever the
+    analysis magnification of the mapping run: that only places the patches. Never
     resample a mask, guess a crop, or fall back to reading all of level zero.
     """
     if not is_wsi(path):
@@ -50,10 +47,10 @@ def read_base_image(path,mask_shape=None,source_ready=None):
             objective = float(slide.properties.get(openslide.PROPERTY_NAME_OBJECTIVE_POWER,''))
         except (TypeError,ValueError):
             objective = float('nan')
-        if not np.isfinite(objective) or abs(objective-MAPPING_PARAMETERS['Analysis magnification']) > .01:
-            raise ValueError('Direct WSI reading requires a WSI reporting a 40x objective for the current analysis settings. '
-                             'Use the existing analysis PNG when magnification is missing or different.')
-        target = objective/MAPPING_PARAMETERS['Mask magnification']
+        if not np.isfinite(objective) or objective <= 0:
+            raise ValueError('Direct WSI reading requires a WSI that reports its objective magnification. '
+                             'Use the existing analysis PNG when it is missing.')
+        target = objective/MASK_MAGNIFICATION
         candidates = []
         for level,(size,downsample) in enumerate(zip(slide.level_dimensions,slide.level_downsamples)):
             if level == 0 or not np.isfinite(downsample) or downsample <= 0:

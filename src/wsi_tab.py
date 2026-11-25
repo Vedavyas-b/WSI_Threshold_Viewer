@@ -21,6 +21,8 @@ import cv2
 import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
+from analysis_settings import (CONFIG_NAME, DEFAULT as DEFAULT_ANALYSIS, MAGNIFICATIONS, PATCH_SIZE, Analysis,
+                               describe as describe_analysis, magnification_text, parameters, settings_for)
 from app_logging import NOTE
 from engine import blend, coarse_inputs, reconstruct, render_layer
 from file_tasks import Job, plain_message
@@ -31,16 +33,16 @@ from heatmap_export import (anomaly_percentage, anomaly_score, matched_height, s
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
 from pane_info import PaneInfoBar, clean_title
-from native_controls import AdvancedInputs, MonitorsButton, ZoomField, OpacitySlider, PercentField, ResetButton, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
+from native_controls import AdvancedInputs, ChoiceField, MonitorsButton, ZoomField, OpacitySlider, PercentField, ResetButton, StrideField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
 from native_dialogs import ErrorDialog, ask
 from supplied_loading import load_manual_base as load_base, load_supplied_study
-from view_file import history_lines, history_of, verify_generated_mask
+from view_file import history_lines, history_of, pane_analysis, verify_generated_mask
 from slide_collection import file_digest
 from slide_library import path_identity
 from slide_view import SlideView
 from share_paths import shown_path
 from workspace_loading import WorkspaceLoading
-from wsi_data import (BASE_FILTER, IMAGE_EXTENSIONS, WSI_EXTENSIONS, MASK_FILTER, INPUT_NAMES, MAPPING_PARAMETERS, input_slide_id,
+from wsi_data import (BASE_FILTER, IMAGE_EXTENSIONS, WSI_EXTENSIONS, MASK_FILTER, INPUT_NAMES, input_slide_id,
                       is_wsi, read_base_image, read_image, read_study_images, slide_name,
                       validate_mapping_csv, validate_slide_names)
 
@@ -63,6 +65,8 @@ FIELD_WIDTH = 100
 DEFAULT_OPACITY = .6   # 0 to 1; the field shows it as a percentage
 # The cards over an image waiting for thresholds, and the one shown once valid
 # thresholds are entered until their heatmap is ready.
+# Slide.analysis_source of settings saved with a shared view (other sources are config_knn.json paths).
+FROM_VIEW = 'shared view'
 UPDATING_CARD = ('Updating Heatmap','Applying the thresholds')
 THRESHOLD_CARDS = ('No Thresholds Entered','Invalid Thresholds',UPDATING_CARD[0])
 # Where the last saved PNG folder is remembered between sessions.
@@ -131,6 +135,11 @@ class Slide:
         # The collection's Mapping Folder when it was opened from there: thresholds are
         # only meaningful for distances from the same mapping run (raw or normalized).
         self.mapping_folder = None
+        # The mapping run's magnification and stride, which place the CSV's patches;
+        # source: the config_knn.json they were read from (None: set by hand or default);
+        # note: why a config_knn.json that was found could not be used.
+        self.analysis = DEFAULT_ANALYSIS
+        self.analysis_source = self.analysis_note = None
 
     def name(self):
         return slide_name(self.paths['base']) if self.paths.get('base') else None
@@ -167,7 +176,12 @@ class Slide:
         copy.collection_stamp = self.collection_stamp
         copy.collection_digests = dict(self.collection_digests)
         copy.mapping_folder = self.mapping_folder
+        copy.analysis,copy.analysis_source,copy.analysis_note = self.run_settings()
         return copy
+
+    def run_settings(self):
+        """(analysis, source, note), as settings_for gives them."""
+        return self.analysis,self.analysis_source,self.analysis_note
 
     def collection_files(self):
         """The stamp's (base, mask, csv) identities while this Slide still uses the
@@ -265,6 +279,9 @@ class WsiTab(W.QWidget):
         self.drag_preview_timer.setInterval(15)   # at most about one coarse render per frame
         self.drag_preview_timer.timeout.connect(self.render_drag_preview)
         self.importing = None
+        # A magnification and stride change still being built: (tried, the window's
+        # previous (analysis, chosen), {slide: its (analysis, source) before}).
+        self.run_settings_trial = None
         layout = W.QHBoxLayout(self)
         layout.setContentsMargins(0,4,0,0)
         layout.setSpacing(4)
@@ -378,6 +395,7 @@ class WsiTab(W.QWidget):
         self.setting_a_label.setObjectName('helpSection')
         self.setting_a_label.hide()
         self.form.addWidget(self.setting_a_label)
+        self.magnification,self.stride = self.analysis_fields(0)
         self.lower = self.threshold('Lower Threshold','e.g. 500',1e9)
         self.upper = self.threshold('Upper Threshold','e.g. 580',1e11)
         self.threshold_slider_a = self.threshold_slider(self.lower,self.upper)
@@ -398,12 +416,18 @@ class WsiTab(W.QWidget):
         self.setting_b_label.setObjectName('helpSection')
         self.setting_b_label.setContentsMargins(0,8,0,0)
         self.form.addWidget(self.setting_b_label)
+        self.magnification_b,self.stride_b = self.analysis_fields(1)
+        # Shown whenever the right image is its own Slide, even with Same Thresholds.
+        self.analysis_b_widgets = [self.magnification_b.title_label,self.magnification_b,
+                                   self.stride_b.title_label,self.stride_b]
         self.lower_b = self.threshold('Lower Threshold','e.g. 500',1e9)
         self.upper_b = self.threshold('Upper Threshold','e.g. 580',1e11)
         self.threshold_slider_b = self.threshold_slider(self.lower_b,self.upper_b)
         self.setting_b_widgets = [self.setting_b_label,self.lower_b,self.lower_b.title_label,
                                   self.upper_b,self.upper_b.title_label,self.threshold_slider_b]
         self.show_setting_b(False)
+        for widget in self.analysis_b_widgets:
+            widget.hide()
         for spin in (self.lower,self.upper,self.lower_b,self.upper_b):
             spin.focus_after_enter = self.view_b if spin in (self.lower_b,self.upper_b) else self.view
             spin.committed.connect(self.apply_thresholds)
@@ -979,6 +1003,7 @@ class WsiTab(W.QWidget):
             control.setEnabled(right is not None and right.distance is not None)
         for slider in self.threshold_sliders():
             self.sync_threshold_slider(slider)
+        self.show_analysis()
         self.update_reset_button()
         self.opacity.setEnabled(self.has_heatmap())
         self.opacity_slider.setEnabled(self.has_heatmap())
@@ -1139,12 +1164,19 @@ class WsiTab(W.QWidget):
             widget.setVisible(heatmap_visible)
         self.inputs_section.setVisible(not on)
         shared = on and left and right and self.uses_same_thresholds()
-        self.setting_a_label.setText('LEFT & RIGHT' if shared else 'LEFT')
+        # The right image keeps its own magnification and stride under RIGHT, so LEFT
+        # stays LEFT with Same Thresholds; the switch says the thresholds are shared.
+        own_right = on and right and self.right_is_other_wsi()
+        self.setting_a_label.setText('LEFT & RIGHT' if shared and not own_right else 'LEFT')
         self.setting_a_label.setVisible(on and left)
-        for widget in (self.lower,self.lower.title_label,self.upper,self.upper.title_label,self.threshold_slider_a):
+        for widget in (self.magnification,self.magnification.title_label,self.stride,self.stride.title_label,
+                       self.lower,self.lower.title_label,self.upper,self.upper.title_label,self.threshold_slider_a):
             widget.setVisible(not on or left)
         self.same_thresholds.setVisible(on and left and right and self.right_is_other_wsi())
         self.show_setting_b(on and right and not shared)
+        for widget in self.analysis_b_widgets:
+            widget.setVisible(own_right)
+        self.setting_b_label.setVisible((on and right and not shared) or own_right)
         self.update_scale_note()
 
     def update_inputs(self):
@@ -1671,7 +1703,8 @@ class WsiTab(W.QWidget):
         field.title_label = W.QLabel(title)
         row.addWidget(field.title_label,1)
         field.setFixedWidth(FIELD_WIDTH)
-        field.setAlignment(C.Qt.AlignRight)
+        if hasattr(field,'setAlignment'):
+            field.setAlignment(C.Qt.AlignRight)
         row.addWidget(field)
         self.form.addLayout(row)
         return field
@@ -1679,6 +1712,151 @@ class WsiTab(W.QWidget):
     def threshold(self,title,placeholder,maximum):
         # Thresholds start empty and show an example as placeholder.
         return self.add_field(title,ThresholdField(placeholder,maximum))
+
+    # ----- the mapping run's magnification and stride
+
+    def analysis_fields(self,pane):
+        """The Magnification dropdown and Stride field of one image's mapping run."""
+        image = f' of the {PANE_NAMES[pane]} image' if pane else ''
+        magnification = self.add_field('Magnification',ChoiceField(MAGNIFICATIONS,magnification_text))
+        magnification.setAccessibleName('Analysis magnification'+image)
+        magnification.chosen.connect(lambda value,p=pane:self.set_analysis(p,magnification=value))
+        stride = self.add_field('Stride',StrideField(PATCH_SIZE))
+        stride.setAccessibleName('Stride'+image)
+        stride.focus_after_enter = self.view_b if pane else self.view
+        stride.committed.connect(lambda p=pane,field=stride:self.set_analysis(p,stride=field.value()))
+        magnification.setValue(DEFAULT_ANALYSIS.magnification)
+        stride.setValue(DEFAULT_ANALYSIS.stride)
+        return magnification,stride
+
+    def analysis_slide(self,pane):
+        """The Slide whose magnification and stride pane's fields show, or None."""
+        if pane == 0:
+            return self.slides[0]
+        return self.slides[1] if self.right_is_other_wsi() else None
+
+    def show_analysis(self):
+        """Each side's fields show its Slide's magnification and stride, and say where
+        they come from. A stride being typed is left alone."""
+        if not hasattr(self,'stride_b'):
+            return   # the sidebar is still being built
+        for pane,(magnification,stride) in enumerate(((self.magnification,self.stride),
+                                                     (self.magnification_b,self.stride_b))):
+            slide = self.analysis_slide(pane)
+            if slide is None:
+                continue
+            # Before a mapping CSV: what one without a config_knn.json would use.
+            shown = slide.analysis if slide.paths.get('csv') else self.window.run_settings
+            magnification.setValue(shown.magnification)
+            if not stride.hasFocus():
+                blocker = C.QSignalBlocker(stride)
+                stride.setValue(shown.stride)
+                del blocker
+            tip = self.analysis_tip(slide)
+            for widget in (magnification,magnification.title_label,stride,stride.title_label):
+                widget.setToolTip(tip)
+            # Off until the image has a mapping CSV, as the thresholds are until its
+            # distances; then a run's config_knn.json is what it used: the others are off.
+            locked = self.analysis_locked(slide)
+            usable = bool(slide.paths.get('csv')) and not self.busy and not self.importing
+            magnification.set_allowed((slide.analysis.magnification,) if locked else None)
+            magnification.setEnabled(usable)
+            stride.setEnabled(usable and not locked)
+
+    @staticmethod
+    def analysis_locked(slide):
+        """Whether slide's magnification and stride come from its run's config_knn.json."""
+        return bool(slide.analysis_source) and slide.analysis_source != FROM_VIEW
+
+    @staticmethod
+    def analysis_tip(slide):
+        if slide.analysis_source == FROM_VIEW:
+            return 'Saved with the shared view. Change it here if it does not match the mapping run.'
+        if slide.analysis_source:
+            return (f'Read from the mapping run’s {CONFIG_NAME}:\n{shown_path(slide.analysis_source)}\n'
+                    'The run used these, so the other values are off.')
+        if slide.paths.get('csv'):
+            tip = (f'No {CONFIG_NAME} next to the mapping CSV gives the magnification and stride, so they are set '
+                   f'here, for the whole window: every slide without a {CONFIG_NAME}, in every tab, uses them.\n'
+                   'Match them to the mapping run, or the heatmap is drawn in the wrong place.')
+            if slide.analysis_note:
+                tip += '\n\n' + slide.analysis_note
+            return tip
+        return (f'The magnification and stride of the mapping run. Load a mapping CSV first: they are read '
+                f'from the {CONFIG_NAME} beside the mapping folder, or set here when it has none.')
+
+    def adopt_run_settings(self,slide,settings,where=''):
+        """Give slide the (analysis, source, note) of its mapping CSV's run, and log them."""
+        slide.analysis,slide.analysis_source,slide.analysis_note = settings
+        if slide.analysis_source:
+            LOAD_LOG.info('Magnification and stride%s from the mapping run: %s\n%s',where,
+                          describe_analysis(slide.analysis),slide.analysis_source)
+        else:
+            LOAD_LOG.log(NOTE,'%s%s; using %s',slide.analysis_note or f'No {CONFIG_NAME} beside the mapping CSV',
+                         where,describe_analysis(slide.analysis))
+
+    def hint_run_settings(self,slide):
+        """After opening a slide whose run has no usable config_knn.json, until the
+        window's magnification and stride have been checked (set in a tab)."""
+        if not slide.analysis_source and not self.window.run_settings_chosen:
+            self.window.copy_notice.notify(f'No magnification and stride in a {CONFIG_NAME} for this mapping '
+                                           'folder: check them in the sidebar.',4000)
+
+    def set_analysis(self,pane,magnification=None,stride=None):
+        """A magnification or stride chosen in the sidebar: it becomes the window's, for
+        every slide without a usable config_knn.json (Window.set_run_settings)."""
+        slide = self.analysis_slide(pane)
+        if slide is None or not slide.paths.get('csv') or self.analysis_locked(slide):
+            return
+        current = slide.analysis
+        chosen = Analysis(current.magnification if magnification is None else float(magnification),
+                          current.stride if stride is None else int(stride))
+        if chosen == current:
+            return
+        self.window.set_run_settings(chosen,edited=slide)
+
+    def undo_run_settings(self,tried,previous,before):
+        """A build with the magnification and stride tried failed: a shared view's slide
+        gets its own back, and the window goes back to previous everywhere."""
+        views = [slide for slide,(analysis,source) in before.items() if source == FROM_VIEW]
+        for slide in views:
+            slide.analysis,slide.analysis_source = before[slide]
+            self.invalidate(slide)
+        self.window.revert_run_settings(tried,previous)
+        # This tab too, when another tab's failure had already sent the window back.
+        self.apply_run_settings(self.window.run_settings)
+        if views and not self.busy:
+            self.build()
+
+    def apply_run_settings(self,analysis,edited=None,previous=None):
+        """The window's magnification and stride changed: this tab's slides without a
+        usable config_knn.json take them (a shared view's keep their own unless edited),
+        and their distance maps are built again with the same thresholds. previous: the
+        window's (analysis, chosen) before a change made here, to go back to if a build
+        fails (see error); None when going back."""
+        changed,before = [],{}
+        for slide in self.slides:
+            if slide is None or slide in changed or self.analysis_locked(slide):
+                continue
+            if slide.analysis_source == FROM_VIEW and slide is not edited:
+                continue
+            if slide.analysis == analysis and slide.analysis_source is None:
+                continue
+            before[slide] = slide.analysis,slide.analysis_source
+            slide.analysis,slide.analysis_source = analysis,None
+            if slide.paths.get('csv'):
+                changed.append(slide)
+        if not changed:
+            self.update_controls()
+            return
+        LOAD_LOG.info('Magnification and stride set to %s in %s',describe_analysis(analysis),
+                      self.wsi_name() or 'a new tab')
+        self.note_change()
+        for slide in changed:
+            self.invalidate(slide)
+        self.build()
+        # Kept until those builds finish (built) or one fails (error).
+        self.run_settings_trial = (analysis,previous,before) if previous is not None and self.busy else None
 
     # ----- threshold sliders
 
@@ -2101,7 +2279,7 @@ class WsiTab(W.QWidget):
             lower,upper = (field.value() for field in self.threshold_fields(pane))
             percent = self.anomaly_percentage(lower,upper,slide)
             score = self.anomaly_score(lower,upper,slide)
-            panes.append({'side':PANE_NAMES[pane],'paths':dict(slide.paths),
+            panes.append({'side':PANE_NAMES[pane],'paths':dict(slide.paths),'analysis':slide.analysis,
                           'mask_provenance':deepcopy(slide.mask_provenance),
                           '_mask_pixels':slide.mask if slide.mask_provenance is not None else None,
                           'thresholds':{'lower':lower,'upper':upper},
@@ -2166,7 +2344,8 @@ class WsiTab(W.QWidget):
         self.history_baseline = None
         self.import_changed = False
         same = (len(paths) == 2 and all(same_file(paths[0][key],paths[1][key]) for key in INPUT_NAMES)
-                and data['panes'][0].get('mask_provenance') == data['panes'][1].get('mask_provenance'))
+                and data['panes'][0].get('mask_provenance') == data['panes'][1].get('mask_provenance')
+                and pane_analysis(data,0) == pane_analysis(data,1))
         unique = paths[:1] if same else paths
         infos = [pane.get('mask_provenance') for pane in data['panes']][:len(unique)]
         self.importing = {'data':data,'warnings':list(warnings),'unique':unique,'same':same,'infos':infos}
@@ -2196,6 +2375,7 @@ class WsiTab(W.QWidget):
         left.paths = dict(unique[0])
         left.base,left.mask = images[0]
         left.mask_provenance = deepcopy(importing['infos'][0])
+        left.analysis,left.analysis_source,left.analysis_note = pane_analysis(data,0),FROM_VIEW,None
         compare = data['mode'] == 'compare'
         self.compare.setChecked(compare)
         if compare:
@@ -2206,6 +2386,7 @@ class WsiTab(W.QWidget):
                 right.paths = dict(unique[1])
                 right.base,right.mask = images[1]
                 right.mask_provenance = deepcopy(importing['infos'][1])
+                right.analysis,right.analysis_source = pane_analysis(data,1),FROM_VIEW
                 self.set_right(right)
         panes,display = data['panes'],data['display']
         self.pane_titles = [clean_title(pane.get('title') if isinstance(pane.get('title'),str) else '')
@@ -2275,6 +2456,7 @@ class WsiTab(W.QWidget):
         for pane in ((0,1) if self.comparing() else (0,)):
             slide = self.slides[pane]
             panes.append({'paths':dict(slide.paths) if slide is not None else {},
+                          'analysis':slide.analysis if slide is not None else None,
                           'mask_identity':slide.mask_identity() if slide is not None else None,
                           'thresholds':tuple(field.value() for field in self.threshold_fields(pane))})
         return {'compare':self.comparing(),'panes':panes,'opacity':self.opacity.value(),
@@ -2423,6 +2605,9 @@ class WsiTab(W.QWidget):
             if k == 'mask':
                 slide.mask = None
         slide.paths[key] = path
+        if key == 'csv':
+            # Its run's settings, or those already shown when it has no config_knn.json.
+            self.adopt_run_settings(slide,settings_for(path,self.window.run_settings),side)
         self.invalidate(slide)
         if key == 'base':
             if pane == 0:
@@ -2436,6 +2621,9 @@ class WsiTab(W.QWidget):
         if missing:
             cleared = ' and '.join(lower_first(INPUT_NAMES[k]) for k in missing)
             self.window.copy_notice.notify(f'New base image loaded{side}. Load its {cleared}.',4000)
+        elif key == 'csv' and not slide.analysis_source and not self.window.run_settings_chosen:
+            self.window.copy_notice.notify(f'Mapping CSV loaded{side}. No magnification and stride in a '
+                                           f'{CONFIG_NAME}: check them in the sidebar.',4000)
         else:
             self.window.copy_notice.notify(INPUT_NAMES[key]+' loaded successfully'+side)
         if self.slides[0].same_files(self.slides[1]):
@@ -2498,8 +2686,12 @@ class WsiTab(W.QWidget):
         stamp = self.window.library.snapshot.stamp(record)
         mapping_folder = self.window.library.applied['mapping_folder']
         digests = {}
+        fallback = self.window.run_settings
+        run = []
         def read(stage,progress):
-            result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
+            run.append(settings_for(record.csv_path,fallback))
+            result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress,
+                                         analysis=run[0][0])
             digests.update(collection_digests(record))
             return result
         def current():
@@ -2521,6 +2713,7 @@ class WsiTab(W.QWidget):
             candidate.base,candidate.mask = result.base,result.mask
             self.adopt_collection_files(candidate,stamp,digests)
             candidate.mapping_folder = mapping_folder
+            self.adopt_run_settings(candidate,run[0],self.where(pane))
             self.slides[pane] = candidate
             self.drop_import_mark()
             self.invalidate(candidate)
@@ -2547,6 +2740,7 @@ class WsiTab(W.QWidget):
             self.set_active_view(self.view if pane == 0 else self.view_b)
             self.update_controls()
             self.schedule()
+            self.hint_run_settings(candidate)
             if self.window.tabs.currentWidget() is self:
                 self.focus_image()
         self.run(read,loaded,'Queued: loading '+PANE_NAMES[pane]+' collection slide',LOAD_LOG,
@@ -2579,8 +2773,12 @@ class WsiTab(W.QWidget):
         stamp = self.window.library.snapshot.stamp(record)
         mapping_folder = self.window.library.applied['mapping_folder']
         digests = {}
+        fallback = self.window.run_settings
+        run = []
         def read(stage,progress):
-            result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress)
+            run.append(settings_for(record.csv_path,fallback))
+            result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress,
+                                         analysis=run[0][0])
             digests.update(collection_digests(record))
             return result
         def loaded(result):
@@ -2599,6 +2797,7 @@ class WsiTab(W.QWidget):
             candidate.base,candidate.mask = result.base,result.mask
             self.adopt_collection_files(candidate,stamp,digests)
             candidate.mapping_folder = mapping_folder
+            self.adopt_run_settings(candidate,run[0])
             # Thresholds carry over to the next slide of the same mapping run, but not
             # to one from another Mapping Folder (raw and normalized distances differ).
             other_run = original.distances is not None and original.mapping_folder != mapping_folder
@@ -2615,6 +2814,7 @@ class WsiTab(W.QWidget):
             self.set_status('Slide loaded. Enter thresholds to build the heatmap.' if self.lower.value() is None
                             else 'Slide loaded. Rendering heatmap…')
             self.schedule()
+            self.hint_run_settings(candidate)
             self.window.finish_library_search(self.library_search_revision)
         self.run(read,loaded,'Queued: opening collection slide',LOAD_LOG,
                  progress=True,stages=True,pool=self.window.analysis_pool)
@@ -2708,11 +2908,13 @@ class WsiTab(W.QWidget):
         if not updates:
             return '\n'.join(notes)
         revisions = [(slide,slide.input_revision) for slide,*_ in updates]
+        runs,fallback = {},self.window.run_settings
         def read():
             masks = []
             for slide,record,_,changes in updates:
                 if 'csv' in changes:
                     validate_mapping_csv(changes['csv'])
+                    runs[id(slide)] = settings_for(changes['csv'],fallback)
                 mask = None
                 if 'mask' in changes:
                     mask = read_image(changes['mask'],'L')
@@ -2739,6 +2941,8 @@ class WsiTab(W.QWidget):
                     slide.mask_provenance = None
                     slide.mask = mask
                 slide.paths.update(changes)
+                if id(slide) in runs:
+                    self.adopt_run_settings(slide,runs[id(slide)])
                 self.adopt_collection_files(slide,stamp,hashes)
                 LOAD_LOG.info('Updated %s from the reloaded collection: %s\n%s',record.name,
                               self.collection_change_text(changes),'\n'.join(changes.values()))
@@ -2919,6 +3123,7 @@ class WsiTab(W.QWidget):
     def error(self,message,details=None,log=LOG):
         """Log the error with its details, then show it to the user."""
         log.error(message + ('\n'+details.rstrip() if details else ''))
+        trial,self.run_settings_trial = self.run_settings_trial,None
         loading_wsi = self.load_cancel is not None
         self.busy = False
         for view in (self.view,self.view_b):
@@ -2938,6 +3143,8 @@ class WsiTab(W.QWidget):
         dialog = ErrorDialog(self,message)
         dialog.exec()
         dialog.deleteLater()
+        if trial is not None and not importing:
+            self.undo_run_settings(*trial)
         if importing:
             # An incomplete shared view is removed; the other tabs are untouched.
             IMPORT_LOG.log(NOTE,'Removed the tab of the shared view that could not be opened')
@@ -2998,7 +3205,7 @@ class WsiTab(W.QWidget):
         if slide.base.shape[:2] != slide.mask.shape:
             self.error('Base image and tissue mask dimensions must match. Use the base image at mask magnification.',log=BUILD_LOG)
             return
-        patch,stride,magnification,mask_magnification = MAPPING_PARAMETERS.values()
+        patch,stride,magnification,mask_magnification = parameters(slide.analysis)
         path,shape = slide.paths['csv'],slide.mask.shape
         side = '' if slide is self.slides[0] else ' for the right image'
         self.set_status('Reconstructing distance map' + side + '…')
@@ -3013,7 +3220,7 @@ class WsiTab(W.QWidget):
             blur = cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((15,15),np.uint8),iterations=2)>0
             progress(1.)
             return distance,blur,distances,labels,skipped,nonoverlapping
-        BUILD_LOG.info('Reconstructing distance map%s\n%s',side,path)
+        BUILD_LOG.info('Reconstructing distance map%s at %s\n%s',side,describe_analysis(slide.analysis),path)
         self.run(reconstruct_with_qc,self.built,'Reconstructing distance map'+side,BUILD_LOG,
                  progress=True,pool=self.window.analysis_pool,
                  pane=(0 if slide is self.slides[0] else 1)
@@ -3034,6 +3241,14 @@ class WsiTab(W.QWidget):
                        f'{slide.nonoverlapping_patches:,}',f'{slide.skipped:,}')
         self.busy = False
         self.update_controls()
+        if not self.build_queue and self.run_settings_trial is not None:
+            tried = self.run_settings_trial[0]
+            self.run_settings_trial = None
+            if self.window.run_settings != tried:
+                # Another tab's build failed meanwhile and the window went back: follow it.
+                self.apply_run_settings(self.window.run_settings)
+                if self.busy:
+                    return
         if self.build_queue:
             self.start_build(self.build_queue.pop(0))
         elif self.immediate_preview_pending:

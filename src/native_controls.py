@@ -153,6 +153,203 @@ class DropdownArrow(C.QObject):
         painter.restore()
 
 
+class SourceDropdown(W.QFrame):
+    """Live child panel: a modal file picker disables it without dismissing it.
+    It fades and slides in below its button, and fades out the same way. Like
+    Menu ▾ it has a soft shadow, arrow keys and Enter, and it closes when its
+    button moves or disappears (sidebar scrolled or closed, another tab shown)."""
+    aboutToShow = C.Signal()
+    aboutToHide = C.Signal()
+    closingStarted = C.Signal()   # the closing fade began (aboutToHide follows when it ends)
+    OPEN_MS,OPEN_CURVE = 160,C.QEasingCurve.OutCubic
+    CLOSE_MS,CLOSE_CURVE = 120,C.QEasingCurve.InCubic
+    SLIDE = 6   # pixels travelled while opening; closing lifts by part of it
+
+    def __init__(self,anchor,parent):
+        super().__init__(parent)
+        self.anchor = anchor
+        self.picking = False
+        self.picker_actions = ()
+        self.active_action = None
+        self.opened_at = None   # the button's place when opened
+        self.setFocusPolicy(C.Qt.StrongFocus)
+        self.buttons = {}
+        outer = W.QVBoxLayout(self)
+        outer.setContentsMargins(6,6,6,6)
+        self.panel = W.QFrame()
+        self.panel.setObjectName('sourceDropdownPanel')
+        outer.addWidget(self.panel)
+        self.items = W.QVBoxLayout(self.panel)
+        self.items.setContentsMargins(6,6,6,6)
+        self.items.setSpacing(0)
+        self.setStyleSheet("""
+            SourceDropdown { background: transparent; border: none; }
+            QFrame#sourceDropdownPanel { background: #ffffff; border: 1px solid #dce2ea; border-radius: 8px; }
+            QPushButton { text-align: left; color: #1d2939; background: transparent;
+                          border: none; border-radius: 6px; padding: 8px 24px 8px 14px; margin: 1px 0; }
+            QPushButton:hover, QPushButton:focus { background: #eef6f7; color: #0b5f66; }
+            QPushButton:disabled { color: #94a3b8; background: transparent; }
+            QPushButton[pickerSelected="true"], QPushButton[pickerSelected="true"]:disabled {
+                background: #eef6f7; color: #0b5f66;
+            }
+        """)
+        self.effect = W.QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self.effect)
+        self.closing = False
+        self.fade = C.QPropertyAnimation(self.effect,b'opacity',self)
+        self.slide = C.QPropertyAnimation(self,b'pos',self)
+        self.motion = C.QParallelAnimationGroup(self)
+        self.motion.addAnimation(self.fade)
+        self.motion.addAnimation(self.slide)
+        self.motion.finished.connect(self.motion_finished)
+        self.hide()
+
+    def animate(self,opacity,position,duration,curve):
+        self.motion.stop()
+        for animation,start,end in ((self.fade,self.effect.opacity(),opacity),(self.slide,self.pos(),position)):
+            animation.setDuration(duration)
+            animation.setEasingCurve(curve)
+            animation.setStartValue(start)
+            animation.setEndValue(end)
+        self.motion.start()
+
+    def motion_finished(self):
+        if self.closing:
+            self.closing = False
+            self.hide()
+
+    def close_smoothly(self):
+        """Fade out with a slight lift, then hide. Input is released at once."""
+        if not self.isVisible() or self.closing:
+            return
+        self.closing = True
+        self.closingStarted.emit()
+        W.QApplication.instance().removeEventFilter(self)
+        self.animate(0.,self.pos()-C.QPoint(0,self.SLIDE//2),self.CLOSE_MS,self.CLOSE_CURVE)
+
+    def addAction(self,text):
+        action = G.QAction(text,self)
+        button = W.QPushButton(text,self.panel)
+        self.buttons[action] = button
+        self.items.addWidget(button)
+        button.clicked.connect(lambda:self.activate(action))
+        action.changed.connect(lambda:button.setEnabled(action.isEnabled()))
+        return action
+
+    def addSeparator(self):
+        line = W.QFrame()
+        line.setFixedHeight(1)
+        line.setStyleSheet('background: #e2e8f0; border: none; margin: 0;')
+        self.items.addSpacing(5)
+        self.items.addWidget(line)
+        self.items.addSpacing(5)
+
+    def set_selected_action(self,action):
+        self.active_action = action
+        for current,button in self.buttons.items():
+            button.setProperty('pickerSelected',current is action)
+            button.style().unpolish(button)
+            button.style().polish(button)
+            button.update()
+
+    def activate(self,action):
+        if not action.isEnabled() or self.picking:
+            return
+        action.trigger()
+        if action not in self.picker_actions:
+            self.close_smoothly()
+
+    def paintEvent(self,event):
+        paint_panel_shadow(self)
+        super().paintEvent(event)
+
+    def anchor_place(self):
+        """Where the button sits in the window, or None while it is not shown."""
+        if not self.anchor.isVisible():
+            return None
+        return self.anchor.mapTo(self.anchor.window(),C.QPoint())
+
+    def popup(self):
+        if self.picking:
+            return
+        self.motion.stop()
+        self.closing = False
+        host = self.anchor.window()
+        if self.parentWidget() is not host:
+            self.setParent(host)
+        self.aboutToShow.emit()
+        self.adjustSize()
+        self.layout().activate()
+        point = self.anchor.mapTo(host,C.QPoint(-6,self.anchor.height()-2))
+        point.setX(max(0,min(point.x(),host.width()-self.width())))
+        if point.y()+self.height() > host.height():
+            point.setY(max(0,self.anchor.mapTo(host,C.QPoint(0,-self.height()+2)).y()))
+        self.move(point-C.QPoint(0,self.SLIDE))
+        self.effect.setOpacity(0.)
+        self.show()
+        self.anchor.setProperty('popupOpen',True)
+        self.anchor.style().unpolish(self.anchor)
+        self.anchor.style().polish(self.anchor)
+        self.raise_()
+        self.opened_at = self.anchor_place()
+        W.QApplication.instance().installEventFilter(self)
+        self.animate(1.,point,self.OPEN_MS,self.OPEN_CURVE)
+        self.set_selected_action(None)
+        self.setFocus(C.Qt.PopupFocusReason)
+
+    def hideEvent(self,event):
+        self.anchor.setProperty('popupOpen',False)
+        self.anchor.style().unpolish(self.anchor)
+        self.anchor.style().polish(self.anchor)
+        self.set_selected_action(None)
+        for button in self.buttons.values():
+            button.clearFocus()
+        self.motion.stop()
+        self.closing = False
+        W.QApplication.instance().removeEventFilter(self)
+        self.aboutToHide.emit()
+        super().hideEvent(event)
+
+    def move_focus(self,step):
+        """Arrow keys move through the enabled options, wrapping at either end."""
+        options = [button for button in self.buttons.values() if button.isEnabled()]
+        if not options:
+            return
+        current = W.QApplication.focusWidget()
+        index = options.index(current)+step if current in options else (0 if step > 0 else -1)
+        options[index%len(options)].setFocus(C.Qt.TabFocusReason)
+
+    def eventFilter(self,watched,event):
+        if self.isVisible() and not self.picking and not self.closing:
+            kind = event.type()
+            if kind == C.QEvent.KeyPress:
+                key = event.key()
+                if key == C.Qt.Key_Escape:
+                    self.close_smoothly()
+                    return True
+                focus = W.QApplication.focusWidget()
+                if focus is self or self.isAncestorOf(focus):
+                    if key in (C.Qt.Key_Down,C.Qt.Key_Up):
+                        self.move_focus(1 if key == C.Qt.Key_Down else -1)
+                        return True
+                    if key in (C.Qt.Key_Return,C.Qt.Key_Enter) and focus in self.buttons.values():
+                        # Queued: a picker opens a modal dialog, which must not run inside this filter.
+                        C.QTimer.singleShot(0,focus,focus.click)
+                        return True
+            # Follow the button: close once it moves or disappears.
+            if (kind in (C.QEvent.Move,C.QEvent.Resize,C.QEvent.Hide)
+                    and isinstance(watched,W.QWidget)
+                    and (watched is self.anchor or watched.isAncestorOf(self.anchor))
+                    and self.anchor_place() != self.opened_at):
+                self.close_smoothly()
+            if kind == C.QEvent.MouseButtonPress:
+                point = event.globalPosition().toPoint()
+                if not self.rect().contains(self.mapFromGlobal(point)):
+                    self.close_smoothly()
+                    return self.anchor.rect().contains(self.anchor.mapFromGlobal(point))
+        return super().eventFilter(watched,event)
+
+
 class DropdownToolButton(W.QToolButton):
     """A toolbar button whose ▾ follows its text and turns while its menu is open.
     The text and arrow are centred together."""
@@ -1267,6 +1464,137 @@ class ThresholdField(W.QLineEdit):
     def focusOutEvent(self,event):
         super().focusOutEvent(event)
         self.commit()
+
+
+
+class StrideField(ThresholdField):
+    """A whole number from 1 to maximum that is never empty: an empty or invalid
+    entry goes back to the current value."""
+
+    def __init__(self,maximum):
+        super().__init__('',maximum)
+        validator = G.QIntValidator(1,int(maximum),self)
+        validator.setLocale(C.QLocale.c())
+        self.setValidator(validator)
+
+    def setValue(self,value):
+        if value is None:
+            value = self.current
+        if value is not None:
+            value = int(min(max(round(float(value)),1),self.maximum))
+        self.setText('' if value is None else str(value))
+        if value != self.current:
+            self.current = value
+            self.valueChanged.emit(value)
+
+    def commit(self,force=False):
+        text = self.text().strip()
+        try:
+            value = int(text)
+        except ValueError:
+            value = None
+        previous = self.current
+        if value is None or not 1 <= value <= self.maximum:
+            value = previous
+        self.setValue(value)
+        if force or self.current != previous:
+            self.committed.emit()
+
+
+class ChoiceField(W.QToolButton):
+    """A field-shaped dropdown: the chosen value, then a chevron that turns while the
+    app's dropdown panel (as under Select Slide Sources) lists the choices, the chosen
+    one highlighted. chosen is sent only when the user picks another enabled value.
+    Up and Down step through the enabled choices while it has keyboard focus."""
+    chosen = C.Signal(object)
+    GAP = 6
+    ARROW_COLOR = '#64748b'   # as on Select Slide Sources
+    DISABLED_COLOR = '#94a3b8'
+
+    def __init__(self,choices,text=str):
+        super().__init__()
+        self.setObjectName('choiceField')
+        # Clicks open the panel without taking focus, so no ring shows unless tabbed to.
+        self.setFocusPolicy(C.Qt.TabFocus)
+        self.choices = tuple(choices)
+        self.text_of = text
+        self.current = None
+        self.arrow = DropdownArrow(self)
+        self.dropdown = SourceDropdown(self,self)
+        self.destroyed.connect(self.dropdown.deleteLater)
+        self.actions = {}
+        for value in self.choices:
+            action = self.dropdown.addAction(text(value))
+            action.triggered.connect(lambda checked=False,v=value:self.choose(v))
+            self.actions[value] = action
+        # A little wider than the field, as the Select Slide Sources panel is than its button.
+        self.dropdown.aboutToShow.connect(lambda:self.dropdown.setFixedWidth(self.width()+12))
+        self.arrow.follow(self.dropdown)
+        self.clicked.connect(self.toggle_dropdown)
+
+    def toggle_dropdown(self):
+        dropdown = self.dropdown
+        if dropdown.isVisible() and not dropdown.closing:
+            dropdown.close_smoothly()
+            return
+        dropdown.popup()
+        dropdown.set_selected_action(self.actions.get(self.current))
+
+    def value(self):
+        return self.current
+
+    def setValue(self,value):
+        """Show value (one of the choices) without sending chosen."""
+        self.current = value
+        self.setText(self.text_of(value))
+        self.update()
+
+    def set_allowed(self,values=None):
+        """Only values can be chosen (None: all); the others show greyed in the panel."""
+        for value,action in self.actions.items():
+            action.setEnabled(values is None or value in values)
+
+    def enabled_choices(self):
+        return [value for value in self.choices if self.actions[value].isEnabled()]
+
+    def choose(self,value):
+        if value != self.current and value in self.enabled_choices():
+            self.setValue(value)
+            self.chosen.emit(value)
+
+    def keyPressEvent(self,event):
+        step = {C.Qt.Key_Up:-1,C.Qt.Key_Down:1}.get(event.key())
+        options = self.enabled_choices()
+        if step is not None and self.current in options:
+            index = min(max(options.index(self.current)+step,0),len(options)-1)
+            self.choose(options[index])
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def arrow_width(self):
+        return max(8.,self.fontMetrics().capHeight()*.9)
+
+    def paintEvent(self,event):
+        option = W.QStyleOptionToolButton()
+        self.initStyleOption(option)
+        text,option.text = option.text,''
+        painter = W.QStylePainter(self)
+        painter.drawComplexControl(W.QStyle.CC_ToolButton,option)
+        color = G.QColor(self.palette().color(G.QPalette.ButtonText) if self.isEnabled()
+                         else G.QColor(self.DISABLED_COLOR))
+        width = self.arrow_width()
+        # The chevron ends at the fields' right padding; the value ends just before it.
+        right = self.width()-10
+        arrow_left = right-width
+        metrics = self.fontMetrics()
+        painter.setPen(color)
+        painter.drawText(C.QRect(0,0,round(arrow_left-self.GAP),self.height()),
+                         int(C.Qt.AlignRight|C.Qt.AlignVCenter),text)
+        # On the middle of the letters, like the other dropdown arrows.
+        baseline = self.height()/2+(metrics.ascent()-metrics.descent())/2
+        self.arrow.paint(painter,C.QPointF(arrow_left+width/2,baseline-metrics.capHeight()/2),
+                         width,self.ARROW_COLOR if self.isEnabled() else self.DISABLED_COLOR)
 
 
 class CopyNotice(W.QLabel):

@@ -121,7 +121,8 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5, progr
     skipped = int(np.count_nonzero(~inside))
     y, x, grid_y, grid_x = y[inside], x[inside], grid_y[inside], grid_x[inside]
     if np.any((y+tile > H) | (x+tile > W)):
-        raise ValueError('CSV coordinates exceed the image. Check that the mapping CSV belongs to this WSI.')
+        raise ValueError('CSV coordinates exceed the image. Check that the mapping CSV belongs to this WSI, '
+                         'and that the magnification and stride match its mapping run.')
     if parse_error is not None:
         raise parse_error
     if not len(distances):

@@ -33,9 +33,10 @@ from single_instance import SingleInstance, channel_name, send_to_running
 from title_bar import PaintedTitleBar
 from share_paths import shown_path
 from ui_theme import STYLE, use_button_pointer
+from analysis_settings import DEFAULT as DEFAULT_ANALYSIS, describe as describe_analysis
 from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, analysis_settings, check,
                        clean_name, describe_changes, described, file_entry, filename_part, history_lines,
-                       history_of, locate_inputs, next_history, read_view, suggested_name,
+                       history_of, locate_inputs, next_history, pane_analysis, read_view, suggested_name,
                        utc_now, write_view, export_view as write_shared_view)
 from wsi_data import BASE_FILTER, MASK_FILTER, INPUT_NAMES, input_slide_id, slide_name
 from wsi_tab import SIDEBAR_WIDTH, WsiTab, WsiTabBar, app_settings
@@ -154,6 +155,10 @@ class Window(PaintedTitleBar,W.QMainWindow):
         # created when first needed. It opens only when the badge is clicked.
         self.companion = None
         self.global_title = ''
+        # The magnification and stride of every slide here whose mapping run has no
+        # usable config_knn.json (session only); chosen: set in a tab since it opened.
+        self.run_settings = DEFAULT_ANALYSIS
+        self.run_settings_chosen = False
         self.tabs.currentChanged.connect(self.companion_follow_tab)
         application = G.QGuiApplication.instance()
         application.screenAdded.connect(self.screens_changed)
@@ -297,6 +302,37 @@ class Window(PaintedTitleBar,W.QMainWindow):
             tab = self.tabs.widget(index)
             if not tab.imported and not tab.importing:
                 tab.apply_global_title(title)
+
+    def set_run_settings(self,analysis,edited=None):
+        """Use analysis for every slide without a usable config_knn.json, in every tab
+        (edited: a slide from a shared view whose fields were changed, which follows
+        too). Refused, saying why, while a tab is loading or building."""
+        tabs = [self.tabs.widget(index) for index in range(self.tabs.count())]
+        if any(tab.busy or tab.importing for tab in tabs):
+            for tab in tabs:
+                tab.show_analysis()
+            self.copy_notice.hint('Wait until loading finishes, then change it.')
+            return
+        previous = self.run_settings,self.run_settings_chosen
+        self.run_settings,self.run_settings_chosen = analysis,True
+        LOAD_LOG.info('Magnification and stride for slides without a config: %s',describe_analysis(analysis))
+        for tab in tabs:
+            tab.apply_run_settings(analysis,edited,previous)
+
+    def revert_run_settings(self,tried,previous):
+        """A heatmap could not be built with tried: every tab goes back to previous
+        ((analysis, chosen) from before it), once, however many builds failed."""
+        if self.run_settings != tried:
+            return
+        self.run_settings,self.run_settings_chosen = previous
+        LOAD_LOG.log(NOTE,'Could not build with %s; back to %s',describe_analysis(tried),
+                     describe_analysis(previous[0]))
+        for index in range(self.tabs.count()):
+            tab = self.tabs.widget(index)
+            if not tab.busy and not tab.importing:
+                tab.apply_run_settings(previous[0])
+        self.copy_notice.notify(f'Back to {describe_analysis(previous[0])}: the heatmap could not be built '
+                                f'with {describe_analysis(tried)}.',4000)
 
     def focus_slide_search(self):
         self.activateWindow()   # from the second-monitor window too: the search is here
@@ -681,7 +717,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
                              tab.anomaly_percentage(lower,upper,slide) if slide.distances is not None else None,
                              slide.nonoverlapping_patches,user,stamp,mask_provenance=slide.mask_provenance,
                              score=tab.anomaly_score(lower,upper,slide) if slide.distances is not None else None,
-                             title=tab.pane_titles[0 if name == 'A' else 1])
+                             title=tab.pane_titles[0 if name == 'A' else 1],analysis=slide.analysis)
                 for tab in tabs for name,paths,lower,upper,opacity,slide in tab.heatmap_settings()]
         updating = any(not tab.heatmap_up_to_date() for tab in tabs)
         suggested = f'WSI_Results_{filename_part(user)}_{datetime.now():%Y-%m-%d}.csv'
@@ -859,11 +895,11 @@ class Window(PaintedTitleBar,W.QMainWindow):
         if data.get('app_version'):
             lines.append(f'Saved with version {data["app_version"]}')
         compare = data['mode'] == 'compare'
-        for pane in data['panes']:
+        for index,pane in enumerate(data['panes']):
             entry = pane['files']['base']
             name = slide_name(described(entry).replace('\\','/').rsplit('/',1)[-1])
             thresholds,results = pane['thresholds'],pane.get('results') or {}
-            line = f'LT {thresholds["lower"]:g} · UT {thresholds["upper"]:g}'
+            line = f'{describe_analysis(pane_analysis(data,index))} · LT {thresholds["lower"]:g} · UT {thresholds["upper"]:g}'
             if isinstance(results.get('anomaly_percent'),(int,float)):
                 line += f' · anomaly {results["anomaly_percent"]:.2f}%'
             if isinstance(results.get('anomaly_score'),(int,float)):

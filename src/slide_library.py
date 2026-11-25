@@ -6,7 +6,7 @@ import os
 from pathlib import Path, PureWindowsPath
 import sys
 
-from share_paths import linux_path_on_windows
+from share_paths import aliased, linux_path_on_windows, local_mappings
 
 
 def path_identity(path):
@@ -24,11 +24,14 @@ def read_slide_list(path, windows=None, mappings=None, exists=os.path.isdir, pro
 
     On Windows, a Linux path on a network share (/mnt/cl006/...) is read as the
     drive mapped to that share, or the share's UNC path (share_paths.
-    linux_path_on_windows), so one list works on both systems."""
+    linux_path_on_windows), so one list works on both systems. A path on a share
+    read as another (share_paths.SHARE_ALIASES: cl002) is read from that one."""
     windows = sys.platform.startswith('win') if windows is None else windows
     root = Path(path).absolute().parent
     paths, seen = [], set()
     roots = {}   # each share is looked up once for the whole list
+    # The drives and mounts, read once for the whole list (aliased reads them for drive paths).
+    mappings = local_mappings() if mappings is None else mappings
     with open(path, encoding='utf-8-sig') as stream:
         if progress is not None:
             total_lines = sum(1 for _ in stream)
@@ -45,6 +48,7 @@ def read_slide_list(path, windows=None, mappings=None, exists=os.path.isdir, pro
                 text = text[1:-1].strip()
             if ntpath.splitext(text)[1].lower() not in ('.svs', '.ndpi'):
                 raise ValueError(f'WSI list line {line_number}: expected an SVS or NDPI path.')
+            text = aliased(text, mappings) if (text.startswith('/') or PureWindowsPath(text).is_absolute()) else text
             if windows and text.startswith('/') and not text.startswith('//'):
                 local = linux_path_on_windows(text, mappings, exists, roots)
                 if local is None:

@@ -9,6 +9,9 @@ path inside it, and each computer finds the file again through its own mapping:
 
 Mappings are (local root, share) pairs: ('Y:', '\\\\server\\share') on Windows,
 ('/mnt/prj003', '\\\\server\\share') on Linux. Tests pass their own.
+
+Some shares are read as another (SHARE_ALIASES): a slide path on cl002 is read
+from cl006, where those slides are kept now.
 """
 import os
 import re
@@ -34,6 +37,57 @@ def shown_paths(text):
 UNC = re.compile(r'^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)(?:[\\/]+(.*))?$')
 DRIVE = re.compile(r'^([A-Za-z]):(?:[\\/]+(.*))?$')
 NETWORK_FILESYSTEMS = {'cifs','smb3','smbfs'}
+# Shares read as another share, by name in lower case: paths written for cl002
+# (/mnt/cl002/..., \\\\server\\cl002\\..., or a drive mapped to it) are read from cl006.
+SHARE_ALIASES = {'cl002':'cl006'}
+
+
+def aliased_name(name):
+    """The share a share name is read as: its alias target, else itself."""
+    return SHARE_ALIASES.get(str(name).lower(),name)
+
+
+def aliased_share(share):
+    """\\\\server\\cl006 for \\\\server\\cl002; any other share (or None) as it is."""
+    match = UNC.match(share or '')
+    if not match or match.group(3) or aliased_name(match.group(2)) == match.group(2):
+        return share
+    return unc_share(match.group(1),aliased_name(match.group(2)))
+
+
+def aliased(path,mappings=None):
+    """path, with a share read as another (SHARE_ALIASES) replaced by that one:
+    /mnt/cl002/a.svs as /mnt/cl006/a.svs, \\\\server\\cl002\\a.svs as \\\\server\\cl006\\a.svs,
+    and a file on a drive mapped to cl002 as the same file on the drive mapped to
+    cl006 (else on \\\\server\\cl006). Other paths are returned unchanged."""
+    text = str(path)
+    if not SHARE_ALIASES:
+        return text
+    match = UNC.match(text)
+    if match:
+        server,share,rest = match.groups()
+        if aliased_name(share) == share:
+            return text
+        root = unc_share(server,aliased_name(share))
+        return join(root,clean(rest)) if clean(rest) else root
+    if DRIVE.match(text):
+        mappings = local_mappings() if mappings is None else mappings
+        located = share_of(text,mappings)
+        target = aliased_share(located[0]) if located else None
+        if not located or target == located[0]:
+            return text
+        for root,mapped in mappings:
+            if DRIVE.match(root) and share_key(mapped) == share_key(target):
+                return join(root,located[1])
+        return join(target,located[1])
+    if text.startswith('/') and not text.startswith('//'):
+        parts = text.split('/')
+        # Among the first folders only, as linux_share_root looks for a share.
+        for index in range(1,min(len(parts)-1,4)):
+            if aliased_name(parts[index]) != parts[index]:
+                parts[index] = aliased_name(parts[index])
+                return '/'.join(parts)
+    return text
 
 
 def share_key(share):
@@ -129,6 +183,9 @@ def candidates(entry,mappings=None,windows=None):
     mappings = local_mappings() if mappings is None else mappings
     windows = sys.platform.startswith('win') if windows is None else windows
     share,inside,saved = entry.get('share'),entry.get('path'),entry.get('as_saved')
+    share = aliased_share(share)
+    if saved:
+        saved = aliased(saved,mappings)
     found = []
     if share and inside:
         for root,mapped in mappings:
@@ -200,7 +257,7 @@ def linux_path_on_windows(path,mappings=None,exists=os.path.isdir,roots=None):
     """A Linux path on a network share (/mnt/cl006/Kidney/a.svs) as this Windows
     computer reaches it (Z:\\Kidney\\a.svs), or None. roots: a dict kept across
     calls, so each share is looked up once for a whole list."""
-    parts = [part for part in str(path).split('/') if part]
+    parts = [part for part in aliased(path).split('/') if part]
     key = tuple(part.lower() for part in parts[:-1][:3])
     if roots is not None and key in roots:
         found = roots[key]
