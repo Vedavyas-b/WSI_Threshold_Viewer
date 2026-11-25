@@ -95,6 +95,10 @@ In **Slide Collection (Shared Across Tabs)**, select:
    network share (for example `Z:\Kidney\slide.svs`), or from the share itself
    (`\\server\cl006\Kidney\slide.svs`) when no drive is mapped to it. If the
    share cannot be reached, the collection says which share to map.
+   Slides on **cl002** are read from **cl006**, where they are kept now: a path on
+   cl002 (`/mnt/cl002/...`, `\\server\cl002\...` or a drive mapped to it) opens the
+   same path on cl006. This applies to WSI lists and shared views; folders you
+   choose yourself are used as chosen.
 2. **Select Mask Folder** containing the supplied final tissue masks.
 3. **Select Mapping Folder** containing the inference CSVs.
 

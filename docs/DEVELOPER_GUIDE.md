@@ -144,7 +144,10 @@ and `modified`. [share_paths.py](../src/share_paths.py) finds the share of a pat
 from the Windows drive mappings (`WNetGetConnectionW`) or the Linux mount table,
 and on opening tries, in order: a drive mapped to the same share, the share's UNC
 path, and `as_saved`. Files on a local disk have no share and are exported with a
-warning.
+warning. `SHARE_ALIASES` lists shares read as another (`cl002` → `cl006`):
+`share_paths.aliased` rewrites a Linux, UNC or mapped-drive path on one, and
+`candidates`, `linux_path_on_windows` and `slide_library.read_slide_list` apply it,
+so WSI lists and views naming cl002 open the files on cl006.
 
 Reading refuses files over 1 MB, other formats, newer schema versions, other
 analysis settings, non-finite numbers, an upper threshold below the lower one, and
