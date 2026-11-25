@@ -5,8 +5,9 @@ import os
 
 import cv2
 import numpy as np
+from analysis_settings import DEFAULT, parameters
 from engine import reconstruct
-from wsi_data import MAPPING_PARAMETERS, read_base_image, read_image, validate_mapping_csv, validate_slide_names
+from wsi_data import read_base_image, read_image, validate_mapping_csv, validate_slide_names
 
 
 @dataclass
@@ -21,8 +22,9 @@ class SuppliedStudy:
         self.base = self.mask = self.reconstructed = None
 
 
-def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,fraction=None):
+def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,fraction=None,analysis=DEFAULT):
     """Read/validate all inputs before publication. Masks are never resized.
+    analysis: the magnification and stride of the CSV's mapping run.
 
     Native reads finish before cancellation is observed. Fractions count actual
     completed work; a native read has no artificial intermediate progress.
@@ -63,7 +65,7 @@ def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,f
         raise ValueError('Base image and tissue mask dimensions must match. The mask will not be resized.')
     report(.5)
     stage('Reconstructing distance map')
-    reconstructed = reconstruct(paths['csv'],mask.shape,*MAPPING_PARAMETERS.values(),
+    reconstructed = reconstruct(paths['csv'],mask.shape,*parameters(analysis),
                                 progress=lambda done:report(min(.95,.5+.45*done)))
     distance,raw_blur,distances,labels,skipped,patches = reconstructed
     report(.95)

@@ -205,8 +205,8 @@ pixels are checked, and a missing or changed mask asks you to **Locate…** it o
 
 ### WSI requirements
 
-The WSI must report a 40x objective and contain a stored level near the 2.5x
-analysis scale (within 1% in both dimensions and in the reported downsample).
+The WSI must report its objective magnification and contain a stored level near
+the 2.5x analysis scale (within 1% in both dimensions and in the reported downsample).
 Levels above 120 million pixels are rejected. A supplied mask must exactly match
 that level's dimensions; masks are never resized or cropped to force a match.
 Matching filenames and dimensions alone do not prove alignment, so use masks
@@ -254,24 +254,46 @@ pipeline (0 for a clean patch, 1 for a blurred one). Blurred patches are shown
 grey and left out of **Anomaly %** and the score, whichever column marks them.
 Other columns, such as `ood` or `rare_normal_vote`, are ignored.
 
+## Magnification and stride
+
+A mapping CSV names its patches by grid position. Where they are drawn depends on the
+magnification and stride of the mapping run, so each image has a **Magnification**
+dropdown (5x, 10x, 20x, 40x) and a **Stride** field above its thresholds. In Compare
+the right image has its own, under **RIGHT**, whenever it uses other files. Both are
+off until the image has a mapping CSV, as the thresholds are until its distances.
+
+- When a mapping CSV loads, both are read from the run's `config_knn.json`: beside the
+  CSV, or beside the mapping folder. A run listing several magnifications (such as
+  `[20, 40]`) uses the last one, as the pipeline does. The other magnifications are
+  then greyed out and Stride is off, because the run used these values.
+- Without a `config_knn.json`, or one that does not list them (rare-normal-suppression
+  runs keep them in a separate organ settings file), the values already shown are
+  window's values are used (40x and 112 to start with). A notice asks you to check
+  them until you choose some.
+- These values are shared by the whole window: choosing another value in any tab
+  applies it to every slide without a `config_knn.json`, in every tab and on both
+  sides, and builds their heatmaps again with the same thresholds. A shared view's
+  saved values stay with that view until you change them there.
+
+If the heatmap fills only part of the tissue, or the app says that CSV coordinates
+exceed the image, the magnification or stride does not match the mapping run.
+
 ## Fixed values
 
 These values are built into the app; there are no controls or settings file to
-change them. Mapping CSVs must have been produced with the same analysis values.
+change them. Mapping CSVs must have been produced with the same values.
 
 | Value | Used for | Value used |
 |---|---|---|
 | Patch size | Each CSV patch's size, in analysis pixels | 224 |
-| Stride | Spacing of the CSV patches (half a patch, so they overlap) | 112 |
-| Analysis magnification | The magnification the CSV's coordinates refer to; a WSI read directly must report a 40× objective | 40× |
 | Mask magnification | The magnification of the tissue mask and the base image shown | 2.5× |
 | Anomaly cutoff | A patch counts towards **Anomaly %** above this normalized score | 0.25 |
 | Threshold examples | The `e.g.` examples in the empty threshold fields, until a slide's distances are loaded | 500 and 580 |
 | Overlay opacity | The opacity a new tab starts with | 60% |
 
-Shared views and the exported settings CSV record the analysis values (patch size,
-stride, both magnifications and the cutoff). A view saved with other values is not
-opened, so its results are never shown on another scale.
+Shared views and the exported settings CSV record each image's magnification and
+stride, and the fixed values. A view saved with other fixed values is not opened, so
+its results are never shown on another scale.
 
 ## WSI detail
 

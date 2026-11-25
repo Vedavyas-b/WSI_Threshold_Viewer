@@ -16,9 +16,10 @@ from pathlib import Path
 from pathlib import PurePosixPath
 from uuid import uuid4
 
+from analysis_settings import DEFAULT, MASK_MAGNIFICATION, PATCH_SIZE, checked, describe, problem
 from heatmap_export import ANOMALY_CUTOFF, saved_name
 from share_paths import local_mappings, resolve, share_of
-from wsi_data import INPUT_NAMES, MAPPING_PARAMETERS
+from wsi_data import INPUT_NAMES
 
 FORMAT = 'wsi-anomaly-heatmap-view'
 SCHEMA_VERSION = 2
@@ -35,11 +36,23 @@ class ViewFileError(ValueError):
     """A view file that cannot be used; the message says why, for the user."""
 
 
-def analysis_settings():
-    """The fixed analysis settings this app uses, as recorded in view files."""
-    patch,stride,magnification,mask_magnification = MAPPING_PARAMETERS.values()
-    return {'patch_size':patch,'stride':stride,'magnification':magnification,
-            'mask_magnification':mask_magnification,'anomaly_cutoff':ANOMALY_CUTOFF}
+def analysis_settings(analysis=DEFAULT):
+    """The analysis settings of a view, as recorded in view files: the left image's
+    magnification and stride (analysis), and the settings fixed in this app."""
+    return {'patch_size':PATCH_SIZE,'stride':analysis.stride,'magnification':analysis.magnification,
+            'mask_magnification':MASK_MAGNIFICATION,'anomaly_cutoff':ANOMALY_CUTOFF}
+
+
+# Fixed in this app; a view recording other values cannot be opened.
+FIXED_ANALYSIS = {'patch_size':PATCH_SIZE,'mask_magnification':MASK_MAGNIFICATION,'anomaly_cutoff':ANOMALY_CUTOFF}
+
+
+def pane_analysis(data,index):
+    """The magnification and stride of a checked view's image index: its own when the
+    view records it, else the view's (older views used one for all images)."""
+    own = data['panes'][index].get('analysis')
+    source = own if isinstance(own,dict) else data['analysis']
+    return checked(source['magnification'],source['stride'])
 
 
 def utc_now():
@@ -217,6 +230,9 @@ def describe_changes(before,after):
                 changes.append(phrase(side,f'{label}: {files(old["paths"].get(key),new["paths"].get(key))}'))
         if old['paths'] == new['paths'] and old.get('mask_identity') != new.get('mask_identity'):
             changes.append(phrase(side,'Tissue mask changed'))
+        if old.get('analysis') and new.get('analysis') and old['analysis'] != new['analysis']:
+            changes.append(phrase(side,f'Magnification and stride: {describe(old["analysis"])} → '
+                                       f'{describe(new["analysis"])}'))
         if tuple(old['thresholds']) != tuple(new['thresholds']):
             parts = [f'{name} {number(a)} → {number(b)}'
                      for name,a,b in zip(('LT','UT'),old['thresholds'],new['thresholds']) if a != b]
@@ -318,6 +334,8 @@ def export_view(path,state,user,app_version,writer=None):
             if pane.get('title'):
                 exported['title'] = pane['title']   # from 1.5.1; older versions ignore it
             exported['files'] = files
+            analysis = pane.get('analysis',DEFAULT)
+            exported['analysis'] = {'magnification':analysis.magnification,'stride':analysis.stride}
             if info is not None:
                 exported['mask_provenance'] = info
             panes.append(exported)
@@ -328,7 +346,8 @@ def export_view(path,state,user,app_version,writer=None):
         data = dict(format=FORMAT,schema_version=2 if assets is not None else 1,
                     app_version=app_version,exported_by=user,exported_at=stamp,
                     created_by=history['created_by'],created_at=history['created_at'],
-                    edits=history['edits'],analysis=analysis_settings(),panes=panes)
+                    edits=history['edits'],analysis=analysis_settings(state['panes'][0].get('analysis',DEFAULT)),
+                    panes=panes)
         for key in ('mode','active_pane','display','comparison'):
             if key in state:
                 data[key] = state[key]
@@ -387,11 +406,13 @@ def check(data):
     if mode not in ('single','compare'):
         fail('This view file does not say whether it shows one image or a comparison.')
     analysis = data.get('analysis')
-    expected = analysis_settings()
     if not isinstance(analysis,dict) or any(not number(analysis.get(key)) or not math.isclose(analysis[key],value)
-                                            for key,value in expected.items()):
-        fail('This view uses other analysis settings than this app (patch 224, stride 112, '
-             'magnification 40, mask magnification 2.5, cutoff 0.25), so it cannot be opened here.')
+                                            for key,value in FIXED_ANALYSIS.items()):
+        fail(f'This view uses other analysis settings than this app (patch {PATCH_SIZE}, mask magnification '
+             f'{MASK_MAGNIFICATION:g}, cutoff {ANOMALY_CUTOFF:g}), so it cannot be opened here.')
+    reason = problem(analysis.get('magnification'),analysis.get('stride'))
+    if reason:
+        fail(f'This view cannot be opened here: its {reason}.')
     display = data.get('display')
     if (not isinstance(display,dict) or not number(display.get('opacity')) or not 0 <= display['opacity'] <= 1
             or not isinstance(display.get('show_overlay'),bool)):
@@ -439,6 +460,12 @@ def check_pane(pane,side,fail):
                 fail('Relative mask assets require saved-mask details.')
     if 'show_overlay' in pane and not isinstance(pane['show_overlay'],bool):
         fail(f'This view file has invalid overlay visibility for {where}.')
+    if 'analysis' in pane:
+        analysis = pane['analysis']
+        reason = (problem(analysis.get('magnification'),analysis.get('stride')) if isinstance(analysis,dict)
+                  else 'magnification and stride are missing')
+        if reason:
+            fail(f'This view cannot be opened here: for {where}, its {reason}.')
     info = pane.get('mask_provenance')
     if info is not None:
         size = info.get('analysis_size') if isinstance(info,dict) else None

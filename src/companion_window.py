@@ -119,11 +119,12 @@ class CompanionSidebar(W.QWidget):
         form.addLayout(row)
 
         form = self.section('Heatmap')
-        # The right image's thresholds: the tab's own rows, moved here and back. Every
+        # The right image's run settings and thresholds: the tab's own rows, moved here and back. Every
         # place is noted before anything moves: taking one widget out shifts the ones
         # after it, so places noted while moving would put them back out of order.
         self.homes = {}
-        for widget in (tab.setting_b_label,tab.lower_b.title_label,tab.lower_b,
+        for widget in (tab.setting_b_label,tab.magnification_b.title_label,tab.magnification_b,
+                       tab.stride_b.title_label,tab.stride_b,tab.lower_b.title_label,tab.lower_b,
                        tab.upper_b.title_label,tab.upper_b,tab.threshold_slider_b):
             home = widget.parentWidget().layout() if widget.parentWidget() is not None else None
             slot = find_slot(home,widget) if home is not None else None
@@ -134,7 +135,7 @@ class CompanionSidebar(W.QWidget):
         # sidebar. Here it is the first row under HEATMAP, as LEFT is there: no gap.
         self.label_margins = tab.setting_b_label.contentsMargins()
         tab.setting_b_label.setContentsMargins(0,0,0,0)
-        for field in (tab.lower_b,tab.upper_b):
+        for field in (tab.magnification_b,tab.stride_b,tab.lower_b,tab.upper_b):
             row = W.QHBoxLayout()
             form.addLayout(row)
             self.move_in(row,[field.title_label,field],stretches=[1,0])
@@ -675,6 +676,14 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
     def resizeEvent(self,event):
         super().resizeEvent(event)
         self.copy_notice.reposition()
+
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if (event.type() == C.QEvent.WindowStateChange
+                and self.isMinimized()
+                and not event.oldState() & C.Qt.WindowMinimized
+                and not self.main.isMinimized()):
+            self.main.showMinimized()
 
     def not_comparing_page(self):
         """For a tab without Dual: the image area with the notice card of the image

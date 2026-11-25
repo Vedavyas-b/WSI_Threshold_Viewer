@@ -77,6 +77,7 @@ variable cleared, `set "WSI_TEST_HIDE="` (in cmd it stays set for that window).
 | `test_zoomed_png` | Save Visualization PNG following the view: the whole slide at Fit, the visible region when zoomed (cropped, enlarged, `_zoom` name) |
 | `test_second_monitor` | Compare across two monitors (a second screen is pretended): the right image moving to its own window by itself and back, following tabs, Compare off, closing, a lost second screen, the window's layout, the right thresholds moving over and back, and the shared controls kept in step |
 | `test_normalized_mapping` | Normalized mapping CSVs, plain and with `new_Labels`: loading, anomaly percentage and anomaly score |
+| `test_run_settings` | Magnification and stride: reading `config_knn.json` (beside the CSV or the mapping folder, lists, unusable files), patch placement at 5x to 40x, locked fields with a config, the dropdown panel, rebuilding on a change, the right image's own fields, views, edit history and the settings CSV |
 | `test_rns_mapping` | Rare-normal-suppression CSVs with `laplacian_label` instead of `Labels`: same map, blur and labels as the `Labels` format, blurred patches left out of percentage and score, invalid values named by row |
 | `test_controls` | Build Heatmap availability, shortcuts, tabs, Compare sides, saving PNGs, captions, the sidebar and dialogs |
 | `test_logging_export` | Log files, crash logging, progress reporting and the settings CSV |
@@ -269,8 +270,9 @@ On a Windows computer, with the built installer:
   library slide before distributing a build.
 - The WSI name check compares filenames, not image contents, and matching
   dimensions do not prove two files belong to one slide.
-- A CSV alone cannot establish its coordinate scale; the fixed mapping settings
-  (patch 224, stride 112, magnifications 40 and 2.5) are assumed.
+- A CSV alone cannot establish its coordinate scale. Magnification and stride come
+  from the run's `config_knn.json`, or from the sidebar when it has none; patch 224 and
+  mask magnification 2.5 are assumed.
 - Large slides can use a lot of memory, especially with several tabs open.
   Memory while loading a WSI has not yet been measured.
 - Open tabs and library TXT/folder selections are session-only. User name and
