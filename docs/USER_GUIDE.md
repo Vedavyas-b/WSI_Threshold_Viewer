@@ -278,6 +278,9 @@ off until the image has a mapping CSV, as the thresholds are until its distances
   applies it to every slide without a `config_knn.json`, in every tab and on both
   sides, and builds their heatmaps again with the same thresholds. A shared view's
   saved values stay with that view until you change them there.
+- If a heatmap cannot be built with the new values (for example, the CSV
+  coordinates then exceed the image), every tab goes back to the values from before
+  the change and builds again with them; a notice says so.
 
 If the heatmap fills only part of the tissue, or the app says that CSV coordinates
 exceed the image, the magnification or stride does not match the mapping run.

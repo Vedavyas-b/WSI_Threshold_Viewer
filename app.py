@@ -313,10 +313,26 @@ class Window(PaintedTitleBar,W.QMainWindow):
                 tab.show_analysis()
             self.copy_notice.hint('Wait until loading finishes, then change it.')
             return
+        previous = self.run_settings,self.run_settings_chosen
         self.run_settings,self.run_settings_chosen = analysis,True
         LOAD_LOG.info('Magnification and stride for slides without a config: %s',describe_analysis(analysis))
         for tab in tabs:
-            tab.apply_run_settings(analysis,edited)
+            tab.apply_run_settings(analysis,edited,previous)
+
+    def revert_run_settings(self,tried,previous):
+        """A heatmap could not be built with tried: every tab goes back to previous
+        ((analysis, chosen) from before it), once, however many builds failed."""
+        if self.run_settings != tried:
+            return
+        self.run_settings,self.run_settings_chosen = previous
+        LOAD_LOG.log(NOTE,'Could not build with %s; back to %s',describe_analysis(tried),
+                     describe_analysis(previous[0]))
+        for index in range(self.tabs.count()):
+            tab = self.tabs.widget(index)
+            if not tab.busy and not tab.importing:
+                tab.apply_run_settings(previous[0])
+        self.copy_notice.notify(f'Back to {describe_analysis(previous[0])}: the heatmap could not be built '
+                                f'with {describe_analysis(tried)}.',4000)
 
     def focus_slide_search(self):
         self.activateWindow()   # from the second-monitor window too: the search is here
