@@ -32,7 +32,7 @@ and **Help ▾**:
 
 | Menu | Items |
 | --- | --- |
-| **Menu ▾** | **New WSI Tab** (Ctrl+T), **Open Saved View…** (Ctrl+O), **New Window** (Ctrl+Shift+N), **Export ▸** (**This View…** Ctrl+E, **All Tabs as CSV…**), **Save Visualization PNG…** (Ctrl+S) |
+| **Menu ▾** | **New WSI Tab** (Ctrl+T), **Open Saved View…** (Ctrl+O), **New Window** (Ctrl+Shift+N), **Run Folder Names…**, **Export ▸** (**This View…** Ctrl+E, **All Tabs as CSV…**), **Save Visualization PNG…** (Ctrl+S), **Save Full-Resolution PNG…** (Ctrl+Shift+S), **Copy View** (Ctrl+Shift+C) |
 | **Help ▾** | **Keyboard Help** (F1), **About** |
 
 A **+** at the end of the tab row also opens a new tab. Every menu item can
@@ -85,70 +85,139 @@ shows **No WSI Tabs Open** with how to open one.
 
 ## Open a slide from the collection
 
-In **Slide Collection (Shared Across Tabs)**, select:
+In **Slide Collection (Shared Across Tabs)**, choose a **run folder**: the folder a
+run wrote its results to. Click the grey dashed **Select Run Folder** box with the **+**,
+or drag the folder from Explorer and drop it on the box. The run's inputs are found
+in it, in the folder itself or one of its subfolders:
 
-1. **Select Slide Sources** → **PNG / Base Images Folder** and/or **WSI Path List (.txt)**.
-   A WSI TXT contains one SVS/NDPI path per line; quotes, comments and relative
-   paths are supported. Folder scans use immediate entries, not subfolders.
-   On Windows, a list written on Linux also works: a path such as
-   `/mnt/cl006/Kidney/slide.svs` is read from the drive mapped to the `cl006`
-   network share (for example `Z:\Kidney\slide.svs`), or from the share itself
-   (`\\server\cl006\Kidney\slide.svs`) when no drive is mapped to it. If the
-   share cannot be reached, the collection says which share to map.
-   Slides on **cl002** are read from **cl006**, where they are kept now: a path on
-   cl002 (`/mnt/cl002/...`, `\\server\cl002\...` or a drive mapped to it) opens the
-   same path on cl006. This applies to WSI lists and shared views; folders you
-   choose yourself are used as chosen.
-2. **Select Mask Folder** containing the supplied final tissue masks.
-3. **Select Mapping Folder** containing the inference CSVs.
+```
+<run>\
+  <list>\<list>.txt                                   the slide list, named like its folder
+  <list>\mapping\                                    the mapping CSVs
+  <list>\Heatmap_AiraDesk\<wsi>\heatmap\<wsi>\Anomaly.png   each WSI's heatmap
+  <list>\config_knn*.json                            the run's settings
+```
 
-You can choose these in any order. Once all three selections are present, click
-**Load Collection**. One loading card covers the three selection buttons while
-the app reads the sources, masks and mappings in order. Its text names the
-current step. First the folders are listed: the bar stays at 0% while the card
-counts the files found. Then the bar moves evenly with the files actually opened,
-and its percentage always matches how far it is filled. When it finishes, a
-notice reports how many views are ready.
-While it loads, the button reads **Cancel Loading**: it stops once the files being
-read are done, and the collection, your selections and their marks stay as they
-were. After a successful load the button reads **Reload Collection**.
+Older runs are read too: their heatmaps are in `AiraDesk_ann` instead of
+`Heatmap_AiraDesk`, some as `<wsi>\heatmap\heatmap_0.png`. Only the run's own
+`mapping` and heatmap folders are used. Threshold-analysis results kept in the same
+run, such as `mapping_470_718` or `Airadesk_470_718`, are never read.
 
-A folder can hold both base images and masks and be selected for both purposes.
-RGB/RGBA headers identify base images. Masks may use grayscale/1-bit storage,
-or RGB/RGBA storage containing only black and white pixels. RGB/RGBA mask
-candidates are checked during indexing; RGBA masks must be fully opaque. An image
-file that cannot be read (damaged or unusually large) is skipped, and the status
-names it; the rest of its folder still loads.
-Filename IDs pair the files: `slide.svs.png`, `slide.svs_mask.png` and `slide.csv`
-match. A grayscale `slide.png` can also match a base `slide.jpg`. Multiple matches
-are reported as ambiguous, never selected arbitrarily. Mask pixels must be black
-or white (0/255 after reading), and dimensions must match the analysis image.
-Provide a final mask incorporating any organ-specific ignore regions; separate
-ignore masks are not automatically subtracted.
+### Run Folder Names
+
+The parts of a run are found by name, in any letter case:
+
+| Part | Built-in names |
+|---|---|
+| Run settings file | `config_knn*.json` (`config_knn.json` first) |
+| Heatmap folder | `Heatmap_AiraDesk`, then `AiraDesk_ann` |
+| Mapping folder | `mapping` |
+
+When a run uses another name, add it in **Menu ▾ → Run Folder Names…**: type it under
+its part and click **Add**, then **Save**. The built-in names always stay; added names
+only add to them, are kept on this computer (in
+`%APPDATA%\WSIAnomalyHeatmapVisualizer\run_names.json`) and apply to every run folder
+and every window. A settings file name may use `*` (`custom_config*.json`); folder
+names are exact. **Remove Added Names** goes back to the built-in names.
+
+You are asked when it matters, without opening the menu:
+
+- **A run folder without a heatmap or mapping folder** by these names opens Run
+  Folder Names with the problem at the top and the run's own folders under that
+  part: click one to add it (for example `Heatmap_v2`), then **Save**, and the folder
+  is opened again.
+- **A run without a settings file**, but with a `.json` that holds magnification
+  and stride under another name (for example `custom_config.json`), offers
+  that file the same way, once per run folder in a session. Without it the run still
+  opens, with magnification and stride from the window.
+
+Only names can be added: a heatmap is still `<wsi>\heatmap\<wsi>\Anomaly.png` or
+`<wsi>\heatmap\heatmap_0.png`, and a mapping CSV still needs **Imgs** and **distance**.
+
+- **Slide list.** The `.txt` named like the folder it is in (`1a_1b_six_wsis\1a_1b_six_wsis.txt`).
+  The box's second line names the list in use. Without a list named like its folder,
+  a run's only `.txt` is used, with a note in amber. If that list names none of
+  the run's WSIs (it was left from another run), the list that the run's
+  `config_knn.json` names (`test_wsi_list_txt`) is used instead, when it names
+  them; the note says so. A list holds one
+  SVS/NDPI path per line; quotes, comments and relative paths are supported.
+  On Windows, a list written on Linux also works: a path such as
+  `/mnt/cl006/Kidney/slide.svs` is read from the drive mapped to the `cl006`
+  network share (for example `Z:\Kidney\slide.svs`), or from the share itself
+  (`\\server\cl006\Kidney\slide.svs`) when no drive is mapped to it. If the
+  share cannot be reached, the collection says which share to map.
+  Slides on **cl002** are read from **cl006**, where they are kept now: a path on
+  cl002 (`/mnt/cl002/...`, `\\server\cl002\...` or a drive mapped to it) opens the
+  same path on cl006. This applies to WSI lists and shared views.
+- **Tissue masks.** Each WSI's mask is made from its heatmap (`Anomaly.png`, or
+  `heatmap_0.png` in older runs): every
+  pixel that is not black is tissue, including grey blur areas. Its size must match
+  the WSI's 2.5x level, as any mask's must.
+- **Mapping CSVs.** From `mapping`, one per WSI, named like it.
+- **SSIM blur.** A deployment run can also hold `ssim_blur\<organ>\Blur_Mask\<wsi>.png`:
+  the areas its SSIM check found blurred. Their patches are left out of the mapping
+  CSV, so without this they would show as tissue without a heatmap. When the run has
+  them, each slide's SSIM blur is drawn grey on the heatmap like the CSV's blur, and
+  Results adds **Blur %**: the share of the tissue shown grey. Anomaly % and the
+  score are as the run computed them, from the CSV's patches. A run without an
+  `ssim_blur` folder (such as a development run) shows no Blur %.
+- **Settings.** Magnification, stride and, when `custom_th` is true, the thresholds
+  come from the run's `config_knn*.json` (see [Magnification and stride](#magnification-and-stride)
+  and [Thresholds from the run](#thresholds-from-the-run)).
+
+The WSI name check reads a heatmap mask's name from its WSI folder, since every one
+is named alike: `…\Heatmap_AiraDesk\<wsi>\heatmap\<wsi>\Anomaly.png` and
+`…\AiraDesk_ann\<wsi>\heatmap\heatmap_0.png` belong to `<wsi>`. A message about names
+that do not match shows that name in brackets.
+
+A folder that is not a run (no slide list, or no `mapping` or heatmap folder beside
+it) is not used: a notice and the box's second line, in amber, say what
+is missing. Hover over the box for the full text and the paths. A run without a
+settings file shows *No run settings file* in amber: its magnification and stride are
+those set in the window, and no thresholds are filled in. The section never
+changes size: **Clear Collection** is always there, greyed out until a run folder is
+chosen. **Manual Inputs**, under Current Slide Inputs, still load a base
+image, tissue mask and mapping CSV by hand.
+
+Then click **Load Collection**. A loading card covers the box (within its size, so the
+sidebar does not move) while the app reads
+the slide list, the heatmaps and the mappings in order. Its text names the current
+step. First the folders are listed: the bar stays at 0% while the card counts the
+files found. Then the bar moves with the work done, and its percentage always
+matches how far it is filled. When it finishes, a notice reports how many views
+are ready. While it loads, the button reads **Cancel Loading**: it stops once the
+files being read are done, and the collection, your selection and its mark stay as
+they were. After a successful load the button reads **Reload Collection**.
+
+**Clear Collection**, on its own row below (greyed out until a run folder is chosen),
+forgets the run folder in this window (it asks first when a collection is loaded), and
+a notice confirms it, also when the folder was only chosen and not loaded yet. Open
+tabs keep their images.
+
+Filename IDs pair the files: the WSI `slide.svs`, the heatmap folder `slide` and
+`slide.csv` match. Multiple matches are reported as ambiguous, never selected
+arbitrarily.
 
 Search enables after the collection loads. The status reports how many
 views are ready, for example **34/36 views ready to open**. **View Issues**
 shows affected slides; ready slides remain usable. Reload Collection refreshes
-only changed inputs, using cached indexes for the rest. It reads filenames and
-image headers and never opens WSIs; only RGB/RGBA images in the mask folder are
-decoded, several at a time, to tell binary masks from colour images. Each file's
-answer is remembered for the session, so an unchanged file is not read again. It checks for added
-and removed folder files and compares the WSI list's contents. If nothing has
+only changed inputs, using cached indexes for the rest. It reads file names, sizes
+and times and never opens WSIs or heatmaps while indexing. It checks for added,
+removed and updated files and compares the WSI list's contents. If nothing has
 changed, a short notice says so; otherwise the notice gives the number of views ready.
 Setup is session-only.
 
 ### Changes and Reload Collection
 
-Selecting a new path or removing a source stages the change. Click **Reload
+Choosing a new run folder or slide list stages the change. Click **Reload
 Collection** to apply it. The previous collection stays available during the
 load and remains active if any input fails; the affected button shows an error.
 After a successful load, the new collection becomes active:
 
-- **Teal dot on a folder or source button**: you chose this folder or list, but it
-  is not loaded yet. It is not a problem: click Load Collection (or Reload
-  Collection) to use it. Search and the open views keep using the loaded collection.
-  Hover over it to see the new and the loaded paths. **Remove PNG Folder** and
-  **Remove WSI List** in the source menu are also applied on Reload.
+- **Teal dot in the run folder box's top-right corner**: you chose this run folder (or another slide
+  list), but it is not loaded yet. It is not a problem: click Load Collection (or
+  Reload Collection) to use it. Search and the open views keep using the loaded
+  collection. Hover over it to see the new run folder.
 - **Amber circular arrow on Reload Collection**: a selected input changed, files
   were added, removed or updated on disk, this tab uses an older mask or mapping
   CSV, or the last reload failed. Hover over the button for the specific reason. The app
@@ -161,22 +230,27 @@ mask or mapping CSV is swapped in and the distance map rebuilt, keeping the
 image and zoom (no WSI is read again). A new mask keeps the thresholds; a new
 mapping CSV clears them, since its distances may be on another scale (raw
 against normalized), and the fields' examples and the slider follow the new
-distances. A slide opened from the collection always starts with empty
-thresholds (LT and UT), whichever Mapping Folder it comes from.
+distances. A slide opened from the collection starts with its run's thresholds when the run's
+`config_knn*.json` gives them (see [Thresholds from the run](#thresholds-from-the-run)),
+otherwise with empty thresholds (LT and UT).
 Other tabs keep their views
 unchanged, with the reload arrow, so you can compare the old and new results side by side;
 click Reload Collection in such a tab to update it too. A slide that the reloaded
 collection can no longer open (for example, its CSV is missing in the new mapping
 folder) keeps its current files, and the notice says so.
 
-When every tab is closed, the screen shows the same collection buttons, with
+When every tab is closed, the screen shows the same run folder box and buttons, with
 **New WSI Tab** and **Open Saved View…**. The collection stays loaded, and the top
 search still opens a slide in a new tab. Changed inputs and files on disk still
 wait for **Reload Collection**, even when no tab is open.
 
 ### Search and opening
 
-Use the top search or Ctrl+F. Matches show a pastel **PNG** or **WSI** badge
+Use the top search or Ctrl+F. Clicking into the empty search lists every slide of
+the collection; typing narrows the list to the matching ones, all of them, best
+first. Six rows show at a time: scroll with the mouse wheel or the arrow keys to
+see the rest. Opening a slide from the list leaves the search, so the keys go to
+the image again. Matches show a pastel **PNG** or **WSI** badge
 before mask and CSV availability. Loading both an image folder and a WSI TXT keeps
 both indexed: 20 slides available in both forms give 40 selectable views. Each
 representation uses the matching supplied mask and CSV. Loading a new source leaves
@@ -187,7 +261,9 @@ Choose by mouse or arrows/Enter; an unselected Enter opens only a unique match.
 Missing or ambiguous inputs block only that slide. Search reads its memory index,
 not the shared drive on every key. Long names are elided and shown fully on hover.
 
-Selection uses a truly empty tab or creates a new Single tab. It reads the
+Selection uses a truly empty tab or creates a new Single tab. In a Compare tab whose
+left side is still empty, the slide opens on the left side and the tab stays in
+Compare. It reads the
 supplied mask and source, validates the CSV, reconstructs and checks input
 freshness before publishing. No mask is generated, guessed or resized.
 Repeated selection focuses a matching source/mask/CSV view or pending request.
@@ -252,39 +328,57 @@ The analysis uses fixed values (see [Fixed values](#fixed-values)). A CSV alone
 cannot establish its coordinate scale, and matching dimensions do not prove slide
 identity: check the displayed filenames.
 
-A mapping CSV needs **Imgs**, **distance** and patch labels: either a **Labels**
+A mapping CSV needs **Imgs** and **distance**. Patch labels come from a **Labels**
 column, or the **laplacian_label** column written by the rare-normal-suppression
 pipeline (0 for a clean patch, 1 for a blurred one). Blurred patches are shown
-grey and left out of **Anomaly %** and the score, whichever column marks them.
-Other columns, such as `ood` or `rare_normal_vote`, are ignored.
+grey and left out of **Anomaly %** and the score, whichever column marks them. A CSV
+with neither (older runs: `Imgs, ood, distance`) loads with every patch clean: no
+grey patches. Other columns, such as `ood` or `rare_normal_vote`, are ignored.
 
 ## Magnification and stride
 
 A mapping CSV names its patches by grid position. Where they are drawn depends on the
 magnification and stride of the mapping run, so each image has a **Magnification**
 dropdown (5x, 10x, 20x, 40x) and a **Stride** field above its thresholds. In Compare
-the right image has its own, under **RIGHT**, whenever it uses other files. Both are
-off until the image has a mapping CSV, as the thresholds are until its distances.
+the right image always has its own, under **RIGHT** (in the second window in Dual),
+starting with the left's values. Both are off until the image has a mapping CSV, as
+the thresholds are until its distances.
 
 - When a mapping CSV loads, both are read from the run's `config_knn.json`: beside the
   CSV, or beside the mapping folder. A run listing several magnifications (such as
   `[20, 40]`) uses the last one, as the pipeline does. The other magnifications are
   then greyed out and Stride is off, because the run used these values.
 - Without a `config_knn.json`, or one that does not list them (rare-normal-suppression
-  runs keep them in a separate organ settings file), the values already shown are
-  window's values are used (40x and 112 to start with). A notice asks you to check
+  runs keep them in a separate organ settings file), a slide starts with the values
+  last chosen in this window (40x and 112 to start with). A notice asks you to check
   them until you choose some.
-- These values are shared by the whole window: choosing another value in any tab
-  applies it to every slide without a `config_knn.json`, in every tab and on both
-  sides, and builds their heatmaps again with the same thresholds. A shared view's
-  saved values stay with that view until you change them there.
-- If a heatmap cannot be built with the new values (for example, the CSV
-  coordinates then exceed the image), every tab goes back to the values from before
-  the change and to the heatmaps it had with them, without reading the CSVs again; a
-  notice says so.
+- **A change applies to that image only.** Choosing another value for one side builds
+  that side's heatmap again with the same thresholds; the other side and other tabs
+  keep theirs. When both sides show the same WSI, the side you change gets its own
+  copy, so the other side does not change. The value is also where slides opened later
+  start. A shared view's saved values stay with that view until you change them there.
+- If a heatmap cannot be built with the new values (for example, the CSV coordinates
+  then exceed the image), that side goes back to its values from before and to the
+  heatmap it had with them, without reading the CSV again; a notice says so.
 
 If the heatmap fills only part of the tissue, or the app says that CSV coordinates
 exceed the image, the magnification or stride does not match the mapping run.
+
+## Thresholds from the run
+
+When a mapping CSV's run has a `config_knn*.json` (beside the CSV or the mapping
+folder) with `"custom_th": true`, its `th_lower` and `th_upper` are put in the Lower
+and Upper Threshold fields:
+
+- when a slide opens from the collection, on either side in Compare;
+- when Reload Collection brings in a new mapping CSV;
+- when a mapping CSV is loaded by hand, if both fields are empty.
+
+Thresholds you typed are never replaced. The config's thresholds are not used when
+`custom_th` is false or missing, or when `threshold_in_percentile` is true (those are
+percentiles, not distances): the fields stay empty and a notice says the run's config
+gives no thresholds, together with the magnification and stride when it gives none of
+those either.
 
 ## Fixed values
 
@@ -425,10 +519,10 @@ for the heatmap to finish updating, then save."), and nothing else opens.
 
 ## Titles
 
-A row above each image holds an optional title (up to 100 characters). Type it
-in any ordinary tab and it appears in all ordinary tabs. Compare normally uses
-the same title on both sides. **Use the Same WSI as Left** opens the right side
-with a blank title, which you can name separately. New tabs use the shared title.
+A row above each image holds an optional title (up to 100 characters). Each image
+has its own: typing in one title changes nothing in the other side's title or in
+other tabs. In Compare, and on the right image in the second window, each side keeps
+its own title. A new tab starts without one; a duplicated tab keeps its titles.
 Enter or Esc returns to the image and keeps
 the title. The row has its own space, so it never covers the slide.
 
@@ -440,8 +534,8 @@ the extra characters are not added. While you type in the title, a short card
 form on its right steps aside.
 
 The title names images in **Results**, tab tooltips, saved PNGs, the settings CSV
-(`title`) and shared views. An imported view keeps its saved title only in that
-tab. Editing its title also stays in that tab and does not mark the view modified.
+(`title`) and shared views. An imported view keeps its saved titles. Editing a title
+does not mark the view modified.
 
 ## View and zoom
 
@@ -476,7 +570,7 @@ the left.
 
 ### Fill an empty side
 
-Each empty side shows a card, centred in its pane, with three parts. Opening or
+Each empty side shows a card, centred in its pane, with four parts. Opening or
 closing Manual Inputs slides the card so it stays centred, and both sides line up:
 
 - **Slide Collection**: type a WSI name or ID. Every match is listed with its CSV
@@ -486,6 +580,25 @@ closing Manual Inputs slides the card so it stays centred, and both sides line u
   or unique match. Escape closes the list, clears the query and leaves the field.
   The search is disabled, with an explanation, until the collection is set up.
   **Ctrl+F** always goes to the top search, not to this field.
+- **Run Folder for This Side**: the same grey box as the sidebar's, to open this side
+  from **another run**, for example to compare two runs of one WSI. Click it or drop
+  a run folder on it; the window's slide collection is not changed. The run's slides
+  are read, then:
+  - when the other side shows a WSI, **that WSI opens from the run on this side**,
+    with the run's own CSV, heatmap mask, magnification and stride, thresholds
+    (`custom_th`) and SSIM blur; no second search. A WSI that is not in the run is
+    named in a notice, and the side stays empty;
+  - in either case the search above then lists **this run's** slides (its title reads
+    *Slides of …*), to pick another.
+
+  On a smaller screen (a laptop, or a small window) the card is more compact, with
+  the box as one row, so it fits with Manual Inputs open; on a large screen it has
+  more space.
+
+  Thresholds come from that run's config or stay empty, never from the other side's
+  run, whose distances can be on another scale. Slides opened from a side's run are
+  not updated by Reload Collection. To change the run of a side that shows an image,
+  clear the side (× next to its name) and choose again.
 - **Open Tabs**: the **Use Slide from Tab** dropdown lists loaded Single-mode tabs
   (**No Open Tabs Available** when there are none). Choosing one copies its
   inputs and committed thresholds without reading the WSI again. Compare tabs are
@@ -507,12 +620,26 @@ slide is independent: changing either tab does not change the other.
   linked. A cleared left side offers **Use the Same WSI as Right**: the right
   keeps its thresholds and heatmap, and the left shows the same WSI with empty
   thresholds. Loading the left WSI's own three files on the right works the same
-  way: both sides share one WSI and its distance map is not built twice.
-- **Files.** Each image shows chips under its name. Raster inputs show **Base
-  Image**, **Tissue Mask** and **Mapping CSV**; WSI sources show **WSI Loaded**,
-  **Tissue Mask** and **Mapping CSV**. Click chips to replace inputs for that
-  pane. Green ticks indicate loaded inputs.
-- **Clearing.** The × beside an image's chips clears that side so another WSI can
+  way: both sides share one WSI and its distance map is not built twice. Loading
+  another file on either side afterwards (such as another mapping CSV) changes only
+  that side: the other keeps its files, heatmap and thresholds.
+- **Files.** Each image shows one button under its name, in the style of **Menu** and
+  **Help**, saying where its files come from: **Run** and the run's name, or **Files**
+  and **Manual inputs** (a file chosen by hand) or **Saved view**. A side missing an
+  input reads **Inputs missing** in amber. Hover over it for a short summary; the
+  tab's **Copy File Paths** gives the full paths. Click it for its menu, as wide as the chip (click the chip
+  again, press Esc or click elsewhere to close it):
+  - **Choose Run Folder…**: the WSI shown takes its files from another run, for
+    example to compare two runs of one WSI side by side. The image is kept (not read
+    again); the run's mapping CSV, heatmap mask, magnification and stride, thresholds
+    (`custom_th`) and SSIM blur are loaded for it. A side that shows the same WSI as
+    the other gets its own copy, so the other side does not change. A WSI that the
+    run does not hold is named in a notice, and the side stays as it was. For
+    example: clear the left side, **Use the Same WSI as Right**, then **Choose Run
+    Folder…** on the left chip: the same slide, from another run, beside the right.
+  - **Replace Base Image / WSI…**, **Replace Tissue Mask…**, **Replace Mapping
+    CSV…**: change one file of that side by hand.
+- **Clearing.** The × beside an image's chip clears that side so another WSI can
   be loaded there. The other side stays loaded, including when both sides show
   the same WSI.
 - **Thresholds.** The sidebar holds both images' thresholds under **LEFT** and
@@ -576,7 +703,9 @@ order), and a sidebar in the main sidebar's order: Slide Collection; View (Compa
 Show Overlay, Link Zoom and Pan, Zoom and Fit); Heatmap (the right image's
 thresholds, Same Thresholds for Both, Overlay Opacity and Build Heatmap); and
 Results. Each window's controls act on its own image: in the second window, Show
-Overlay, Zoom, Fit, **Overlay Opacity** and **Build Heatmap** act on the right image
+Overlay, Zoom, Fit, **Magnification**, **Stride**, **Overlay Opacity** and **Build
+Heatmap** act on the right image, and each window's **Results** shows only its own
+image, in the same form (what to do next, then the results table)
 (Compare is shown there but turned off only in the main window), and in the main
 window Overlay Opacity and Build Heatmap act on the left one. Each Build Heatmap is
 available once its own image is ready, so entering the left thresholds does not
@@ -628,8 +757,16 @@ has a column per image, headed by its title or **Left** and **Right**.
 
 ## Save and export
 
-**Menu ▾ → Save Visualization PNG…** (Ctrl+S) saves what the tab shows, with the
-current overlay opacity: at Fit, the whole slide at analysis resolution; zoomed in,
+**Menu ▾ → Save Visualization PNG…** (Ctrl+S) and **Copy View** (Ctrl+Shift+C) make
+the picture at screen size: its longest side is at most 2,560 pixels (in Compare,
+1,280 for each image), so it is quick to make, save and paste, and as sharp as it is
+seen on screen. Copy View puts it on the clipboard instead of a file, ready to paste
+into a document or a chat; both work from the second window too.
+**Save Full-Resolution PNG…** (Ctrl+Shift+S) saves the same picture with every image
+at its analysis resolution, for when the detail matters; it is larger and slower.
+
+The picture shows what the tab shows, with the current overlay opacity: at Fit, the
+whole slide; zoomed in,
 the part of the slide in view, enlarged about as on screen (heatmap squares stay
 sharp). A zoomed region has the whole slide's proportions: the part in view is
 widened in its shorter direction, around the same centre, so a wide window still
@@ -673,7 +810,7 @@ image's files) and confirms when it is done.
 - The suggested CSV filename is `WSI_Results_YourName_YYYY-MM-DD.csv`; you can
   change it in the save dialog. Unsupported filename characters are replaced.
 - Each CSV row records the thresholds and opacity the shown heatmap was made with,
-  its image's `title` (empty without one), and its results at those settings
+  its image's `title` (empty without one), `blur_percent` (with a run's SSIM blur), and its results at those settings
   (`anomaly_percent`, `anomaly_score`, `nonoverlapping_patches`). Shared views
   record the same results.
   A threshold typed just before exporting, or one that cannot be used (such as an
@@ -816,6 +953,8 @@ shortcuts.
 | Ctrl+T / Ctrl+W | New / close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab (in the second window: next / previous Dual tab, picked in both windows) |
 | Ctrl+S | Save the visualization as PNG |
+| Ctrl+Shift+S | Save the visualization as PNG at full analysis resolution |
+| Ctrl+Shift+C | Copy the view (the picture Save would write) to paste elsewhere |
 | Ctrl+E | Export this view as a `.wsiview` file |
 | Ctrl+O | Open a shared view |
 | Ctrl+Shift+N | New window, with its own slide collection |

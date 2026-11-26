@@ -18,6 +18,9 @@ FIT_MS = 180
 
 # The light shade under a notice card: the slide stays clearly visible.
 NOTICE_SHADE = G.QColor(29,41,57,46)
+# An empty view's two lines under Your Slide Workspace: the search bar, then Manual Inputs.
+EMPTY_HINTS = ('Search for a WSI by name or ID in the search bar (Ctrl+F),',
+               'or load a base image, tissue mask and mapping CSV under Manual Inputs.')
 
 
 def paint_notice_card(painter,rect,title,text):
@@ -421,9 +424,11 @@ class SlideView(W.QGraphicsView):
             painter.setPen(G.QColor('#64748b'))
             painter.setFont(G.QFont('Segoe UI',18))
             rect = self.viewport().rect()
-            painter.drawText(rect.adjusted(20,-18,-20,-18),C.Qt.AlignCenter,'Your Slide Workspace')
+            painter.drawText(rect.adjusted(20,-30,-20,-30),C.Qt.AlignCenter,'Your Slide Workspace')
             painter.setFont(G.QFont('Segoe UI',11))
-            painter.drawText(rect.adjusted(20,18,-20,18),C.Qt.AlignCenter,'Load a base image, tissue mask and mapping CSV to begin.')
+            # The search bar first: it is how most slides are opened.
+            painter.drawText(rect.adjusted(20,8,-20,8),C.Qt.AlignCenter,EMPTY_HINTS[0])
+            painter.drawText(rect.adjusted(20,34,-20,34),C.Qt.AlignCenter,EMPTY_HINTS[1])
             painter.end()
         elif self.notice:
             self.paint_notice(*self.notice,self.notice_alpha)

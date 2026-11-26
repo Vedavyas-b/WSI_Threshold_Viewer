@@ -198,6 +198,12 @@ QPushButton[loaded="true"][keyboardFocus="true"]:focus { border-color: #0f7e87; 
 QPushButton#sourceButton[keyboardFocus="true"]:focus { border-color: #cbd5e1; }
 QPushButton#sourceButton[loaded="true"][keyboardFocus="true"]:focus { border-color: #b4d8dc; }
 QPushButton#inputChip { padding: 2px 10px; border-radius: 11px; font-size: 12px; min-height: 16px; }
+QPushButton#sourceChip { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 26px 4px 10px; font-size: 12px; min-height: 18px; }
+QPushButton#sourceChip:hover { background: #eef6f7; border-color: #b4d8dc; }
+QPushButton#sourceChip:pressed, QPushButton#sourceChip:open { background: #dceff0; border-color: #b4d8dc; }
+QPushButton#sourceChip[keyboardFocus="true"]:focus { border-color: #0f7e87; }
+QPushButton#sourceChip::menu-indicator { image: none; width: 0; }
+QPushButton#runDropZone, QPushButton#runDropZone:disabled { padding: 0; border: none; background: transparent; min-height: 0; }
 QPushButton#inputChip[loaded="true"]:hover { background: #dceff0; border-color: #0f7e87; }
 QPushButton#inputChip[loaded="false"] { background: #ffffff; border: 1px solid #cbd5e1; color: #64748b; }
 QPushButton#inputChip[loaded="false"]:hover { background: #eef6f7; border-style: solid; }
@@ -222,7 +228,7 @@ QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { background: #fff
 QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { min-height: 22px; }
 QDoubleSpinBox:focus, QLineEdit#thresholdField:focus, QLineEdit#nameField:focus { border-color: #0f7e87; background: white; }
 QDoubleSpinBox:disabled, QLineEdit#thresholdField:disabled { color: #94a3b8; background: #f8fafc; border-color: #e2e8f0; }
-QToolButton#choiceField { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 9px; min-height: 22px; }
+QToolButton#choiceField { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 9px; min-height: 22px; max-height: 22px; }
 QToolButton#choiceField:hover { background: #ffffff; border-color: #94a3b8; }
 QToolButton#choiceField[keyboardFocus="true"]:focus, QToolButton#choiceField[popupOpen="true"] { border-color: #0f7e87; }
 QToolButton#choiceField:disabled { color: #94a3b8; background: #f8fafc; border-color: #e2e8f0; }
@@ -257,6 +263,12 @@ QDialog#messageDialog { background: #ffffff; }
 QLabel#messageTitle { color: #1d2939; font-size: 16px; font-weight: 600; }
 QLabel#messageText { color: #475569; }
 QPlainTextEdit#messageDetails { background: #f8fafc; color: #334155; border: 1px solid #e2e8f0; border-radius: 7px; padding: 10px; font-size: 12px; }
+QDialog#runNamesDialog, QScrollArea#runNamesScroll, QScrollArea#runNamesScroll > QWidget, QWidget#runNamesContent { background: #ffffff; }
+QLabel#runNamesProblem { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; border-radius: 7px; padding: 9px 11px; }
+QLabel#runNamesBuiltIn { color: #64748b; font-size: 12px; }
+QLabel#runNamesError { color: #b42318; font-size: 12px; }
+QFrame#runNamesRow { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 7px; }
+QLabel#runNamesName { color: #1d2939; background: transparent; border: none; }
 QDialog#aboutDialog { background: #ffffff; }
 QLabel#aboutTitle { font-size: 18px; font-weight: 600; color: #1d2939; }
 QLabel#aboutDescription { color: #64748b; }

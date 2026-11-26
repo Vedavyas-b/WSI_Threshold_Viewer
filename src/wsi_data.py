@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 from analysis_settings import DEFAULT, MASK_MAGNIFICATION, mapping_parameters
 from engine import mapping_labels
-from mask_pixels import read_binary_mask
+from mask_pixels import heatmap_mask, heatmap_wsi_name, read_tissue_mask
 
 # The settings of a run without config_knn.json; each slide keeps its own (Slide.analysis).
 MAPPING_PARAMETERS = mapping_parameters(DEFAULT)
@@ -96,7 +96,7 @@ def read_study_images(paths):
 
 def read_image(path,mode):
     if mode == 'L':
-        return read_binary_mask(path)
+        return read_tissue_mask(path)
     with Image.open(path) as image:
         return np.array(image.convert(mode))
 
@@ -110,9 +110,16 @@ def slide_name(path):
     return name
 
 
+def input_name(path):
+    """An input's file name as the WSI name check reads it: a run's heatmap mask
+    (<wsi>\\heatmap\\<wsi>\\Anomaly.png or <wsi>\\heatmap\\heatmap_0.png, every WSI's named
+    alike) is named by its WSI folder."""
+    return heatmap_wsi_name(path) or Path(path).name
+
+
 def input_slide_id(path,kind):
     # Only remove known format suffixes and the mask's conventional marker.
-    name = Path(path).name
+    name = input_name(path)
     if kind == 'csv' and Path(name).suffix.lower() == '.csv':
         name = Path(name).stem
     name = slide_name(name)
@@ -124,7 +131,8 @@ def input_slide_id(path,kind):
 def validate_slide_names(paths):
     identities = {kind: input_slide_id(path,kind) for kind,path in paths.items()}
     if any(not value for value in identities.values()) or len(set(identities.values())) > 1:
-        files = '\n'.join(f'{kind}: {Path(path).name}' for kind,path in paths.items())
+        files = '\n'.join(f'{kind}: {Path(path).name}' + (f' ({input_name(path)})' if heatmap_mask(path) else '')
+                          for kind,path in paths.items())
         raise ValueError('WSI names must match. Select a base image, tissue mask and mapping CSV '
                          'from the same WSI.\n\n' + files)
 
@@ -132,6 +140,6 @@ def validate_slide_names(paths):
 def validate_mapping_csv(path):
     with open(path,newline='',encoding='utf-8-sig') as handle:
         reader = csv.DictReader(handle)
-        mapping_labels(reader.fieldnames)   # Labels, or laplacian_label from the RNS pipeline
+        mapping_labels(reader.fieldnames)   # Imgs and distance; labels when the CSV has them
         if next(reader,None) is None:
             raise ValueError('CSV contains no patches.')

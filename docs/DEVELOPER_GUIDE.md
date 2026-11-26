@@ -58,7 +58,7 @@ write `wsi_viewer-dev.log` and also print the log lines in the launcher window.
 
 | File | Responsibility |
 | --- | --- |
-| [app.py](../app.py) | Entry point: main window, top bar (search, Menu, Help), shortcuts, library opening, startup, `APP_VERSION` |
+| [app.py](../app.py) | Entry point: main window, top bar (search, Menu, Help), shortcuts, library opening, startup, `APP_VERSION`; the two windows minimize and restore together (`companion_window.follow_minimize`) |
 | [engine.py](../engine.py) | CSV reconstruction, scoring and rendering (no Qt) |
 | [wsi_tab.py](../src/wsi_tab.py) | One WSI tab: inputs, WSI and library loading, thresholds, building, Compare, results, saving; the tab bar |
 | [slide_view.py](../src/slide_view.py) | Slide image view: layers, WSI detail tiles, zoom, fit, pan, notice card |
@@ -67,10 +67,14 @@ write `wsi_viewer-dev.log` and also print the log lines in the launcher window.
 | [wsi_data.py](../src/wsi_data.py) | Image reading, WSI name matching, CSV checks (no Qt) |
 | [wsi_source.py](../src/wsi_source.py) | OpenSlide analysis-level selection and source identity for SVS/NDPI (no Qt) |
 | [wsi_tiles.py](../src/wsi_tiles.py) | Background detail-tile reads, shared slide handles and the bounded tile cache |
+| [run_folder.py](../src/run_folder.py) | Finding a run folder's slide list, mapping folder and heatmap folder (no Qt) |
+| [run_names.py](../src/run_names.py) | The names a run's settings file, heatmap and mapping folders are found by: built in, plus the user's (no Qt) |
+| [run_names_dialog.py](../src/run_names_dialog.py) | Run Folder Names: editing the added names, and offering a run's own folders or files when one is missing |
+| [analysis_settings.py](../src/analysis_settings.py) | Magnification and stride of a mapping run, read from its `config_knn*.json` (no Qt) |
 | [slide_library.py](../src/slide_library.py) | WSI path-list parsing, CSV filename index and search ranking (no Qt) |
 | [library_controller.py](../src/library_controller.py) | Window-wide library state and background indexing |
 | [library_controls.py](../src/library_controls.py) | Slide Library sidebar controls and coverage status |
-| [library_search.py](../src/library_search.py) | Top-bar search field and suggestion popup |
+| [library_search.py](../src/library_search.py) | Top-bar search field and suggestion popup: every match, six rows at a time, scrolled by wheel and arrows; an empty search lists every slide |
 | [slide_picker.py](../src/slide_picker.py) | Empty Compare pane card: pane library search, Open Tabs dropdown, Manual Inputs |
 | [workspace_loading.py](../src/workspace_loading.py) | Loading card over the workspace or one Compare pane |
 | [heatmap_export.py](../src/heatmap_export.py) | Anomaly percentage, saved PNGs, settings CSV (no Qt) |
@@ -104,6 +108,12 @@ mask, clear outside, with no opacity. `SlideView` draws it over the image with
 needs no render or pixmap conversion. **Save Visualization PNG** builds the single
 image with `engine.blend` at the current opacity; it gives the same pixels as the
 earlier combined render (`base*(1-opacity) + heat*opacity` inside the mask).
+`WsiTab.visualization(full)` makes that picture for Save, Save Full-Resolution and
+Copy View: zoomed in, only the part in view is cut out before blending; without
+`full` (Ctrl+S, Ctrl+Shift+C) the slide and heatmap are first made smaller together
+(`heatmap_export.shrunk`: the slide averaged, the heatmap by whole pixels) so the
+picture's longest side is at most `VIEW_SIDE_LIMIT` (2560, split between the two
+images in Compare). Copy View puts it on the clipboard as a `QImage`.
 The opacity field shows percent; views, saved view files and the settings CSV
 keep it from 0 to 1.
 
@@ -197,18 +207,24 @@ The magnification and stride belong to each mapping run, so each `Slide` keeps i
 CSV, else one folder up), using the last entry of a list as the pipeline stitches its
 maps with it; `Slide.analysis_source` is that file, `FROM_VIEW` for a view's, or None
 when set by hand. With a config, `WsiTab.show_analysis` greys out the other
-magnifications and turns Stride off. Without one, a slide uses the window's values
-(`Window.run_settings`): a change in any tab goes through `Window.set_run_settings`
-to every tab's `apply_run_settings`, which rebuilds the slides concerned. Each tab
-keeps the changed slides' values and distance maps from before in
-`WsiTab.run_settings_trial` until the next change. A failed build (`WsiTab.error`)
-sends the whole window back (`Window.revert_run_settings`), and every tab puts those
-maps back (`restore_run_settings`), so only the heatmaps are drawn again; a slide
-without a map then, or whose inputs changed since, is built again instead. Collection loads read the config in their worker
+magnifications and turns Stride off. Without one, a slide starts with the window's
+last chosen values (`Window.run_settings`). `WsiTab.set_analysis` changes one side
+only: `own_slide` splits a slide shared by both sides, the window's starting point is
+updated, and only that slide is rebuilt. Its values and distance map from before are
+kept in `WsiTab.run_settings_trial` while the build runs; a failed build
+(`WsiTab.error`) puts that side back (`restore_run_settings`), redrawing only its
+heatmap (rebuilding when it had no map, or its inputs changed since). The right side's
+fields always show (`analysis_slide`). Collection loads read the config in their worker
 and pass the values to `load_supplied_study`; manual loads read it with the CSV check;
 `start_build` passes `parameters(slide.analysis)` to `engine.reconstruct`. View files
 and the settings CSV record each image's values, and a view with other fixed values
-is refused when opened. A WSI read directly needs a reported objective only: its 2.5x
+is refused when opened. `analysis_settings.thresholds_for` reads the run's thresholds
+(`read_thresholds`: only with `custom_th` true and `threshold_in_percentile` not true);
+`WsiTab.fill_config_thresholds` puts them in the empty fields of the sides showing a
+slide, on collection loads (read in the worker), reloads with a new CSV and manual
+CSV loads, and `hint_run_settings` gives one notice for what the config lacks.
+`wsi_data.input_name` names a heatmap mask by its WSI folder for the name check.
+A WSI read directly needs a reported objective only: its 2.5x
 level is chosen from it, whatever the run's magnification.
 
 ### Reconstruction
@@ -231,7 +247,9 @@ or `BLUR_LABEL` (3), so these files follow the rules above: blurred patches are
 zero contributions, grey, and left out of the anomaly percentage and score. Any
 other value refuses the row. Their `distance` column is used as it is (it equals
 `distance_remapped`); `ood`, `distance_raw`, `distance_remapped` and
-`rare_normal_vote` are ignored. A CSV with both columns uses `Labels`.
+`rare_normal_vote` are ignored. A CSV with both columns uses `Labels`. A CSV with
+neither (older runs: `Imgs, ood, distance`) gets no label column from
+`mapping_labels` (None) and every patch is read as label 0: no blur or QC.
 
 For threshold-analysis CSVs containing `new_Labels`, the viewer uses those
 updated labels for blur, QC and the anomaly percentage. It averages all raw
@@ -276,6 +294,121 @@ entry is preferred over the plain key, so one file can serve both systems.
 
 ## Supplied-mask release pipeline
 
+### Run folder
+
+The collection has one input in the UI, a **run folder**. `run_folder.resolve_run_folder`
+looks in the chosen folder and its own subfolders (never deeper) for the slide list
+named like its folder (`<list>\\<list>.txt`; else the only `.txt`, with a `note`), and
+beside it the mapping and heatmap folders found by name (`run_names`, below). Only
+those names are used, so a run's threshold-analysis folders (`mapping_470_718`,
+`Airadesk_470_718`) are never read. A list not named
+like its folder that names none of the mapping CSVs' WSIs gives way to the config's
+`test_wsi_list_txt` when that one does (`run_slide_list`; a Linux path is read through
+`share_paths`), else the folder is refused. `CollectionController.choose_run` turns that into the existing
+inputs (`list_file`, `mask_folder` = the heatmap folder, `mapping_folder`;
+`image_folder` stays empty), so indexing, reload, cancelling and disk checks below
+work unchanged; `run_error` says why a folder could not be used, `clear()` forgets it.
+
+#### Run folder names
+
+`run_names.BUILT_IN` holds the built-in names per kind (`settings_files`:
+`config_knn*.json`; `heatmap_folders`: `Heatmap_AiraDesk`, `AiraDesk_ann`;
+`mapping_folders`: `mapping`). A user's added names are kept in
+`%APPDATA%\WSIAnomalyHeatmapVisualizer\run_names.json` (`names_file`); `added()` reads
+it again when its size or time changes, checks each entry (`problem`: a name, not a
+path; `.json` for settings files, which may use `*`/`?`; exact folder names) and
+drops the rest, and a broken file is logged and adds nothing. `names(kind)` is built
+in first, then added; `rank(kind, name)` gives the order, so a built-in name always
+wins. Added names never replace built-in ones. `analysis_settings.configs_in`,
+`slide_collection.heatmap_folder` and `run_folder.named_child` all read them.
+
+`resolve_run_folder` raises `MissingRunPart` (a `ValueError`) for a missing heatmap or
+mapping folder, with `kind`, `place` and `choices` (that run's other subfolders). A
+`RunFolder` records `settings_file` (beside the CSVs, else beside the slide list, as
+`config_path` looks) and, without one, `settings_choices`: `.json` files there that
+`read_config` accepts. `RunFolder.warning` is the box's amber line (the list's
+`note`, else `NO_SETTINGS`).
+
+`run_names_dialog.RunNamesDialog` edits the added names per kind (`KindSection`:
+built-in names, added rows with Remove, a checked field, and the run's `choices` as
+chips) and writes them with `run_names.save` (a temporary file, then replaced).
+`offer_missing_part` opens it for a `MissingRunPart`; `offer_settings_file` for a run
+with `settings_choices`, once per folder a session (`OFFERED`). Both are queued
+(`QTimer.singleShot`) after the drop or picker: `CollectionControls.use_run` then tries
+the folder again (`CollectionController.names_changed`), and `WsiTab.side_run` does
+the same for a Compare side. Menu > Run Folder Names… calls `names_changed` too.
+
+A heatmap folder standing for the mask folder (`slide_collection.heatmap_folder`, by
+name) is listed by `scan_heatmaps`: each WSI folder's `heatmap\<wsi>\Anomaly.png`, else
+`heatmap\heatmap_0.png` (`wsi_heatmap`; `mask_pixels.heatmap_wsi_name` recognises
+both and names their WSI), keyed in the
+folder's state by its path inside the folder (`file_key`, as every file has the same
+name) and grouped by its WSI folder (`heatmap_wsi`). Its files are never opened while
+indexing (`input_check` gives no check). When a slide opens, `mask_pixels.read_tissue_mask`
+reads such a file by the not-black rule (`read_heatmap_mask`: any RGB channel non-zero
+is tissue, 255), and any other mask as before (`read_binary_mask`).
+
+In the sidebar, `collection_controls.RunDropZone` is the run folder box: a QPushButton
+painted as a grey dashed box (its own `#runDropZone` style rule, so the general
+button min-height does not squeeze it), clicked to pick a folder or with a folder
+dropped on it (`dropped`). Its status mark sits in its top-right corner; its second line (`set_lines(...,
+warning)`) names the slide list or, in amber, a warning or `run_error`, so nothing is
+added under it. Its width is ignored by the layout (shortened names), so it never
+widens the sidebar. The loading card over it is compact (`CollectionLoadingOverlay(compact=True)`:
+no title, tighter spacing), so it fits inside the box and the sidebar does not move
+while loading. **Clear Collection** is always shown and only enabled when there
+is something to clear, so the section never changes height. **Clear
+Collection** confirms with a notice.
+
+### SSIM blur
+
+`RunFolder.blur_folder` is `ssim_blur\<organ>\Blur_Mask` beside the slide list, when a
+deployment run has one (`run_folder.ssim_blur_folder`). `CollectionController.applied_run`
+is the run of the last successful load; `blur_mask(slide)` names a slide's
+`<wsi>.png` there (checked in the load worker). `load_supplied_study(blur_path=...)`
+reads it (`mask_pixels.read_blur_mask`: not black and not transparent, cut or padded
+to the tissue mask) and `supplied_loading.qc_blur` makes the grey area: the CSV's
+blur closed as before, plus the SSIM blur, inside the tissue. `Slide.ssim_blur` keeps
+it, so every rebuild (`start_build`) adds it again. `WsiTab.blur_percentage` (cached
+per blur and mask) is the grey share of the tissue, shown as **Blur %** in Results,
+`blur_percent` in the settings CSV and in shared views' results, only for slides with
+SSIM blur.
+
+### A run folder per Compare side
+
+An empty side's card (`slide_picker.PaneSlideCard`) has its own `RunDropZone`.
+`WsiTab.choose_pane_run` resolves the folder, then reads its slides in the pane's
+loading card (`run_folder.index_run`: the same `index_input` / `combine_collection`
+as the window's collection) into a `run_folder.SideRun` (run + snapshot). The card
+then searches that snapshot (`PaneLibrarySearch.use_snapshot`), and the WSI the other
+side shows is found by name (`SideRun.find`) and opened with
+`start_pane_library_load(..., side=SideRun)`: mapping folder and SSIM blur from the
+side's run, and no collection stamp, so Reload Collection does not follow it. The
+card is part of the right pane, so in Dual it is in the second window too.
+
+Over a side's image, `pane_caption` shows one `SourceChip`, a small Menu-style button
+(`#sourceChip` rule; a grey Run / Files prefix and the name drawn in `paintEvent`,
+amber for Inputs missing): the slide's `run_name`, else Manual inputs or Saved view, with a `ToolbarMenu` attached by `setMenu`, as Menu
+and Help attach theirs (Qt opens and closes it with the system's menu animation, and a
+click on the open chip closes it); chip and menu share one width: the chip is at
+least `SourceChip.MIN_WIDTH` (240 px) on every side, wider only for a long run name,
+and the menu takes the chip's width as it opens (`fit_menu_width`): **Choose Run Folder…**
+(`pick_pane_run`; with an image shown, `switch_pane_run` reads the run, finds the WSI
+by name and loads only its heatmap mask, CSV, settings, thresholds and SSIM blur in
+the worker, keeping the image; the side gets its own Slide via `own_slide`) and
+**Replace Base Image / Tissue Mask / Mapping CSV…** (`load`). A file chosen by hand
+clears `run_name`. Its box is
+72 px (`RunDropZone(height=72)`), and `PanePlaceholder` balances the caption above the
+card with a spacer that can shrink to nothing, not a fixed margin: with Manual Inputs
+open the card then never makes the pane (and the window's minimum height) taller than
+the screen, which pushed the other side's card down. Below `PanePlaceholder.COMPACT_BELOW`
+(760 px of pane height: a laptop screen or a small window) the card is compact
+(`PaneSlideCard.set_compact`): its gaps shrink to 60 %, its margins are smaller and its
+box is 56 px, painted as one row (+ beside the two lines). The page's height follows
+the window, not the card, so it cannot switch back and forth.
+
+### Indexing
+
 `slide_collection.py` indexes source images or a WSI TXT with mask/CSV folders.
 Image headers classify RGB/RGBA versus L/1; source/mask/CSV identities and
 ambiguities are independent. Each input (base-image folder, WSI list, mask folder,
@@ -301,8 +434,8 @@ file, list line and checked image; the job raises `CancelledError`, nothing it r
 is published, and the previous load errors are restored. The pickers use nonblocking
 `QFileDialog.open()` calls. Configuration is session-only.
 
-`collection_controls.py` supplies the source menu, mask/mapping selectors, compact
-readiness status and View Issues. Top search and Compare pane search use the same
+`collection_controls.py` supplies the run folder box, compact readiness status,
+View Issues and Clear Collection. Top search and Compare pane search use the same
 collection; requests capture paths and defaults. Pending/loaded matching includes
 source, mask and CSV. New search loads start with empty thresholds.
 
@@ -310,7 +443,8 @@ source, mask and CSV. New search loads start with empty thresholds.
 pixels, reconstructs with existing QC rules and checks file freshness before
 transactional publication. `load_manual_base` supports source-first selection
 without a mask. Cancellation is cooperative between native operations.
-`mask_pixels.py` verifies the mask assets of older schema-2 views. The frozen
+`mask_pixels.py` reads tissue masks (`read_tissue_mask`) and verifies the mask
+assets of older schema-2 views. The frozen
 spec excludes SciPy and scikit-image.
 
 ## Compare pane cards and loading card

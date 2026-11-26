@@ -9,6 +9,7 @@ import re
 import weakref
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from library_search import SuggestionPopup, search_icon, paint_soft_shadow, SHADOW_MARGINS, SOURCE_BADGES
+from collection_controls import RunDropZone, open_picker
 from native_controls import AdvancedInputs, ToolbarMenu
 from slide_library import LibrarySnapshot
 from share_paths import shown_path
@@ -218,6 +219,9 @@ class PaneLibrarySearch(W.QWidget):
         super().__init__(parent)
         self.library = library
         self.snapshot = LibrarySnapshot()
+        # A run folder chosen for this side (its CollectionSnapshot), searched instead of
+        # the window's collection; None: the window's.
+        self.override = None
         self.matches = ()
         self.target_height = 0
         self.max_list_height = MAX_VISIBLE_ROWS*HINT_ROW_HEIGHT
@@ -260,13 +264,18 @@ class PaneLibrarySearch(W.QWidget):
         W.QApplication.instance().installEventFilter(self)
         self.refresh()
 
+    def use_snapshot(self,snapshot):
+        """Search snapshot (a side's own run) instead of the window's collection."""
+        self.override = snapshot
+        self.refresh()
+
     def refresh(self):
-        self.snapshot = self.library.snapshot
+        self.snapshot = self.override if self.override is not None else self.library.snapshot
         ready = self.snapshot.search_ready
         self.search.setEnabled(ready)
         self.search.setPlaceholderText('Search WSI by name or ID' if ready else 'Collection setup required')
         self.search.setToolTip('Search the uploaded WSI list.' if ready else
-                               'Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
+                               'Select a run folder, then click Load Collection.')
         self.update_results()
 
     def update_results(self,*args):
@@ -281,12 +290,13 @@ class PaneLibrarySearch(W.QWidget):
         self.results.scrollToTop()
         self.animate_list(self.wanted_list_height())
         count = len(self.matches)
-        if self.library.loading and not ready:
+        if self.library.loading and not ready and self.override is None:
             text = 'Loading slide collection…'
         elif not ready:
-            text = 'Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection to search here.'
+            text = 'Select a run folder, then click Load Collection to search here.'
         elif not query:
-            text = 'Search the uploaded WSI list to load a slide into this pane.'
+            text = ('Search this run to load a slide into this pane.' if self.override is not None else
+                    'Search the uploaded WSI list to load a slide into this pane.')
         else:
             text = (f'{count} matching slide' + ('' if count == 1 else 's')) if count else 'No matching WSI'
         self.set_hint(text)
@@ -378,7 +388,7 @@ class PaneLibrarySearch(W.QWidget):
         if selected is None and self.results.hasFocus():
             selected = self.results.current_identity()
         # Resolve against the whole current index, never just the visible rows.
-        slide = self.library.snapshot.resolve(self.search.text(),selected)
+        slide = self.snapshot.resolve(self.search.text(),selected)
         if slide is None:
             self.set_hint('Select a matching slide from the list.' if self.matches else 'No matching WSI')
             return
@@ -571,6 +581,9 @@ class PaneSlideCard(W.QFrame):
     """
     WIDTH = 640
     ROOM_MARGIN = 24
+    MARGINS,COMPACT_MARGINS = (24,20,24,16),(20,14,20,12)
+    # The run folder box's height: full, and in a pane with little room (a laptop screen).
+    RUN_ZONE_HEIGHT,COMPACT_RUN_ZONE_HEIGHT = 72,56
 
     def __init__(self,tab,pane,side):
         super().__init__()
@@ -581,27 +594,44 @@ class PaneSlideCard(W.QFrame):
         self.setMinimumWidth(280)
         self.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Maximum)
         layout = W.QVBoxLayout(self)
-        layout.setContentsMargins(24,20,24,16)
+        layout.setContentsMargins(*self.MARGINS)
         layout.setSpacing(0)
+        # The gaps between the card's parts, (spacer, full size): smaller in compact mode.
+        self.gaps = []
+        self.compact = False
         title = W.QLabel('Add a WSI to Compare' if pane else 'Load a WSI')
         title.setObjectName('paneCardTitle')
         title.setWordWrap(True)
         layout.addWidget(title)
-        layout.addSpacing(2)
+        self.gap(2)
         self.hint = W.QLabel(f'Choose a slide for the {side} side.')
         self.hint.setObjectName('paneCardHint')
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
-        layout.addSpacing(16)
-        layout.addWidget(self.section('Slide Collection'))
-        layout.addSpacing(6)
+        self.gap(16)
+        self.collection_title = self.section('Slide Collection')
+        self.collection_title.setWordWrap(True)
+        layout.addWidget(self.collection_title)
+        self.gap(6)
         self.library_widget = PaneLibrarySearch(tab.window.library)
         self.library_widget.chosen.connect(self.use_library_slide)
         self.library_widget.layout_changed.connect(self.queue_room)
         layout.addWidget(self.library_widget)
-        layout.addSpacing(12)
+        self.gap(12)
+        # A run folder for this side only, as the sidebar's box: with the other side
+        # showing a WSI, that WSI opens from it here; otherwise the search above lists it.
+        layout.addWidget(self.section('Run Folder for This Side'))
+        self.gap(6)
+        self.side = None   # the SideRun this side uses, or None: the window's collection
+        self.run_zone = RunDropZone(height=self.RUN_ZONE_HEIGHT)   # shorter than the sidebar's: the card must fit
+        self.run_zone.set_lines('Select Run Folder','Click, or drop a folder here')
+        self.run_zone.setToolTip('Open this side from another run folder')
+        self.run_zone.clicked.connect(self.pick_run)
+        self.run_zone.dropped.connect(lambda folder:tab.choose_pane_run(pane,folder))
+        layout.addWidget(self.run_zone)
+        self.gap(12)
         layout.addWidget(self.section('Open Tabs'))
-        layout.addSpacing(4)
+        self.gap(4)
         self.tab_list = W.QVBoxLayout()
         self.tab_list.setContentsMargins(0,0,0,0)
         self.tab_list.setSpacing(2)
@@ -613,15 +643,36 @@ class PaneSlideCard(W.QFrame):
         self.tab_list.addSpacing(4)
         self.tab_list.addWidget(self.same_button)
         layout.addLayout(self.tab_list)
-        layout.addSpacing(14)
+        self.gap(14)
         divider = W.QFrame()
         divider.setObjectName('paneCardDivider')
         divider.setFixedHeight(1)
         layout.addWidget(divider)
-        layout.addSpacing(6)
+        self.gap(6)
         self.manual = AdvancedInputs()
         self.manual.animation.valueChanged.connect(self.queue_room)
         layout.addWidget(self.manual)
+
+    def gap(self,size):
+        """Add a gap of size pixels to the card, which compact mode makes smaller."""
+        item = W.QSpacerItem(0,size,W.QSizePolicy.Minimum,W.QSizePolicy.Fixed)
+        self.layout().addItem(item)
+        self.gaps.append((item,size))
+
+    def set_compact(self,compact):
+        """Compact (a pane with little room, as on a laptop screen): smaller gaps and
+        margins and a one-row run folder box, so the card, Manual Inputs open, fits."""
+        if compact == self.compact:
+            return
+        self.compact = compact
+        layout = self.layout()
+        layout.setContentsMargins(*(self.COMPACT_MARGINS if compact else self.MARGINS))
+        for item,size in self.gaps:
+            item.changeSize(0,round(size*.6) if compact else size,W.QSizePolicy.Minimum,W.QSizePolicy.Fixed)
+        self.run_zone.set_height(self.COMPACT_RUN_ZONE_HEIGHT if compact else self.RUN_ZONE_HEIGHT)
+        layout.invalidate()
+        self.updateGeometry()
+        self.queue_room()
 
     @staticmethod
     def section(title):
@@ -669,8 +720,33 @@ class PaneSlideCard(W.QFrame):
         room = max(y,host.height()-y-anchor.height())-32
         self.library_widget.set_max_list_height(room)
 
+    def pick_run(self):
+        def chosen(folder):
+            self.tab.choose_pane_run(self.pane,folder)
+        open_picker(self,'Select Run Folder',True,chosen,self.run_zone.clearFocus)
+
+    def show_run(self,run,hint):
+        self.run_zone.set_lines(run.name,hint)
+        self.run_zone.setToolTip(f'{run.name}\nClick or drop another run folder')
+
+    def show_run_error(self,text):
+        self.run_zone.set_lines(self.run_zone.title,text,warning=True)
+
+    def use_side(self,side):
+        """This side searches and opens slides from side (its own run folder)."""
+        self.side = side
+        count = len(side.snapshot.slides)
+        self.collection_title.setText(f'Slides of {side.run.name}')
+        self.library_widget.use_snapshot(side.snapshot)
+        self.show_run(side.run,f'{count:,} slide{"" if count == 1 else "s"} · search above, or drop another run')
+        self.queue_room()
+
     def use_library_slide(self,record):
-        if self.tab.open_library_in_pane(self.pane,record):
+        if self.side is not None:
+            opened = self.tab.open_side_slide(self.pane,record,self.side)
+        else:
+            opened = self.tab.open_library_in_pane(self.pane,record)
+        if opened:
             self.library_widget.search.clear()
 
     def choose(self,index):
@@ -696,7 +772,7 @@ class PanePlaceholder(W.QWidget):
         super().__init__()
         self.setFocusPolicy(C.Qt.ClickFocus)
         layout = W.QVBoxLayout(self)
-        layout.setContentsMargins(24,24,24,24+header)
+        layout.setContentsMargins(24,24,24,24)
         layout.setSpacing(0)
         # Equal stretches centre the card. The layout measures the card at its
         # actual width (its labels wrap), so cards with different titles still
@@ -708,6 +784,11 @@ class PanePlaceholder(W.QWidget):
         # width as a minimum through the pane stack into the application window.
         layout.addWidget(self.card,0,C.Qt.AlignHCenter)
         layout.addStretch(1)
+        # Below the card, as much space as the caption takes above it, so the card centres
+        # in the whole pane. It gives way when the card needs the room (Manual Inputs
+        # open): a fixed margin made the pane, and the window, taller than the screen,
+        # which pushed the other side's card down.
+        layout.addItem(W.QSpacerItem(0,header,W.QSizePolicy.Minimum,W.QSizePolicy.Preferred))
         self.card.manual.animation.valueChanged.connect(self.follow_manual_inputs)
 
     def follow_manual_inputs(self,*args):
@@ -717,8 +798,15 @@ class PanePlaceholder(W.QWidget):
         self.layout().invalidate()
         self.layout().activate()
 
+    # Below this pane height (about a 1366 x 768 or 1536 x 864 laptop, or a smaller
+    # window) the card is compact; a desktop screen keeps the full card.
+    COMPACT_BELOW = 760
+
     def resizeEvent(self,event):
         super().resizeEvent(event)
+        # The page's height follows the window, never the card (see the balance space),
+        # so switching cannot flip back and forth.
+        self.card.set_compact(self.height() < self.COMPACT_BELOW)
         self.card.queue_room()
 
     def showEvent(self,event):
