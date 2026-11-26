@@ -170,7 +170,7 @@ class RunNamesDialog(PaintedTitleBar,W.QDialog):
             layout.addWidget(banner)
         intro = W.QLabel('A run folder\'s parts are found by these names, in any letter case. The built-in '
                          'names always apply; names you add here are kept on this computer and apply to '
-                         'every run folder. Settings file names may use * (config_wo_blur*.json).')
+                         'every run folder. Settings file names may use * (custom_config*.json).')
         intro.setObjectName('messageText')
         intro.setWordWrap(True)
         layout.addWidget(intro)

@@ -117,7 +117,7 @@ When a run uses another name, add it in **Menu ▾ → Run Folder Names…**: ty
 its part and click **Add**, then **Save**. The built-in names always stay; added names
 only add to them, are kept on this computer (in
 `%APPDATA%\WSIAnomalyHeatmapVisualizer\run_names.json`) and apply to every run folder
-and every window. A settings file name may use `*` (`config_wo_blur*.json`); folder
+and every window. A settings file name may use `*` (`custom_config*.json`); folder
 names are exact. **Remove Added Names** goes back to the built-in names.
 
 You are asked when it matters, without opening the menu:
@@ -127,7 +127,7 @@ You are asked when it matters, without opening the menu:
   part: click one to add it (for example `Heatmap_v2`), then **Save**, and the folder
   is opened again.
 - **A run without a settings file**, but with a `.json` that holds magnification
-  and stride under another name (for example `config_wo_blur_oldcheckpt.json`), offers
+  and stride under another name (for example `custom_config.json`), offers
   that file the same way, once per run folder in a session. Without it the run still
   opens, with magnification and stride from the window.
 

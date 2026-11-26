@@ -5,7 +5,7 @@ The built-in names cover the pipeline's usual layout and cannot be removed. Each
 user can add more (Menu > Run Folder Names…), kept on this computer in
 %APPDATA%\\WSIAnomalyHeatmapVisualizer\\run_names.json:
 
-    {"settings_files": ["config_wo_blur*.json"],
+    {"settings_files": ["custom_config*.json"],
      "heatmap_folders": ["Heatmap_v2"],
      "mapping_folders": []}
 
@@ -33,7 +33,7 @@ BUILT_IN = {SETTINGS_FILES:('config_knn*.json',),
             MAPPING_FOLDERS:('mapping',)}
 # How each kind is named to the user.
 TITLES = {SETTINGS_FILES:'Run settings files',HEATMAP_FOLDERS:'Heatmap folders',MAPPING_FOLDERS:'Mapping folders'}
-EXAMPLES = {SETTINGS_FILES:'e.g. config_wo_blur*.json',HEATMAP_FOLDERS:'e.g. Heatmap_v2',
+EXAMPLES = {SETTINGS_FILES:'e.g. custom_config*.json',HEATMAP_FOLDERS:'e.g. Heatmap_v2',
             MAPPING_FOLDERS:'e.g. mapping_csv'}
 FOLDER_NAME = 'WSIAnomalyHeatmapVisualizer'   # as the log folder
 FILE_NAME = 'run_names.json'
