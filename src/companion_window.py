@@ -69,6 +69,7 @@ class CompanionSidebar(W.QWidget):
         self.follow_sidebar(tab)
 
         form = self.section('Slide Collection','Shared Across Tabs')
+        form.setSpacing(2)   # the run folder box close under the title, as in the main sidebar
         self.library_controls = CollectionControls(library)   # as the tab's (WsiTab.library_controls)
         self.library_controls.selection_finished.connect(tab.restore_library_focus,C.Qt.QueuedConnection)
         self.library_controls.stale_view = tab.stale_collection_text
@@ -296,9 +297,11 @@ class CompanionSidebar(W.QWidget):
                 control.setEnabled(tab.opacity.isEnabled())
             self.build.setVisible(not tab.build_button.isHidden())
             self.build.setEnabled(tab.build_enabled((1,)))   # its own image's state
-            # The right image's own results, as the main window shows only the left's.
-            self.status.setTextFormat(C.Qt.RichText)
-            self.status.setText(tab.results_html((1,)))
+            # The right image's own results, in the main window's form: what to do next until
+            # it has a heatmap, then its table (the main window shows only the left's).
+            text,rich = tab.window_results((1,))
+            self.status.setTextFormat(C.Qt.RichText if rich else C.Qt.PlainText)
+            self.status.setText(text)
             self.status.setToolTip(tab.status.toolTip())
             if not self.zoom.hasFocus():
                 self.zoom.setValue(tab.view_b.transform().m11()*100)

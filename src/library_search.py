@@ -1,11 +1,13 @@
 """Slide-library search adapted from the user's SearchBox/SuggestionPopup.
 
-    Six rows, teal highlighting, painted shadow, 170ms height animation.
-    Suggestions carry path identity, not names or patch counts. No file access.
+    Every matching slide, six rows at a time (the wheel and arrow keys scroll the rest),
+    teal highlighting, painted shadow, 170ms height animation. An empty search lists
+    every slide. Suggestions carry path identity, not names or patch counts. No file access.
 """
 from html import escape
 import re
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from native_controls import FadingScrollBar
 from slide_library import LibrarySnapshot
 from share_paths import shown_path
 
@@ -153,7 +155,7 @@ class SuggestionRow(W.QFrame):
             self.style().polish(self)
 
     def enterEvent(self, event):
-        self.popup.set_current(self.index)
+        self.popup.set_current(self.popup.offset+self.index)
         super().enterEvent(event)
 
     def mousePressEvent(self, event):
@@ -165,8 +167,11 @@ class SuggestionRow(W.QFrame):
 
 
 class SuggestionPopup(W.QWidget):
+    """All the matching slides (items), MAX_ROWS rows at a time from offset; current is
+    an index into items. Only the visible rows are built, so 100,000 matches stay fast."""
     chosen = C.Signal(str)
     ROW_HEIGHT, MAX_ROWS, PADDING, ANIMATION_MS = 46, 6, 5, 170
+    BAR_WIDTH, BAR_INSET = 4, 2
 
     def __init__(self, host):
         super().__init__(host)
@@ -192,7 +197,12 @@ class SuggestionPopup(W.QWidget):
         outer.setSizeConstraint(W.QLayout.SetNoConstraint)
         layout.setSizeConstraint(W.QLayout.SetNoConstraint)
         self.current, self.shown, self.closing = -1, 0, False
+        self.items, self.query, self.offset, self.capacity = (), '', 0, self.MAX_ROWS
+        self.wheel_rest = 0.
         self.above, self.anchor_edge = False, 0
+        # Where the visible rows are in the whole list, as on the sidebar; mouse-transparent.
+        self.bar = FadingScrollBar(self.panel)
+        self.bar.setFixedWidth(self.BAR_WIDTH)
         self.resize_animation = C.QVariantAnimation(self)
         self.resize_animation.setDuration(self.ANIMATION_MS)
         self.resize_animation.setEasingCurve(C.QEasingCurve.OutCubic)
@@ -212,6 +222,22 @@ class SuggestionPopup(W.QWidget):
         for row in self.rows:
             if row.slide is not None:
                 row.layout_labels()
+        self.place_bar()
+
+    def place_bar(self):
+        panel = self.panel.rect()
+        self.bar.setGeometry(panel.width()-self.BAR_INSET-self.BAR_WIDTH,self.PADDING,
+                             self.BAR_WIDTH,max(0,panel.height()-2*self.PADDING))
+        self.bar.raise_()
+
+    def sync_bar(self):
+        hidden = max(0,len(self.items)-self.capacity)
+        blocker = C.QSignalBlocker(self.bar)
+        self.bar.setRange(0,hidden)
+        self.bar.setPageStep(self.capacity)
+        self.bar.setValue(self.offset)
+        del blocker
+        self.bar.set_shown(hidden > 0,immediate=not self.isVisible())
 
     def paintEvent(self, event):
         painter = G.QPainter(self)
@@ -234,15 +260,11 @@ class SuggestionPopup(W.QWidget):
         self.above = space_below < wanted and space_above > space_below
         available = space_above if self.above else space_below
         capacity = max(1, min(self.MAX_ROWS, (available-2*self.PADDING-top-bottom)//self.ROW_HEIGHT))
-        items = items[:capacity]
-        for index, row in enumerate(self.rows):
-            row.slide = items[index] if index < len(items) else None
-            row.setVisible(row.slide is not None)
-            if row.slide is not None:
-                row.set_slide(row.slide,query)
-        self.empty.setVisible(not items)
-        self.shown = len(items)
-        self.set_current(-1)  # typing must not implicitly select the first result
+        self.items, self.query, self.capacity = tuple(items), query, capacity
+        self.offset, self.current, self.wheel_rest = 0, -1, 0.  # typing never selects the first result
+        self.render_rows()
+        self.empty.setVisible(not self.items)
+        self.shown = min(len(self.items), capacity)
         self.setFixedWidth(min(anchor.width()+left+right, bounds.width()))
         x = max(bounds.left(), min(below.x()-left, bounds.right()-self.width()+1))
         self.anchor_edge = above.y() if self.above else below.y()-top
@@ -253,7 +275,36 @@ class SuggestionPopup(W.QWidget):
         self.move(x, self.anchor_edge-self.height() if self.above else self.anchor_edge)
         self.raise_()
         self.refresh_row_geometry()
-        self.animate_to(start, max(1,len(items))*self.ROW_HEIGHT+2*self.PADDING+top+bottom)
+        self.animate_to(start, max(1,self.shown)*self.ROW_HEIGHT+2*self.PADDING+top+bottom)
+        self.sync_bar()
+
+    def render_rows(self):
+        """Show the rows from offset; only those are built."""
+        visible = self.items[self.offset:self.offset+self.capacity]
+        for index, row in enumerate(self.rows):
+            slide = visible[index] if index < len(visible) else None
+            row.slide = slide
+            row.setVisible(slide is not None)
+            if slide is not None:
+                row.set_slide(slide,self.query)
+            row.set_current(slide is not None and self.offset+index == self.current)
+
+    def set_offset(self, offset):
+        offset = max(0, min(offset, max(0, len(self.items)-self.capacity)))
+        if offset != self.offset:
+            self.offset = offset
+            self.render_rows()
+            self.sync_bar()
+
+    def wheelEvent(self, event):
+        """A wheel notch moves one row; touchpad steps add up to rows."""
+        pixels = event.pixelDelta().y()
+        self.wheel_rest += pixels if pixels else event.angleDelta().y()/120*self.ROW_HEIGHT
+        steps = int(self.wheel_rest/self.ROW_HEIGHT)
+        if steps:
+            self.wheel_rest -= steps*self.ROW_HEIGHT
+            self.set_offset(self.offset-steps)
+        event.accept()
 
     def animate_to(self, start, end):
         self.resize_animation.stop()
@@ -279,15 +330,22 @@ class SuggestionPopup(W.QWidget):
     def set_current(self, index):
         self.current = index
         for row in self.rows:
-            row.set_current(row.index == index)
+            row.set_current(row.slide is not None and self.offset+row.index == index)
 
     def move_current(self, step):
-        if self.shown:
-            index = (0 if step > 0 else self.shown-1) if self.current < 0 else (self.current+step)%self.shown
-            self.set_current(index)
+        """Up and Down go through the whole list, wrapping, and scroll to keep it shown."""
+        count = len(self.items)
+        if not count:
+            return
+        index = (0 if step > 0 else count-1) if self.current < 0 else (self.current+step)%count
+        if index < self.offset:
+            self.set_offset(index)
+        elif index >= self.offset+self.capacity:
+            self.set_offset(index-self.capacity+1)
+        self.set_current(index)
 
     def current_identity(self):
-        return self.rows[self.current].slide.identity if 0 <= self.current < self.shown else None
+        return self.items[self.current].identity if 0 <= self.current < len(self.items) else None
 
 
 class SearchBox(W.QLineEdit):
@@ -306,6 +364,7 @@ class SearchBox(W.QLineEdit):
         self.setClearButtonEnabled(True)
         self.addAction(search_icon(), W.QLineEdit.LeadingPosition)
         self.query_revision = 0
+        self.keep_text = False   # set while a pick hands focus back (see choose)
         self.snapshot = LibrarySnapshot()
         self.popup = None
         self.set_snapshot(self.snapshot)
@@ -320,10 +379,10 @@ class SearchBox(W.QLineEdit):
         self.setEnabled(snapshot.search_ready and not loading)
         self.setPlaceholderText('Loading slide collection…' if loading else
                                'Search WSI by name or ID… (Ctrl+F)' if snapshot.search_ready
-                               else 'Select Sources, Mask and Mapping Folders, then Load')
+                               else 'Select a run folder, then Load Collection')
         self.setToolTip('Loading slide collection. Please wait…' if loading else
                         'Search by WSI name or ID (Ctrl+F).' if snapshot.search_ready else
-                        'Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
+                        'Select a run folder, then click Load Collection.')
         if self.popup is not None:
             self.popup.dismiss()
 
@@ -342,14 +401,23 @@ class SearchBox(W.QLineEdit):
         return self.popup
 
     def _edited(self, text):
-        if text.strip() and self.isEnabled():
+        if not self.isEnabled():
+            return
+        if text.strip():
             self._popup().show_items(self.snapshot.suggestions(text), text.strip(), self)
+        elif self.hasFocus():
+            self.show_all()
         elif self.popup is not None:
             self.popup.close_smoothly()
 
+    def show_all(self):
+        """Every slide of the collection, before anything is typed."""
+        if self.isEnabled() and self.snapshot.search_ready:
+            self._popup().show_items(self.snapshot.listing(), '', self)
+
     def _changed(self, text):
         self.query_revision += 1
-        if not text and self.popup is not None:
+        if not text and self.popup is not None and not self.hasFocus():
             self.popup.close_smoothly()
 
     def choose(self, identity):
@@ -360,6 +428,13 @@ class SearchBox(W.QLineEdit):
             self.setText(slide.name)
             self.setCursorPosition(0)
             self.chosen.emit(slide)
+            # Done with the search: focus goes back to the image. The name stays while the
+            # slide opens, so a failed load can be tried again (it clears on success).
+            if self.hasFocus():
+                self.keep_text = True
+                self.clearFocus()
+                self.keep_text = False
+                self.focus_released.emit()
 
     def popup_open(self):
         return self.popup is not None and self.popup.isVisible() and not self.popup.closing
@@ -390,12 +465,21 @@ class SearchBox(W.QLineEdit):
             return
         super().keyPressEvent(event)
 
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        # Clicked again with nothing typed: the list comes back.
+        if self.hasFocus() and not self.text().strip() and not self.popup_open():
+            self.show_all()
+
     def focusInEvent(self, event):
         super().focusInEvent(event)
         W.QApplication.instance().installEventFilter(self)
+        if not self.text().strip():
+            self.show_all()
 
     def focusOutEvent(self, event):
-        self.clear()
+        if not self.keep_text:
+            self.clear()
         if self.popup is not None:
             self.popup.close_smoothly()
         W.QApplication.instance().removeEventFilter(self)

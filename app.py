@@ -40,7 +40,6 @@ from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, anal
                        utc_now, write_view, export_view as write_shared_view)
 from wsi_data import BASE_FILTER, MASK_FILTER, INPUT_NAMES, input_slide_id, slide_name
 from wsi_tab import SIDEBAR_WIDTH, WsiTab, WsiTabBar, app_settings
-from pane_info import clean_title
 
 LOG = logging.getLogger('app')
 LOAD_LOG = logging.getLogger('app.load')
@@ -154,12 +153,10 @@ class Window(PaintedTitleBar,W.QMainWindow):
         # current compare tab's right image in a window of its own (CompanionWindow),
         # created when first needed. It opens only when the badge is clicked.
         self.companion = None
-        self.global_title = ''
         # The magnification and stride of every slide here whose mapping run has no
         # usable config_knn.json (session only); chosen: set in a tab since it opened.
         self.run_settings = DEFAULT_ANALYSIS
         self.run_settings_chosen = False
-        self.run_settings_notice = None   # the popup of the window where they were last changed
         self.tabs.currentChanged.connect(self.companion_follow_tab)
         application = G.QGuiApplication.instance()
         application.screenAdded.connect(self.screens_changed)
@@ -265,6 +262,9 @@ class Window(PaintedTitleBar,W.QMainWindow):
         self.export_action = self.menu_action(self.export_menu,'All Tabs as CSV…',self.export)
         self.main_menu.addMenu(self.export_menu)
         self.save_action = self.menu_action(self.main_menu,'Save Visualization PNG…',self.save_visualization,'Ctrl+S')
+        self.save_full_action = self.menu_action(self.main_menu,'Save Full-Resolution PNG…',
+                                                 self.save_full_resolution,'Ctrl+Shift+S')
+        self.copy_view_action = self.menu_action(self.main_menu,'Copy View',self.copy_view,'Ctrl+Shift+C')
         if is_dev_preview():
             self.main_menu.addSeparator()
             self.menu_action(self.main_menu,'Refresh Preview',self.refresh_preview,'R')
@@ -293,61 +293,13 @@ class Window(PaintedTitleBar,W.QMainWindow):
         tab.view.setFocus(C.Qt.OtherFocusReason)
         return tab
 
-    def set_global_title(self,title):
-        """Use one optional title throughout this window and both Compare panes."""
-        title = clean_title(title)
-        if self.global_title == title:
-            return
-        self.global_title = title
-        for index in range(self.tabs.count()):
-            tab = self.tabs.widget(index)
-            if not tab.imported and not tab.importing:
-                tab.apply_global_title(title)
-
-    def set_run_settings(self,analysis,edited=None,notice=None):
-        """Use analysis for every slide without a usable config_knn.json, in every tab
-        (edited: a slide from a shared view whose fields were changed, which follows
-        too). Refused, saying why, while a tab is loading or building. notice: the
-        popup of the window where it was changed (this one or the second window),
-        where its messages show."""
-        self.run_settings_notice = notice or self.copy_notice
-        tabs = [self.tabs.widget(index) for index in range(self.tabs.count())]
-        if any(tab.busy or tab.importing for tab in tabs):
-            for tab in tabs:
-                tab.show_analysis()
-            self.run_settings_notice.hint('Wait until loading finishes, then change it.')
-            return
-        previous = self.run_settings,self.run_settings_chosen
-        self.run_settings,self.run_settings_chosen = analysis,True
-        LOAD_LOG.info('Magnification and stride for slides without a config: %s',describe_analysis(analysis))
-        for tab in tabs:
-            tab.apply_run_settings(analysis,edited,previous)
-
-    def revert_run_settings(self,tried,previous):
-        """A heatmap could not be built with tried: every tab goes back to previous
-        ((analysis, chosen) from before it) and to its distance maps from before, once,
-        however many builds failed."""
-        if self.run_settings != tried:
-            return
-        self.run_settings,self.run_settings_chosen = previous
-        LOAD_LOG.log(NOTE,'Could not build with %s; back to %s',describe_analysis(tried),
-                     describe_analysis(previous[0]))
-        # Each tab puts back its maps from before; a tab still building does so when done.
-        for index in range(self.tabs.count()):
-            tab = self.tabs.widget(index)
-            if not tab.busy and not tab.importing:
-                tab.restore_run_settings()
-        notice = self.run_settings_notice or self.copy_notice
-        notice.notify(f'Back to {describe_analysis(previous[0])}: the heatmap could not be built '
-                      f'with {describe_analysis(tried)}.',4000)
-
     def focus_slide_search(self):
         self.activateWindow()   # from the second-monitor window too: the search is here
         if self.slide_search.isEnabled():
             self.slide_search.setFocus(C.Qt.ShortcutFocusReason)
             self.slide_search.selectAll()
         else:
-            self.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
+            self.copy_notice.notify('Select a run folder, then click Load Collection.')
 
     def library_changed(self):
         self.slide_search.set_snapshot(self.library.snapshot,self.library.loading and not self.library.has_collection)
@@ -368,7 +320,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
         if self.library.loading and not self.library.has_collection:
             return
         if not self.library.snapshot.search_ready:
-            self.copy_notice.notify('Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
+            self.copy_notice.notify('Select a run folder, then click Load Collection.')
             return
         # Resolve identity in the current index, not a stale popup's mapping.
         record = self.library.snapshot.resolve('',record.identity)
@@ -403,6 +355,12 @@ class Window(PaintedTitleBar,W.QMainWindow):
                     if slide.distance is not None:
                         self.finish_library_search(query_revision)
                     return
+        # A Compare tab whose left side is still empty: the slide opens there, in Compare.
+        if (current is not None and current.comparing() and not current.pane_has_image(0)
+                and not current.busy and not current.importing):
+            if current.open_library_in_pane(0,record,
+                                            finished=lambda:self.finish_library_search(query_revision)):
+                return
         target = current if current is not None and current.can_import_in_place() else self.add()
         self.tabs.setCurrentWidget(target)
         target.start_library_load(record,defaults,key,query_revision)
@@ -499,8 +457,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         controls.setSizePolicy(W.QSizePolicy.Preferred,W.QSizePolicy.Minimum)
         controls.layout().setSizeConstraint(W.QLayout.SetMinimumSize)
         controls.layout().setSpacing(8)
-        for button in (controls.list_button,controls.mask_button,controls.mapping_button,
-                       controls.reload_button,controls.missing_button):
+        for button in (controls.run_button,controls.reload_button,
+                       controls.missing_button,controls.clear_button):
             button.setMinimumHeight(36)
         card_layout.addWidget(controls)
         card_layout.addSpacing(20)
@@ -543,6 +501,11 @@ class Window(PaintedTitleBar,W.QMainWindow):
         else:
             text = 'Start a new tab, open a saved view, or set up a collection to search your slides.'
         self.empty_hint.setText(text)
+        # Room for two lines whichever text shows, so the card keeps its size when the
+        # collection loads (the loaded text is one line, the other two).
+        self.empty_hint.ensurePolished()
+        self.empty_hint.setAlignment(C.Qt.AlignLeft|C.Qt.AlignTop)
+        self.empty_hint.setMinimumHeight(2*self.empty_hint.fontMetrics().lineSpacing()+2)
 
     def update_empty_state(self,*args):
         self.tab_stack.setCurrentIndex(0 if self.tabs.count() else 1)
@@ -661,7 +624,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         yet, choosing it (or its shortcut) says why in a short popup instead."""
         if not hasattr(self,'export_view_action'):
             return
-        for action in (self.save_action,self.export_action,self.export_view_action,self.export_menu.menuAction()):
+        for action in (self.save_action,self.save_full_action,self.copy_view_action,self.export_action,self.export_view_action,
+                       self.export_menu.menuAction()):
             action.setEnabled(True)
             action.setToolTip('')
 
@@ -706,6 +670,21 @@ class Window(PaintedTitleBar,W.QMainWindow):
         tab = self.tabs.currentWidget()
         if tab is not None:
             tab.save()
+
+    def save_full_resolution(self):
+        tab = self.tabs.currentWidget()
+        if tab is not None:
+            tab.save(full=True)
+
+    def copy_view(self):
+        """Copy View: the picture Save would write, on the clipboard; its notice shows in
+        the window it was asked from (the second window shares these shortcuts)."""
+        tab = self.tabs.currentWidget()
+        if tab is None:
+            return
+        active = W.QApplication.activeWindow()
+        notice = getattr(active,'copy_notice',None) if active is not None and active is not self else None
+        tab.copy_view(notice)
 
     def export(self):
         # Only WSIs with a heatmap have settings worth exporting.

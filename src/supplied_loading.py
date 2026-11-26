@@ -10,6 +10,15 @@ from engine import reconstruct
 from wsi_data import read_base_image, read_image, validate_mapping_csv, validate_slide_names
 
 
+def qc_blur(raw_blur,mask):
+    """The grey area of a heatmap: the CSV's blurred and QC patches inside the tissue,
+    closed (15x15, twice) as the viewer always has."""
+    raw_blur = raw_blur.copy()
+    raw_blur[mask == 0] = False
+    return cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,
+                            np.ones((15,15),np.uint8),iterations=2)>0
+
+
 @dataclass
 class SuppliedStudy:
     base: object
@@ -71,10 +80,7 @@ def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,f
     report(.95)
     stage('Applying supplied tissue mask')
     # Preserve the viewer's existing QC operations, and the supplied mask pixels.
-    raw_blur = raw_blur.copy()
-    raw_blur[mask == 0] = False
-    blur = cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,
-                            np.ones((15,15),np.uint8),iterations=2)>0
+    blur = qc_blur(raw_blur,mask)
     report(.99)
     stage('Finalizing slide')
     for key,path in paths.items():

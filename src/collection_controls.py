@@ -1,19 +1,20 @@
 """Release Slide Collection controls; all configuration is session-only."""
+import ntpath
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from collection_controller import collection_name
 from library_controls import LibraryControls
 from icons import dot_pixmap, ring_icon, ring_pixmap
 from native_controls import DropdownArrow, SourceDropdown
-from native_dialogs import MissingMappingsDialog, show_closing_on_outside_click
+from native_dialogs import MissingMappingsDialog, ask, show_closing_on_outside_click
 from share_paths import shown_path, shown_paths
 from workspace_loading import GlidingBar
 
 
-def open_picker(parent,title,folder,chosen,closed,name_filter=''):
+def open_picker(parent,title,folder,chosen,closed,name_filter='',directory=''):
     """A folder (folder=True) or file picker that does not stop the app: it stays in
-    front of the window until closed. chosen(path) follows a choice; closed()
-    follows either way, after chosen."""
-    dialog = W.QFileDialog(parent,title)
+    front of the window until closed, starting in directory when given. chosen(path)
+    follows a choice; closed() follows either way, after chosen."""
+    dialog = W.QFileDialog(parent,title,directory)
     dialog.setAttribute(C.Qt.WA_DeleteOnClose)
     if folder:
         dialog.setFileMode(W.QFileDialog.Directory)
@@ -32,6 +33,143 @@ def open_picker(parent,title,folder,chosen,closed,name_filter=''):
     dialog.finished.connect(finished)
     dialog.open()
     return dialog
+
+
+def breakable(text):
+    """text with a break opportunity after each _ - . and \\ or /, so a long file or
+    folder name wraps inside a narrow label instead of forcing it wider."""
+    return ''.join(character+('\u200b' if character in '_-./\\' else '') for character in text)
+
+
+class RunDropZone(W.QPushButton):
+    """Select Run Folder as a drop zone, two buttons tall: a dashed rounded box with a +
+    and two lines (what to do, then how). Clicking chooses a folder; a folder dragged
+    from Explorer can be dropped on it (dropped(path)). The border turns teal while
+    the pointer, a dragged folder or keyboard focus (Tab only) is on it."""
+    dropped = C.Signal(str)
+    HEIGHT = 88
+    RADIUS = 8
+
+    def __init__(self,parent=None,height=None):
+        super().__init__(parent)
+        self.HEIGHT = height or type(self).HEIGHT   # shorter in a Compare side's card
+        # Its own style rule: the general button rule (min-height, padding) would
+        # otherwise squeeze it to a plain button's height.
+        self.setObjectName('runDropZone')
+        # Its width is the sidebar's: a long run name is shortened, never widening it.
+        self.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Fixed)
+        self.setAcceptDrops(True)
+        self.setAttribute(C.Qt.WA_Hover)
+        self.setFixedHeight(self.HEIGHT)
+        self.title,self.hint = 'Select Run Folder','Click, or drop a folder here'
+        self.warning = False   # the second line is a warning (amber)
+        self.drag_over = False
+
+    def set_height(self,height):
+        """Below 70 px the + and the two lines sit in one row (see paintEvent)."""
+        if height != self.HEIGHT:
+            self.HEIGHT = height
+            self.setFixedHeight(height)
+            self.updateGeometry()
+            self.update()
+
+    def sizeHint(self):
+        return C.QSize(super().sizeHint().width(),self.HEIGHT)
+
+    def minimumSizeHint(self):
+        return C.QSize(0,self.HEIGHT)
+
+    def set_lines(self,title,hint,warning=False):
+        if (title,hint,warning) != (self.title,self.hint,self.warning):
+            self.title,self.hint,self.warning = title,hint,warning
+            self.update()
+
+    @staticmethod
+    def folder_of(event):
+        """The one local folder being dragged, or None."""
+        data = event.mimeData()
+        urls = data.urls() if data is not None and data.hasUrls() else []
+        paths = [url.toLocalFile() for url in urls if url.isLocalFile()]
+        return paths[0] if len(paths) == 1 and C.QFileInfo(paths[0]).isDir() else None
+
+    def dragEnterEvent(self,event):
+        if self.isEnabled() and self.folder_of(event):
+            self.drag_over = True
+            self.update()
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self,event):
+        if self.drag_over:
+            event.acceptProposedAction()
+
+    def dragLeaveEvent(self,event):
+        self.drag_over = False
+        self.update()
+
+    def dropEvent(self,event):
+        folder = self.folder_of(event)
+        self.drag_over = False
+        self.update()
+        if folder:
+            event.acceptProposedAction()
+            self.dropped.emit(folder)
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        enabled = self.isEnabled()
+        active = enabled and (self.drag_over or self.underMouse()
+                              or (self.hasFocus() and bool(self.property('keyboardFocus'))))
+        teal,grey,ink,soft = G.QColor('#0f7e87'),G.QColor('#94a3b8'),G.QColor('#1d2939'),G.QColor('#64748b')
+        if not enabled:
+            ink = soft = grey = G.QColor('#cbd5e1')
+        pen = G.QPen(teal if active else grey,1.2,C.Qt.DashLine)
+        pen.setDashPattern([4,3])
+        painter.setPen(pen)
+        # A soft grey box, a little darker under the pointer, teal-tinted while a folder is dragged over it.
+        painter.setBrush(G.QColor('#e6f3f4' if self.drag_over else '#e9eef4' if active
+                                  else '#f1f5f9' if enabled else '#f8fafc'))
+        painter.drawRoundedRect(C.QRectF(self.rect()).adjusted(.6,.6,-.6,-.6),self.RADIUS,self.RADIUS)
+        # The +, then the two lines, stacked and centred (room is kept for the mark on the right).
+        title_font = G.QFont(self.font())
+        title_font.setWeight(G.QFont.DemiBold)
+        hint_font = G.QFont(self.font())
+        hint_font.setPointSizeF(max(7.,self.font().pointSizeF()-1))
+        title_metrics,hint_metrics = G.QFontMetrics(title_font),G.QFontMetrics(hint_font)
+        circle,mark = 24.,34
+        room = max(10,self.width()-2*mark)
+        title = title_metrics.elidedText(self.title,C.Qt.ElideMiddle,room)
+        hint = hint_metrics.elidedText(self.hint,C.Qt.ElideRight,room)
+        lines = title_metrics.height()+1+hint_metrics.height()
+        row = self.height() < 70   # a short box: the + beside the lines, not above them
+        if row:
+            text_width = max(title_metrics.horizontalAdvance(title),hint_metrics.horizontalAdvance(hint))
+            left = (self.width()-(circle+12+text_width))/2
+            centre = C.QPointF(left+circle/2,self.height()/2)
+        else:
+            top = (self.height()-(circle+6+lines))/2
+            centre = C.QPointF(self.width()/2,top+circle/2)
+        painter.setPen(G.QPen(teal if active else soft,1.4))
+        painter.setBrush(G.QColor('#ffffff') if enabled else C.Qt.NoBrush)
+        painter.drawEllipse(centre,circle/2,circle/2)
+        painter.drawLine(centre+C.QPointF(-5.5,0),centre+C.QPointF(5.5,0))
+        painter.drawLine(centre+C.QPointF(0,-5.5),centre+C.QPointF(0,5.5))
+        if row:
+            x,y = left+circle+12,(self.height()-lines)/2
+            width,align = self.width()-x,C.Qt.AlignLeft|C.Qt.AlignTop
+        else:
+            x,y = 0,top+circle+6
+            width,align = self.width(),C.Qt.AlignHCenter|C.Qt.AlignTop
+        painter.setFont(title_font)
+        painter.setPen(ink)
+        painter.drawText(C.QRectF(x,y,width,title_metrics.height()),align,title)
+        y += title_metrics.height()+1
+        painter.setFont(hint_font)
+        painter.setPen(G.QColor('#a16207') if self.warning and enabled else soft)
+        painter.drawText(C.QRectF(x,y,width,hint_metrics.height()),align,hint)
+        painter.end()
 
 
 class SourceButton(W.QPushButton):
@@ -104,8 +242,11 @@ class HintButton(W.QPushButton):
 
 
 class CollectionLoadingOverlay(W.QWidget):
-    """One continuous background and loading card over the three input buttons."""
-    def __init__(self,parent):
+    """One continuous background and loading card over the run folder box.
+
+    compact: no title line (the status line under the box says it) and tighter
+    spacing, so the card fits inside the box and the sidebar does not move."""
+    def __init__(self,parent,compact=False):
         super().__init__(parent)
         self.setAttribute(C.Qt.WA_TranslucentBackground)
         self.setFocusPolicy(C.Qt.NoFocus)
@@ -114,8 +255,8 @@ class CollectionLoadingOverlay(W.QWidget):
         self.card = W.QFrame(self)
         self.card.setObjectName('collectionLoadingCard')
         layout = W.QVBoxLayout(self.card)
-        layout.setContentsMargins(14,10,14,10)
-        layout.setSpacing(5)
+        layout.setContentsMargins(*((12,7,12,7) if compact else (14,10,14,10)))
+        layout.setSpacing(3 if compact else 5)
         self.title = title = W.QLabel('Loading slide collection')
         title.setObjectName('collectionLoadingTitle')
         self.bar = GlidingBar()   # the same bar as the workspace loading card
@@ -136,10 +277,13 @@ class CollectionLoadingOverlay(W.QWidget):
         for label in (title,self.stage,self.detail,self.percent):
             label.ensurePolished()
             label.setMinimumHeight(label.fontMetrics().height()+2)
-        layout.addWidget(title)
-        layout.addSpacing(4)
+        if compact:
+            title.hide()   # kept for its text (set by the controls); the status line names it
+        else:
+            layout.addWidget(title)
+            layout.addSpacing(4)
         layout.addWidget(self.bar)
-        layout.addSpacing(4)
+        layout.addSpacing(2 if compact else 4)
         layout.addWidget(self.stage)
         layout.addLayout(count_row)
         self.bar.valueChanged.connect(self.show_percent)
@@ -170,8 +314,11 @@ class CollectionLoadingOverlay(W.QWidget):
         self.card.setFixedWidth(width)
         self.card.layout().activate()
         height = self.card.layout().sizeHint().height()
-        # Keep text rows and bar spacing intact even with scaled Windows fonts.
-        self.parentWidget().setMinimumHeight(height+10)
+        # Keep text rows and bar spacing intact even with scaled Windows fonts: the group
+        # grows only when the card would not fit in it (while loading; idle it keeps its
+        # own height), so the sidebar does not move.
+        if self.active and height+10 > self.parentWidget().height():
+            self.parentWidget().setMinimumHeight(height+10)
         self.card.setFixedHeight(height)
         self.card.move((self.width()-width)//2,(self.height()-height)//2)
 
@@ -226,6 +373,8 @@ class CollectionLoadingOverlay(W.QWidget):
     def _finished(self):
         if not self.active:
             self.hide()
+            # The card stretched its group to fit; the group goes back to its own height.
+            self.parentWidget().setMinimumHeight(0)
 
 
 class CollectionControls(W.QWidget):
@@ -239,45 +388,23 @@ class CollectionControls(W.QWidget):
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(6)
-        self.list_button = SourceButton('Select Slide Sources')
-        self.list_button.setObjectName('sourceButton')
-        self.source_menu = SourceDropdown(self.list_button,self)
-        self.destroyed.connect(self.source_menu.deleteLater)
-        self.images_action = self.source_menu.addAction('PNG / Base Images Folder…')
-        self.wsi_action = self.source_menu.addAction('WSI Path List (.txt)…')
-        self.images_action.triggered.connect(lambda:self.select_source('images'))
-        self.wsi_action.triggered.connect(lambda:self.select_source('wsi'))
-        self.source_menu.addSeparator()
-        self.clear_images_action = self.source_menu.addAction('Remove PNG Folder')
-        self.clear_wsi_action = self.source_menu.addAction('Remove WSI List')
-        self.clear_images_action.triggered.connect(lambda:library.remove('image_folder'))
-        self.clear_wsi_action.triggered.connect(lambda:library.remove('list_file'))
-        self.source_menu.picker_actions = (self.images_action,self.wsi_action)
-        self.list_button.clicked.connect(self.toggle_source_menu)
-        self.source_menu.aboutToShow.connect(self.size_source_menu)
-        self.source_menu.aboutToHide.connect(self.list_button.clearFocus)
-        self.list_button.arrow.follow(self.source_menu)
-        self.mask_button = W.QPushButton('Select Mask Folder')
-        self.mapping_button = W.QPushButton('Select Mapping Folder')
-        self.list_indicator = self.input_indicator(self.list_button)
-        # Reserve the rightmost space for QPushButton's native menu arrow.
-        self.list_button.layout().setContentsMargins(0,0,30,0)
-        self.mask_indicator = self.input_indicator(self.mask_button)
-        self.mapping_indicator = self.input_indicator(self.mapping_button)
-        for button in (self.mask_button,self.mapping_button):
-            button.layout().setContentsMargins(0,0,30,0)
-        self.indicators = {self.list_button:self.list_indicator,self.mask_button:self.mask_indicator,
-                           self.mapping_button:self.mapping_indicator}
-        for button in self.indicators:
-            button.installEventFilter(self)   # keeps the pending dot on the text's middle
+        # One run folder: its slide list, mapping folder and heatmaps (see run_folder).
+        self.run_button = RunDropZone()
+        self.run_button.dropped.connect(self.use_run)
+        self.run_indicator = self.input_indicator(self.run_button)
+        # The mark (✓, teal dot, !) sits in the box's top-right corner, clear of its text.
+        self.run_button.layout().setContentsMargins(0,10,10,0)
+        self.run_button.layout().setAlignment(self.run_indicator,C.Qt.AlignTop|C.Qt.AlignRight)
+        self.indicators = {self.run_button:self.run_indicator}
+        self.run_button.installEventFilter(self)   # keeps the pending dot on the text's middle
         self.input_group = W.QWidget()
         input_layout = W.QVBoxLayout(self.input_group)
         input_layout.setContentsMargins(0,0,0,0)
         input_layout.setSpacing(6)
-        for button in (self.list_button,self.mask_button,self.mapping_button):
-            input_layout.addWidget(button)
+        for widget in (self.run_button,):
+            input_layout.addWidget(widget)
         layout.addWidget(self.input_group)
-        self.loading_overlay = CollectionLoadingOverlay(self.input_group)
+        self.loading_overlay = CollectionLoadingOverlay(self.input_group,compact=True)
         self.status = W.QLabel('Collection setup incomplete')
         self.status.setObjectName('libraryStatus')
         self.status.setMinimumWidth(0)
@@ -296,8 +423,13 @@ class CollectionControls(W.QWidget):
         row.addWidget(self.reload_button,1)
         row.addWidget(self.missing_button)
         layout.addLayout(row)
-        self.mask_button.clicked.connect(lambda:self.select_folder('mask_folder',self.mask_button))
-        self.mapping_button.clicked.connect(lambda:self.select_folder('mapping_folder',self.mapping_button))
+        # On a row of its own, so the Load / Reload / Cancel row never gets narrower.
+        self.clear_button = W.QPushButton('Clear Collection')
+        self.clear_button.setToolTip('Forget the run folder in this window. Open tabs keep their images.')
+        self.clear_button.clicked.connect(self.clear_collection)
+        self.clear_button.setEnabled(False)   # always shown, like Load Collection
+        layout.addWidget(self.clear_button)
+        self.run_button.clicked.connect(self.select_run)
         # Only the tab whose Reload was clicked reports the result and updates its view.
         self.reload_requested = False
         # Set by the tab: why its view is older than the collection (or ''), and
@@ -312,39 +444,28 @@ class CollectionControls(W.QWidget):
         library.fraction_changed.connect(self.loading_overlay.set_fraction)
         self.refresh()
 
-    def size_source_menu(self):
-        # Six outer pixels leave room around the rounded panel.
-        # Its visible panel matches the source button's width.
-        self.source_menu.setFixedWidth(self.list_button.width()+12)
+    def use_run(self,folder):
+        """A run folder chosen or dropped: its inputs are used once Load / Reload Collection runs."""
+        if self.library.loading:
+            return
+        if not self.library.choose_run(folder):
+            self.notify(self.library.run_error)
+        self.refresh()
 
-    def toggle_source_menu(self):
-        if self.source_menu.isVisible() and not self.source_menu.closing:
-            self.source_menu.close_smoothly()
-        else:
-            self.source_menu.popup()
-
-    def select_source(self,kind):
-        self.source_menu.set_selected_action(self.images_action if kind == 'images' else self.wsi_action)
-        self.source_menu.picking = True
+    def select_run(self):
+        """Select Run Folder (a click on the drop zone)."""
         def chosen(value):
-            self.library.configure(**{'image_folder' if kind == 'images' else 'list_file':value})
+            self.use_run(value)
         def closed():
-            self.source_menu.picking = False
-            self.source_menu.close_smoothly()
-            self.list_button.clearFocus()
+            self.run_button.clearFocus()
             self.refresh()
             self.selection_finished.emit()
-        if kind == 'images':
-            open_picker(self,'Select Base Images Folder',True,chosen,closed)
-        else:
-            open_picker(self,'Select WSI Path List (.txt)',False,chosen,closed,'Text files (*.txt)')
+        open_picker(self,'Select Run Folder',True,chosen,closed)
 
-    def select_folder(self,key,button):
-        def closed():
-            button.clearFocus()
-            self.selection_finished.emit()
-        open_picker(self,'Select Mask Folder' if key == 'mask_folder' else 'Select Mapping Folder',True,
-                    lambda value:self.library.configure(**{key:value}),closed)
+    def notify(self,text):
+        notice = getattr(self.window(),'copy_notice',None)
+        if notice is not None and text:
+            notice.notify(text,4500)
 
     def reload_collection(self):
         # One button: Load / Reload Collection, and Cancel Loading while a load runs.
@@ -353,7 +474,6 @@ class CollectionControls(W.QWidget):
         if self.library.loading:
             self.library.cancel()
             return
-        self.source_menu.close_smoothly()
         self.library.reload()
 
     def report_reload(self):
@@ -418,50 +538,50 @@ class CollectionControls(W.QWidget):
 
     def refresh(self):
         lib,s = self.library,self.library.snapshot
-        self.clear_images_action.setEnabled(bool(lib.image_folder))
-        self.clear_wsi_action.setEnabled(bool(lib.list_file))
-        def sources(image_folder,list_file):
-            return '\n'.join(text for text in
-                (('PNG folder: '+image_folder) if image_folder else '',
-                 ('WSI list: '+list_file) if list_file else '') if text)
-        applied = lib.applied
+        run = lib.run
         pending = lib.pending_inputs()
-        values = ((self.list_button,self.list_indicator,sources(lib.image_folder,lib.list_file),
-                   sources(applied['image_folder'],applied['list_file']),
-                   bool({'image_folder','list_file'} & set(pending)),s.ready,s.list_error,()),
-                  (self.mask_button,self.mask_indicator,lib.mask_folder,applied['mask_folder'],
-                   'mask_folder' in pending,s.masks_ready,s.mask_error,
-                   tuple(x for x in s.slides if not x.mask_paths or len(x.mask_paths)>1) if s.ready else ()),
-                  (self.mapping_button,self.mapping_indicator,lib.mapping_folder,applied['mapping_folder'],
-                   'mapping_folder' in pending,s.mappings_ready,s.mapping_error,
-                   tuple(x for x in s.slides if not x.csv_paths or len(x.csv_paths)>1) if s.ready else ()))
-        for button,indicator,path,loaded_path,changed,ready,error,issues in values:
-            error_key = ('image_folder','list_file') if button is self.list_button else (
-                ('mask_folder',) if button is self.mask_button else ('mapping_folder',))
-            load_error = '\n'.join(lib.load_errors[key] for key in error_key if key in lib.load_errors)
-            if load_error:
-                kind = 'warning'
-                button.setToolTip(load_error+'\nPrevious collection is still active. Correct the input and load again.')
-            elif changed:
-                # Teal dot: chosen but not loaded yet; the collection still uses what it loaded.
-                kind = 'pending'
-                if lib.has_collection:
-                    button.setToolTip('Changed, not applied yet.\nNew: '+(shown_paths(path).replace('\n','\nNew: ') or 'none')
-                                      +'\nLoaded: '+(shown_paths(loaded_path).replace('\n','\nLoaded: ') or 'none')
-                                      +'\nClick Reload Collection to use it.')
-                else:
-                    button.setToolTip('Selected, not loaded yet:\n'+shown_paths(path)
-                                      +'\nClick Load Collection to use it.')
-            else:
-                kind = ('warning' if path and (error or issues)
-                        else 'success' if path and ready else None)
-                explanation = error or lib.status()
-                if path and ready and issues:
-                    explanation = 'Folder loaded successfully. Some slides have missing or ambiguous matches.\n'+lib.status()
-                button.setToolTip((shown_paths(path)+'\n' if path else '')+explanation)
-            self.set_loaded(button,kind=='success')
-            indicator.setVisible(kind is not None)
-            self.draw_indicator(button,kind)
+        load_error = '\n'.join(lib.load_errors.values())
+        issues = tuple(x for x in s.slides if not x.open_ready) if s.ready else ()
+        folder = run.folder if run is not None else ''
+        if lib.run_error and run is None:
+            kind = 'warning'
+            tip = lib.run_error
+        elif load_error:
+            kind = 'warning'
+            tip = load_error+'\nThe previous collection is still in use.'
+        elif pending:
+            # Teal dot: chosen but not loaded yet; the collection still uses what it loaded.
+            kind = 'pending'
+            tip = 'Not loaded yet: click ' + ('Reload' if lib.has_collection else 'Load') + ' Collection'
+        elif folder and lib.has_collection:
+            error = s.list_error or s.mask_error or s.mapping_error
+            kind = 'warning' if error or issues else 'success'
+            tip = error or ('Loaded · some slides have issues (View Issues)' if issues else 'Loaded')
+        else:
+            kind = None
+            tip = 'Click, or drop the folder a run wrote its results to'
+        self.run_button.setAccessibleName('Select Run Folder' + (': '+run.name if run is not None else ''))
+        # The box's second line: the slide list in use, or a warning (a list not named
+        # like its folder, a folder that is not a run), in amber; the full
+        # text and paths on hover. It replaces a line under the box, which made the
+        # sidebar change height.
+        if lib.run_error:
+            hint,warning = lib.run_error,True
+        elif run is not None and run.note:
+            hint,warning = run.note,True
+        elif run is not None:
+            hint,warning = f'Slide list: {ntpath.basename(run.list_file)}',False
+        else:
+            hint,warning = 'Click, or drop a folder here',False
+        self.run_button.set_lines(run.name if run is not None else 'Select Run Folder',hint,warning)
+        # A short tooltip: the run and its list (or the warning), then its state.
+        heading = ([run.name,f'Slide list: {ntpath.basename(run.list_file)}'] if run is not None else [])
+        if warning and hint != tip:
+            heading.append(hint)
+        self.run_button.setToolTip('\n'.join(heading+[tip]))
+        self.set_loaded(self.run_button,kind == 'success')
+        self.run_indicator.setVisible(kind is not None)
+        self.draw_indicator(self.run_button,kind)
         if lib.loading:
             summary = 'Cancelling…' if lib.cancelling else 'Loading slide collection…'
         elif lib.load_errors:
@@ -486,10 +606,11 @@ class CollectionControls(W.QWidget):
             self.reload_button.setText('Reload Collection' if lib.has_collection else 'Load Collection')
             self.reload_button.setEnabled(lib.choices_complete)
         self.missing_button.setVisible(bool(s.missing or s.ambiguous))
-        for button in (self.list_button,self.mask_button,self.mapping_button):
-            button.setEnabled(not lib.loading)
+        self.clear_button.setEnabled(not lib.loading and bool(
+            lib.has_collection or lib.run is not None or lib.run_error
+            or lib.image_folder or lib.list_file or lib.mask_folder or lib.mapping_folder))
+        self.run_button.setEnabled(not lib.loading)
         if lib.loading:
-            self.source_menu.close_smoothly()
             self.loading_overlay.begin(lib.loading_stage,lib.loading_fraction,lib.loading_detail)
             self.loading_overlay.title.setText('Cancelling load' if lib.cancelling else 'Loading slide collection')
         else:
@@ -497,11 +618,31 @@ class CollectionControls(W.QWidget):
         self.refresh_reload()
         self.report_reload()
 
+    def clear_collection(self):
+        """Clear Collection: asks first when a collection is loaded."""
+        lib = self.library
+        self.clear_button.clearFocus()
+        if lib.loading:
+            return
+        if lib.has_collection:
+            choice = ask(self.window(),'warning','Clear Collection','Clear the Slide Collection?',
+                         'Its run folder is forgotten in this window. Open tabs keep their images.',
+                         ('Clear Collection','Cancel'))
+            if choice != 'Clear Collection':
+                return
+        loaded = lib.has_collection
+        if lib.clear():
+            notice = getattr(self.window(),'copy_notice',None)
+            if notice is not None:
+                notice.notify('Slide collection cleared' if loaded else 'Selection cleared successfully')
+
     def draw_indicator(self,button,kind):
         indicator = self.indicators[button]
         indicator.kind = kind
         if kind == 'pending':
-            indicator.setPixmap(dot_pixmap(16,self.text_middle(button,indicator),button.screen()))
+            # In the drop zone the dot is in its corner, not beside a line of text.
+            offset = 0. if isinstance(button,RunDropZone) else self.text_middle(button,indicator)
+            indicator.setPixmap(dot_pixmap(16,offset,button.screen()))
         elif kind:
             indicator.setPixmap(ring_pixmap(kind,16,screen=button.screen()))
 
@@ -641,5 +782,5 @@ class CollectionLabel(W.QWidget):
             if lib.disk_changes:
                 lines.append(lib.disk_text())
         else:
-            lines = ['Select the slide sources, Mask Folder and Mapping Folder, then click Load Collection.']
+            lines = ['Select a run folder, then click Load Collection.']
         self.setToolTip('\n'.join(lines))

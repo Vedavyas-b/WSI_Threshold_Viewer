@@ -1,4 +1,5 @@
-"""Binary mask asset verification for older shared views."""
+"""Reading tissue masks (supplied binary masks, or a run's heatmap), and binary mask
+asset verification for older shared views."""
 from concurrent.futures import CancelledError
 import hashlib
 import struct
@@ -6,6 +7,37 @@ import numpy as np
 from PIL import Image
 
 MAX_PIXELS = 120_000_000
+
+
+# A run's heatmap, used as its tissue mask: Heatmap_AiraDesk\<wsi>\heatmap\<wsi>\Anomaly.png.
+HEATMAP_MASK = 'anomaly.png'
+
+
+def heatmap_mask(path):
+    """Whether path is a run's heatmap image used as the tissue mask (see run_folder)."""
+    parts = [part.casefold() for part in str(path).replace('\\','/').split('/')]
+    return len(parts) >= 3 and parts[-1] == HEATMAP_MASK and parts[-3] == 'heatmap'
+
+
+def read_heatmap_mask(path):
+    """The tissue mask in a run's heatmap: every pixel that is not black (in any colour
+    channel) is tissue, 255; the rest 0. Grey blur and artefact areas are not black, so
+    they count as tissue too."""
+    with Image.open(path) as image:
+        if image.mode not in ('RGB','RGBA','P','L'):
+            raise ValueError('The run\'s heatmap must use RGB or RGBA storage.')
+        pixels = np.array(image.convert('RGB'))
+    mask = np.zeros(pixels.shape[:2],np.uint8)
+    for top in range(0,pixels.shape[0],256):
+        mask[top:top+256] = np.any(pixels[top:top+256] != 0,axis=2)
+    mask *= 255
+    return mask
+
+
+def read_tissue_mask(path):
+    """A tissue mask as 0/255 uint8: a run's heatmap by the not-black rule, any other
+    file as a supplied binary mask (read_binary_mask)."""
+    return read_heatmap_mask(path) if heatmap_mask(path) else read_binary_mask(path)
 
 
 def read_binary_mask(path):

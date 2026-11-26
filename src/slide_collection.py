@@ -1,6 +1,8 @@
 """Supplied-mask collection indexing. Image headers tell base images from masks;
 only RGB/RGBA files in the mask folder are decoded, to tell binary masks from
-colour images."""
+colour images. A run's Heatmap_AiraDesk folder can stand for the mask folder: each
+WSI's heatmap (Anomaly.png, see run_folder) is its tissue mask, found by its folder
+names without being opened."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 import hashlib
@@ -62,6 +64,54 @@ def scan_folder(folder,extensions,progress=None):
     return tuple(sorted(paths,key=lambda p:(p.casefold(),p))),state
 
 
+def heatmap_folder(path):
+    """Whether a mask folder is a run's Heatmap_AiraDesk folder (see run_folder)."""
+    return bool(path) and ntpath.basename(str(path).rstrip('\\/')).casefold() == 'heatmap_airadesk'
+
+
+def heatmap_wsi(path):
+    """The WSI id of a heatmap's <wsi>\\heatmap\\<wsi>\\Anomaly.png: its folder's name."""
+    return slide_id(ntpath.basename(ntpath.dirname(str(path))))
+
+
+def file_key(folder,path):
+    """How a folder's state names one of its files: the name, or for a Heatmap_AiraDesk
+    folder the path inside it (every heatmap is called Anomaly.png)."""
+    if heatmap_folder(folder):
+        return ntpath.relpath(str(path),str(folder)).replace('\\','/').casefold()
+    return ntpath.basename(str(path)).casefold()
+
+
+def scan_heatmaps(folder,progress=None):
+    """(sorted paths, {path inside: (size, modified)}) of each WSI's
+    <wsi>\\heatmap\\<wsi>\\Anomaly.png in a Heatmap_AiraDesk folder. A WSI folder without
+    one is left out. progress(found, None) follows as they are found."""
+    with os.scandir(folder) as entries:
+        folders = [(entry.path,entry.name) for entry in entries if entry.is_dir()]
+    if len(folders) > MAX_FILES:
+        raise ValueError('Folder exceeds the 100,000-file indexing limit.')
+    paths,state = [],{}
+    for path,name in folders:
+        mask = os.path.join(path,'heatmap',name,'Anomaly.png')
+        try:
+            info = os.stat(mask)
+        except OSError:
+            continue
+        paths.append(mask)
+        state[file_key(folder,mask)] = (info.st_size,info.st_mtime_ns)
+        if progress is not None:
+            progress(len(paths),None)
+    return tuple(sorted(paths,key=lambda p:(p.casefold(),p))),state
+
+
+def folder_listing(name,value,progress=None):
+    """An input folder's (paths, state), as scan_folder gives them; a Heatmap_AiraDesk
+    mask folder lists its heatmaps (scan_heatmaps)."""
+    if name == 'mask_folder' and heatmap_folder(value):
+        return scan_heatmaps(value,progress)
+    return scan_folder(value,WATCHED[name][1],progress)
+
+
 def folder_files(folder,extensions):
     return scan_folder(folder,extensions)[0]
 
@@ -101,7 +151,7 @@ def disk_changes(snapshot,*,strict=False):
                 if (strict or file_state(path) != before[:2]) and file_digest(path) != before[2]:
                     changes[key] = 'updated'
                 continue
-            now = scan_folder(path,WATCHED[key][1])[1]
+            now = folder_listing(key,path)[1]
         except (OSError,ValueError):
             if strict:
                 changes[key] = 'unavailable'
@@ -133,7 +183,7 @@ def list_input(name,value,found=None):
         lines = data.count(b'\n')+(1 if data and not data.endswith(b'\n') else 0)
         return Listing(state=(info.st_size,info.st_mtime_ns,hashlib.sha256(data).hexdigest()),lines=lines)
     listed = (lambda count,total:found(count) if total is None else None) if found else None
-    return Listing(*scan_folder(value,WATCHED[name][1],listed))
+    return Listing(*folder_listing(name,value,listed))
 
 
 def changed_since(name,before,now):
@@ -228,7 +278,7 @@ class CollectionSnapshot(LibrarySnapshot):
         """Which mask and CSV files the collection names for slide, and their size and
         time when it was indexed: a view opened from it is current while this matches."""
         def one(folder,path):
-            return path_identity(path),self.files.get(folder,{}).get(ntpath.basename(path).casefold())
+            return path_identity(path),self.files.get(folder,{}).get(file_key(getattr(self,folder,''),path))
         return slide.identity,one('mask_folder',slide.mask_path),one('mapping_folder',slide.csv_path)
 
     @property
@@ -311,9 +361,12 @@ def mask_candidate(path):
         return colours is not None and all(colour in allowed for _,colour in colours)
 
 
-def input_check(name):
-    """The per-file check an input's files get (None: its files are not opened).
-    Looked up when called, so tests can replace the check functions."""
+def input_check(name,value=''):
+    """The per-file check an input's files get (None: its files are not opened; a run's
+    heatmaps are known by their place). Looked up when called, so tests can replace
+    the check functions."""
+    if name == 'mask_folder' and heatmap_folder(value):
+        return None
     return {'image_folder':base_image,'mask_folder':mask_candidate}.get(name)
 
 
@@ -321,10 +374,10 @@ def check_key(check,path,state):
     return (check.__name__,path,state.get(ntpath.basename(path).casefold()))
 
 
-def files_to_open(name,listing,known):
+def files_to_open(name,listing,known,value=''):
     """How many of a listed input's files indexing will open: those whose check is
     not already known (see check_files)."""
-    check = input_check(name)
+    check = input_check(name,value)
     if check is None:
         return 0
     known = known or {}
@@ -390,7 +443,7 @@ def index_input(name,value,progress=None,known=None,listing=None):
             progress(fraction,detail)
     def listed():
         if listing is None:
-            return scan_folder(value,WATCHED[name][1],(lambda count,total:report(
+            return folder_listing(name,value,(lambda count,total:report(
                 None,f'{count:,} files found') if total is None else None) if progress else None)
         return listing.paths,listing.state
     unreadable = ()
@@ -408,6 +461,11 @@ def index_input(name,value,progress=None,known=None,listing=None):
             found = read_slide_list(value,progress=(
                 lambda checked,total,slides:report(checked/total,
                     f'{slides:,} paths · {checked:,}/{total:,} lines')) if progress else None)
+        elif name == 'mask_folder' and heatmap_folder(value):
+            found,state = listed()
+            if not found:
+                raise ValueError('No WSI heatmaps (Anomaly.png) found.')
+            found = group_paths(found,heatmap_wsi)
         elif name == 'mask_folder':
             found,state = listed()
             total = len(found)

@@ -3,6 +3,7 @@ import csv
 import re
 from pathlib import Path
 
+import cv2
 import numpy as np
 from PIL import Image
 
@@ -25,12 +26,31 @@ def anomaly_score(distances,labels,lower,upper):
 
 
 ZOOM_SIDE_LIMIT = 6000   # the longest side of a saved zoomed region, in pixels
+# Save (Ctrl+S) and Copy View: the whole picture's longest side, about a large screen.
+# Save Full-Resolution PNG (Ctrl+Shift+S) has no such limit.
+VIEW_SIDE_LIMIT = 2560
 
 
 def zoom_factor(height,width,scale,limit=ZOOM_SIDE_LIMIT):
     """How much zoomed_region enlarges a height x width crop at scale: never below
     the image's own pixels, and its longest side within limit."""
     return max(1.,min(float(scale),limit/max(height,width)))
+
+
+def shrunk(base,layer,limit):
+    """base (RGB) and layer (RGBA heatmap, or None) made smaller together so the longest
+    side is at most limit; unchanged when already within it. The slide is averaged
+    (smooth); the heatmap keeps whole pixels, so its squares and the tissue edge stay
+    sharp. Returns (base, layer, factor)."""
+    height,width = base.shape[:2]
+    if max(height,width) <= limit:
+        return base,layer,1.
+    factor = limit/max(height,width)
+    size = (max(1,round(width*factor)),max(1,round(height*factor)))
+    small = cv2.resize(base,size,interpolation=cv2.INTER_AREA)
+    if layer is not None:
+        layer = cv2.resize(layer,size,interpolation=cv2.INTER_NEAREST)
+    return small,layer,factor
 
 
 def zoomed_region(image,region,scale,limit=ZOOM_SIDE_LIMIT,height=None):

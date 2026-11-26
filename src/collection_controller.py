@@ -1,12 +1,14 @@
 """Session-only collection choices and explicit, atomic background loading."""
 from concurrent.futures import CancelledError
 import ntpath
+import os
 import threading
 import time
 from PySide6 import QtCore as C, QtWidgets as W
 from file_tasks import Job
+from run_folder import resolve_run_folder
 from slide_collection import (WATCHED, CollectionSnapshot, changed_since, combine_collection, disk_changes,
-                              failed_input, file_digest, files_to_open, index_input, list_input)
+                              failed_input, file_digest, files_to_open, heatmap_folder, index_input, list_input)
 from slide_library import path_identity
 
 INPUTS = ('image_folder','list_file','mask_folder','mapping_folder')
@@ -20,6 +22,13 @@ LINE_WORK = .02
 MATCH_SHARE = .02
 CHECK_EVERY_MS = 5*60_000   # light on the shared drive; returning to the app also checks
 CHECK_AT_MOST_EVERY = 5   # seconds: switching windows back and forth checks once
+
+
+def stage_text(table,name,value):
+    """A loading step's text; a run's heatmaps (the masks) are named as such."""
+    if name == 'mask_folder' and heatmap_folder(value):
+        return 'Listing WSI heatmaps…' if table is LISTING else 'Reading WSI heatmaps…'
+    return table[name]
 
 
 def same_path(first,second):
@@ -62,7 +71,12 @@ class CollectionController(C.QObject):
         super().__init__(parent)
         self.source_mode = 'images'
         self.image_folder = self.list_file = self.mask_folder = self.mapping_folder = ''
+        # The run folder they were found in (run_folder.RunFolder), or None; and why the
+        # last chosen one could not be used ('' when it could).
+        self.run = None
+        self.run_error = ''
         self.applied = dict.fromkeys(INPUTS,'')   # inputs of the last successful load
+        self.applied_run = None   # the run folder of the last successful load
         self.snapshot = CollectionSnapshot()
         self.loading = False
         self.cancelling = False   # Cancel Loading was clicked; the job is stopping
@@ -119,6 +133,22 @@ class CollectionController(C.QObject):
         self.source_mode = 'both' if self.image_folder and self.list_file else 'wsi' if self.list_file else 'images'
         self.hints_changed.emit()
 
+    def choose_run(self,folder):
+        """Use the run in folder: its slide list (named like its folder), mapping folder
+        and heatmaps become the collection's inputs, loaded by Load / Reload Collection.
+        Returns whether it could be used; run_error says why not, and the inputs stay
+        as they were."""
+        try:
+            run = resolve_run_folder(folder)
+        except ValueError as exc:
+            self.run_error = str(exc)
+            self.hints_changed.emit()
+            return False
+        self.run,self.run_error = run,''
+        self.configure(image_folder='',list_file=run.list_file,mask_folder=run.heatmap_folder,
+                       mapping_folder=run.mapping_folder)
+        return True
+
     def pending_inputs(self):
         """The inputs changed since the collection was loaded, in display order."""
         return tuple(name for name in INPUTS if not same_path(getattr(self,name),self.applied[name]))
@@ -129,6 +159,26 @@ class CollectionController(C.QObject):
         self.source_mode = 'both' if self.image_folder and self.list_file else 'wsi' if self.list_file else 'images'
         self.load_errors.pop(name,None)
         self.hints_changed.emit()
+
+    def clear(self):
+        """Forget the chosen inputs and the loaded collection (Clear Collection). Open
+        tabs keep their images. Not while loading; returns whether it was cleared."""
+        if self.loading:
+            return False
+        self.image_folder = self.list_file = self.mask_folder = self.mapping_folder = ''
+        self.run,self.run_error,self.applied_run = None,'',None
+        self.source_mode = 'images'
+        self.applied = dict.fromkeys(INPUTS,'')
+        self.snapshot = CollectionSnapshot()
+        self.indexes = {}
+        self.load_errors = {}
+        self.errors_before = {}
+        self.disk_changes = {}
+        self.last_load_succeeded = self.last_load_changed = self.last_load_cancelled = False
+        self.revision += 1
+        self.changed.emit()
+        self.hints_changed.emit()
+        return True
 
     @property
     def has_collection(self):
@@ -223,10 +273,10 @@ class CollectionController(C.QObject):
             value = selected[name]
             if not value or not (reloading or name in names):
                 continue
-            tell(LISTING[name],now=True)
+            tell(stage_text(LISTING,name,value),now=True)
             try:
                 listings[name] = list_input(name,value,lambda count,name=name:tell(
-                    f'{LISTING[name]}\n{count:,} files found'))
+                    f'{stage_text(LISTING,name,value)}\n{count:,} files found'))
             except (OSError,ValueError,UnicodeError) as exc:
                 indexes[name] = failed_input(name,value,exc)
                 failed.add(name)
@@ -238,7 +288,7 @@ class CollectionController(C.QObject):
             progress(1.)
             return indexes,previous,()
         work = {name:(listings[name].lines*LINE_WORK if name == 'list_file' else
-                      files_to_open(name,listings[name],known)) for name in names if name in listings}
+                      files_to_open(name,listings[name],known,selected[name])) for name in names if name in listings}
         total = sum(work.values())
         done = 0.
         def share(amount):
@@ -246,7 +296,7 @@ class CollectionController(C.QObject):
         for name in INPUTS:
             if name not in names or name in failed:
                 continue
-            label = READING[name] if selected[name] else 'Removing unused slide source…'
+            label = stage_text(READING,name,selected[name]) if selected[name] else 'Removing unused slide source…'
             tell(label,now=True)
             def item_progress(fraction,detail,name=name,label=label):
                 tell(f'{label}\n{detail}',None if fraction is None or not total else
@@ -284,6 +334,7 @@ class CollectionController(C.QObject):
         else:
             self.snapshot = snapshot
             self.applied = selected
+            self.applied_run = self.run
             self.indexes = indexes
             self.disk_changes = {}
             self.revision += 1
@@ -394,16 +445,16 @@ class CollectionController(C.QObject):
             return prefix+'\n'+'\n'.join(self.load_errors.values())
         if not self.has_collection:
             return ('Ready to load: click Load Collection.' if self.choices_complete else
-                    'Select slide sources, a Mask Folder and a Mapping Folder, then click Load Collection.')
+                    'Select a run folder, then click Load Collection.')
         s = self.snapshot
         errors = [s.list_error,s.mask_error,s.mapping_error]
         error_text = '\n'.join(filter(None,(' · '.join(error for error in errors if error),
                                             self.unreadable_text())))
         pending = []
         if not s.ready:
-            pending.append('Slide Sources')
+            pending.append('Slide list')
         if not s.masks_ready:
-            pending.append('Mask Folder')
+            pending.append('Heatmap_AiraDesk folder' if heatmap_folder(self.mask_folder) else 'Mask Folder')
         if not s.mappings_ready:
             pending.append('Mapping Folder')
         if pending:
@@ -416,7 +467,7 @@ class CollectionController(C.QObject):
                               if s.ready else 'Mask folder loaded')
             if s.mappings_ready:
                 loaded.append('Mapping folder loaded')
-            prompt = 'Select '+', '.join(pending)+' to enable search.'
+            prompt = 'The run folder needs a working '+', '.join(pending)+' to enable search.'
             return (' · '.join(loaded)+'.\n' if loaded else '')+prompt+('\n'+error_text if error_text else '')
         ready = sum(slide.open_ready for slide in s.slides)
         text = f'{ready:,}/{len(s.slides):,} views ready to open.'

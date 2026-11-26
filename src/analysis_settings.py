@@ -67,16 +67,27 @@ def mapping_parameters(analysis):
             'Analysis magnification':analysis.magnification,'Mask magnification':MASK_MAGNIFICATION}
 
 
+def configs_in(folder):
+    """The run settings files in folder: config_knn.json first, then any other
+    config_knn*.json (config_knn_full_bank_kidney.json), by name."""
+    try:
+        found = sorted((path for path in folder.iterdir()
+                        if path.name.casefold().startswith('config_knn') and path.suffix.casefold() == '.json'
+                        and path.is_file()),key=lambda path:(path.name.casefold() != CONFIG_NAME,path.name.casefold()))
+    except OSError:
+        return []
+    return found
+
+
 def config_path(csv_path):
-    """The run's config_knn.json: beside the mapping CSV, or one folder up (beside the
-    mapping folder, where the pipeline writes it). None when there is neither."""
+    """The run's settings file (config_knn.json, or another config_knn*.json): beside
+    the mapping CSV, or one folder up (beside the mapping folder, where the pipeline
+    writes it). None when there is neither."""
     folder = Path(csv_path).parent
-    for candidate in (folder/CONFIG_NAME,folder.parent/CONFIG_NAME):
-        try:
-            if candidate.is_file():
-                return candidate
-        except OSError:
-            continue
+    for place in (folder,folder.parent):
+        found = configs_in(place)
+        if found:
+            return found[0]
     return None
 
 
@@ -134,3 +145,34 @@ def settings_for(csv_path,fallback):
     if found is not None:
         return found,path,None
     return fallback,None,(f'{CONFIG_NAME} not used ({reason}): {path}' if reason else None)
+
+
+def read_thresholds(path):
+    """(lower, upper) from a run's settings file, only when it says custom_th: true
+    (threshold_in_percentile false: percentiles are not distances), else ValueError
+    with the reason."""
+    try:
+        with open(path,encoding='utf-8-sig') as handle:
+            data = json.load(handle)
+    except (OSError,UnicodeDecodeError,json.JSONDecodeError) as exc:
+        raise ValueError('it could not be read') from exc
+    if not isinstance(data,dict) or data.get('custom_th') is not True:
+        raise ValueError('custom_th is not true')
+    if data.get('threshold_in_percentile') is True:
+        raise ValueError('its thresholds are percentiles')
+    lower,upper = data.get('th_lower'),data.get('th_upper')
+    if not number(lower) or not number(upper) or lower < 0 or upper < lower:
+        raise ValueError('th_lower and th_upper are not two thresholds, lower first')
+    return float(lower),float(upper)
+
+
+def thresholds_for(csv_path):
+    """What the run of a mapping CSV gives as thresholds: ((lower, upper), config path,
+    None), or (None, config path or None, reason)."""
+    path = config_path(csv_path)
+    if path is None:
+        return None,None,f'no {CONFIG_NAME}'
+    try:
+        return read_thresholds(path),str(path),None
+    except ValueError as exc:
+        return None,str(path),str(exc)

@@ -144,7 +144,8 @@ class LibrarySnapshot:
     def ambiguous(self):
         return tuple(slide for slide in self.slides if len(slide.csv_paths) > 1)
 
-    def suggestions(self, query, limit=6):
+    def suggestions(self, query, limit=None):
+        """The slides matching query, best first: all of them, or the best limit."""
         needle = query.strip().casefold()
         if not needle:
             return ()
@@ -156,10 +157,16 @@ class LibrarySnapshot:
                     position = filename.find(needle)
                 if position >= 0:
                     yield ((needle not in (name,filename), position != 0, position, name, slide.identity), slide)
+        if limit is None:
+            return tuple(slide for _, slide in sorted(ranked(), key=lambda item:item[0]))
         return tuple(slide for _, slide in heapq.nsmallest(limit, ranked(), key=lambda item:item[0]))
 
+    def listing(self):
+        """Every slide, by name: what an empty search shows."""
+        return tuple(sorted(self.slides, key=lambda slide:(slide.search_name, slide.identity)))
+
     def resolve(self, query, selected=None):
-        """Never infer uniqueness from the six rows visible in the popup."""
+        """Never infer uniqueness from the rows visible in the popup."""
         if selected is not None:
             return next((s for s in self.slides if s.identity == selected), None)
         needle = query.strip().casefold()
