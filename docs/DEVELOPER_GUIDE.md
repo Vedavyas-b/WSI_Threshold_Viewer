@@ -199,10 +199,12 @@ maps with it; `Slide.analysis_source` is that file, `FROM_VIEW` for a view's, or
 when set by hand. With a config, `WsiTab.show_analysis` greys out the other
 magnifications and turns Stride off. Without one, a slide uses the window's values
 (`Window.run_settings`): a change in any tab goes through `Window.set_run_settings`
-to every tab's `apply_run_settings`, which rebuilds the slides concerned. Until those
-builds finish, `WsiTab.run_settings_trial` keeps the values from before; a failed
-build (`WsiTab.error`) sends the whole window back to them (`undo_run_settings`,
-`Window.revert_run_settings`), and a tab whose build succeeded meanwhile follows. Collection loads read the config in their worker
+to every tab's `apply_run_settings`, which rebuilds the slides concerned. Each tab
+keeps the changed slides' values and distance maps from before in
+`WsiTab.run_settings_trial` until the next change. A failed build (`WsiTab.error`)
+sends the whole window back (`Window.revert_run_settings`), and every tab puts those
+maps back (`restore_run_settings`), so only the heatmaps are drawn again; a slide
+without a map then, or whose inputs changed since, is built again instead. Collection loads read the config in their worker
 and pass the values to `load_supplied_study`; manual loads read it with the CSV check;
 `start_build` passes `parameters(slide.analysis)` to `engine.reconstruct`. View files
 and the settings CSV record each image's values, and a view with other fixed values
