@@ -679,7 +679,8 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
 
     def changeEvent(self,event):
         super().changeEvent(event)
-        follow_minimize(self,self.main,event)
+        # Style changes arrive while __init__ runs, before self.main is set.
+        follow_minimize(self,getattr(self,'main',None),event)
 
     def not_comparing_page(self):
         """For a tab without Dual: the image area with the notice card of the image
