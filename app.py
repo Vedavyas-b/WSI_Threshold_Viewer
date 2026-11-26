@@ -20,7 +20,7 @@ from app_logging import NOTE, setup_logging
 from file_tasks import Job
 from collection_controller import CollectionController as LibraryController
 from collection_controls import CollectionControls, CollectionLabel
-from companion_window import CompanionWindow, second_screen
+from companion_window import CompanionWindow, follow_minimize, second_screen
 from slide_picker import PaneSlideCard
 from library_search import SearchBox
 from slide_library import path_identity
@@ -452,6 +452,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
 
     def changeEvent(self,event):
         super().changeEvent(event)
+        follow_minimize(self,getattr(self,'companion',None),event)   # None while being built
         if event.type() == C.QEvent.ActivationChange and self.isActiveWindow():
             # Files opened from Explorer go to the window used last.
             if self in WINDOWS:

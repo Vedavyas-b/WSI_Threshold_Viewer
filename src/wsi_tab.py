@@ -1085,8 +1085,13 @@ class WsiTab(W.QWidget):
         shown = self.window.second_monitor_available() or self.window.second_window_button_shown()
         button.setVisible(shown)
         blocker = C.QSignalBlocker(button)
+        changed = button.isChecked() != self.right_detached
         button.setChecked(self.right_detached)
         del blocker
+        if changed:
+            # Blocked, toggled does not fade its colors: without this the teal of Dual
+            # stayed after the second window was closed, until the pointer passed over.
+            button.fade_colors()
         button.setEnabled(self.comparing() and shown)
         if not self.comparing():
             button.setChecked(False)

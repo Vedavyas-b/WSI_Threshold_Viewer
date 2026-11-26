@@ -679,11 +679,7 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
 
     def changeEvent(self,event):
         super().changeEvent(event)
-        if (event.type() == C.QEvent.WindowStateChange
-                and self.isMinimized()
-                and not event.oldState() & C.Qt.WindowMinimized
-                and not self.main.isMinimized()):
-            self.main.showMinimized()
+        follow_minimize(self,self.main,event)
 
     def not_comparing_page(self):
         """For a tab without Dual: the image area with the notice card of the image
@@ -822,6 +818,20 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
     def closeEvent(self,event):
         event.accept()
         self.closed.emit()
+
+
+def follow_minimize(window,other,event):
+    """The main and second windows are one app on two monitors: when window is
+    minimized, other is too, and when window comes back, other comes back as it was
+    (maximized again if it was). Nothing happens while other is closed."""
+    if event.type() != C.QEvent.WindowStateChange or other is None or not other.isVisible():
+        return
+    was = bool(event.oldState() & C.Qt.WindowMinimized)
+    if window.isMinimized() and not was and not other.isMinimized():
+        other.showMinimized()
+    elif was and not window.isMinimized() and other.isMinimized():
+        # Minimizing keeps the maximized state alongside, so this restores it.
+        other.setWindowState(other.windowState() & ~C.Qt.WindowMinimized)
 
 
 def notice_for(tab):

@@ -593,6 +593,9 @@ work as before, and clicking either image selects it.
 - Closing the second window, or disconnecting the second monitor (or setting it to
   mirror the first), turns Dual off for every tab: each right image comes back
   beside its left one. Click a badge to open the window again.
+- The two windows minimize and come back together: minimizing either one minimizes
+  the other, and restoring either one restores the other as it was (maximized again
+  if it was maximized).
 - While open, the second window follows the current tab: the right image of a Dual
   tab. For a tab without Dual it stays open: the last Dual tab's image fades under a
   card naming the kind of tab selected in the main window (**Compare Tab Selected**:
