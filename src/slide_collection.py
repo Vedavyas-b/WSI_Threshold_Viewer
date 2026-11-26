@@ -1,14 +1,15 @@
 """Supplied-mask collection indexing. Image headers tell base images from masks;
 only RGB/RGBA files in the mask folder are decoded, to tell binary masks from
-colour images. A run's Heatmap_AiraDesk folder can stand for the mask folder: each
-WSI's heatmap (Anomaly.png, see run_folder) is its tissue mask, found by its folder
-names without being opened."""
+colour images. A run's heatmap folder (Heatmap_AiraDesk, or AiraDesk_ann) can stand
+for the mask folder: each WSI's heatmap (Anomaly.png or heatmap_0.png, see run_folder)
+is its tissue mask, found by its folder names without being opened."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 import hashlib
 import ntpath
 import os
 from PIL import Image
+from mask_pixels import HEATMAP_IMAGE, HEATMAP_MASK, heatmap_wsi_name
 from slide_library import LibrarySlide, LibrarySnapshot, path_identity, read_slide_list
 
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
@@ -64,39 +65,56 @@ def scan_folder(folder,extensions,progress=None):
     return tuple(sorted(paths,key=lambda p:(p.casefold(),p))),state
 
 
+# A run's heatmap folder, by name (any letter case), the first one found beside its
+# slide list: Heatmap_AiraDesk, or AiraDesk_ann in older runs. Folders named with a
+# threshold-analysis suffix (Airadesk_470_718) are never used.
+HEATMAP_FOLDERS = ('Heatmap_AiraDesk','AiraDesk_ann')
+
+
 def heatmap_folder(path):
-    """Whether a mask folder is a run's Heatmap_AiraDesk folder (see run_folder)."""
-    return bool(path) and ntpath.basename(str(path).rstrip('\\/')).casefold() == 'heatmap_airadesk'
+    """Whether a mask folder is a run's heatmap folder (see run_folder)."""
+    name = ntpath.basename(str(path).rstrip('\\/')).casefold()
+    return bool(path) and name in {folder.casefold() for folder in HEATMAP_FOLDERS}
 
 
 def heatmap_wsi(path):
-    """The WSI id of a heatmap's <wsi>\\heatmap\\<wsi>\\Anomaly.png: its folder's name."""
-    return slide_id(ntpath.basename(ntpath.dirname(str(path))))
+    """The WSI id of a run's heatmap: its WSI folder's name (mask_pixels.heatmap_wsi_name)."""
+    return slide_id(heatmap_wsi_name(path))
 
 
 def file_key(folder,path):
-    """How a folder's state names one of its files: the name, or for a Heatmap_AiraDesk
-    folder the path inside it (every heatmap is called Anomaly.png)."""
+    """How a folder's state names one of its files: the name, or for a heatmap folder
+    the path inside it (every WSI's heatmap is named alike)."""
     if heatmap_folder(folder):
         return ntpath.relpath(str(path),str(folder)).replace('\\','/').casefold()
     return ntpath.basename(str(path)).casefold()
 
 
+def wsi_heatmap(path,name):
+    """(path, stat) of the heatmap in a WSI's folder of a heatmap folder:
+    heatmap\\<wsi>\\Anomaly.png, else heatmap\\heatmap_0.png; None without one."""
+    for mask in (os.path.join(path,'heatmap',name,HEATMAP_MASK),os.path.join(path,'heatmap',HEATMAP_IMAGE)):
+        try:
+            return mask,os.stat(mask)
+        except OSError:
+            continue
+    return None
+
+
 def scan_heatmaps(folder,progress=None):
-    """(sorted paths, {path inside: (size, modified)}) of each WSI's
-    <wsi>\\heatmap\\<wsi>\\Anomaly.png in a Heatmap_AiraDesk folder. A WSI folder without
-    one is left out. progress(found, None) follows as they are found."""
+    """(sorted paths, {path inside: (size, modified)}) of each WSI's heatmap in a
+    heatmap folder (wsi_heatmap). A WSI folder without one is left out.
+    progress(found, None) follows as they are found."""
     with os.scandir(folder) as entries:
         folders = [(entry.path,entry.name) for entry in entries if entry.is_dir()]
     if len(folders) > MAX_FILES:
         raise ValueError('Folder exceeds the 100,000-file indexing limit.')
     paths,state = [],{}
     for path,name in folders:
-        mask = os.path.join(path,'heatmap',name,'Anomaly.png')
-        try:
-            info = os.stat(mask)
-        except OSError:
+        found = wsi_heatmap(path,name)
+        if found is None:
             continue
+        mask,info = found
         paths.append(mask)
         state[file_key(folder,mask)] = (info.st_size,info.st_mtime_ns)
         if progress is not None:
@@ -105,8 +123,8 @@ def scan_heatmaps(folder,progress=None):
 
 
 def folder_listing(name,value,progress=None):
-    """An input folder's (paths, state), as scan_folder gives them; a Heatmap_AiraDesk
-    mask folder lists its heatmaps (scan_heatmaps)."""
+    """An input folder's (paths, state), as scan_folder gives them; a run's heatmap
+    folder as the mask folder lists its heatmaps (scan_heatmaps)."""
     if name == 'mask_folder' and heatmap_folder(value):
         return scan_heatmaps(value,progress)
     return scan_folder(value,WATCHED[name][1],progress)
@@ -464,7 +482,7 @@ def index_input(name,value,progress=None,known=None,listing=None):
         elif name == 'mask_folder' and heatmap_folder(value):
             found,state = listed()
             if not found:
-                raise ValueError('No WSI heatmaps (Anomaly.png) found.')
+                raise ValueError('No WSI heatmaps (Anomaly.png or heatmap_0.png) found.')
             found = group_paths(found,heatmap_wsi)
         elif name == 'mask_folder':
             found,state = listed()

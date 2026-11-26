@@ -459,7 +459,8 @@ class CollectionController(C.QObject):
         if not s.ready:
             pending.append('Slide list')
         if not s.masks_ready:
-            pending.append('Heatmap_AiraDesk folder' if heatmap_folder(self.mask_folder) else 'Mask Folder')
+            heatmaps = ntpath.basename(self.mask_folder.rstrip('\\/'))   # Heatmap_AiraDesk, AiraDesk_ann
+            pending.append(heatmaps+' folder' if heatmap_folder(self.mask_folder) else 'Mask Folder')
         if not s.mappings_ready:
             pending.append('Mapping Folder')
         if pending:

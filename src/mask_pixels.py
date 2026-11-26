@@ -9,14 +9,27 @@ from PIL import Image
 MAX_PIXELS = 120_000_000
 
 
-# A run's heatmap, used as its tissue mask: Heatmap_AiraDesk\<wsi>\heatmap\<wsi>\Anomaly.png.
-HEATMAP_MASK = 'anomaly.png'
+# A run's heatmap, used as its tissue mask, inside its WSI's folder of the heatmap
+# folder (see run_folder): heatmap\<wsi>\Anomaly.png, or in older runs heatmap\heatmap_0.png.
+HEATMAP_MASK = 'Anomaly.png'
+HEATMAP_IMAGE = 'heatmap_0.png'
+
+
+def heatmap_wsi_name(path):
+    """The WSI folder name of a run's heatmap (<wsi>\\heatmap\\<wsi>\\Anomaly.png or
+    <wsi>\\heatmap\\heatmap_0.png), or '' when path is not one."""
+    parts = str(path).replace('\\','/').split('/')
+    folded = [part.casefold() for part in parts]
+    if len(parts) >= 3 and folded[-1] == HEATMAP_MASK.casefold() and folded[-3] == 'heatmap':
+        return parts[-2]
+    if len(parts) >= 3 and folded[-1] == HEATMAP_IMAGE and folded[-2] == 'heatmap':
+        return parts[-3]
+    return ''
 
 
 def heatmap_mask(path):
-    """Whether path is a run's heatmap image used as the tissue mask (see run_folder)."""
-    parts = [part.casefold() for part in str(path).replace('\\','/').split('/')]
-    return len(parts) >= 3 and parts[-1] == HEATMAP_MASK and parts[-3] == 'heatmap'
+    """Whether path is a run's heatmap image used as the tissue mask."""
+    return bool(heatmap_wsi_name(path))
 
 
 def read_heatmap_mask(path):

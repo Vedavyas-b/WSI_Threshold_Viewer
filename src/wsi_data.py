@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image
 from analysis_settings import DEFAULT, MASK_MAGNIFICATION, mapping_parameters
 from engine import mapping_labels
-from mask_pixels import heatmap_mask, read_tissue_mask
+from mask_pixels import heatmap_mask, heatmap_wsi_name, read_tissue_mask
 
 # The settings of a run without config_knn.json; each slide keeps its own (Slide.analysis).
 MAPPING_PARAMETERS = mapping_parameters(DEFAULT)
@@ -112,11 +112,9 @@ def slide_name(path):
 
 def input_name(path):
     """An input's file name as the WSI name check reads it: a run's heatmap mask
-    (Heatmap_AiraDesk\\<wsi>\\heatmap\\<wsi>\\Anomaly.png, every one called Anomaly.png)
-    is named by its WSI folder."""
-    if heatmap_mask(path):
-        return Path(str(path).replace('\\','/')).parent.name
-    return Path(path).name
+    (<wsi>\\heatmap\\<wsi>\\Anomaly.png or <wsi>\\heatmap\\heatmap_0.png, every WSI's named
+    alike) is named by its WSI folder."""
+    return heatmap_wsi_name(path) or Path(path).name
 
 
 def input_slide_id(path,kind):
@@ -142,6 +140,6 @@ def validate_slide_names(paths):
 def validate_mapping_csv(path):
     with open(path,newline='',encoding='utf-8-sig') as handle:
         reader = csv.DictReader(handle)
-        mapping_labels(reader.fieldnames)   # Labels, or laplacian_label from the RNS pipeline
+        mapping_labels(reader.fieldnames)   # Imgs and distance; labels when the CSV has them
         if next(reader,None) is None:
             raise ValueError('CSV contains no patches.')

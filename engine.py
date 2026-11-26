@@ -21,7 +21,7 @@ def grid_position(image_name):
     return y, x
 
 
-MAPPING_COLUMNS_ERROR = 'CSV requires Imgs, distance and Labels (or laplacian_label) columns.'
+MAPPING_COLUMNS_ERROR = 'CSV requires Imgs and distance columns.'
 # How a laplacian_label of 1 is read: as a blurred patch, like Labels 3, 4 and 5.
 BLUR_LABEL = 3.
 
@@ -43,21 +43,26 @@ def mapping_labels(fieldnames):
     0 a clean patch, 3, 4 and 5 blur or QC. CSVs from the rare-normal-suppression
     pipeline have laplacian_label instead (0 clean, 1 blurred); it is read as
     label 0 or BLUR_LABEL, so both formats load, score and grey blur alike. A
-    CSV with both uses Labels. Other columns (ood, distance_raw, ...) are ignored.
+    CSV with both uses Labels. A CSV with neither (older runs: Imgs, ood, distance)
+    has no blur or QC: column and read are None and every patch is clean (0).
+    Other columns (ood, distance_raw, ...) are ignored.
     """
     names = set(fieldnames or [])
-    if not {'Imgs', 'distance'} <= names or not names & {'Labels', 'laplacian_label'}:
+    if not {'Imgs', 'distance'} <= names:
         raise ValueError(MAPPING_COLUMNS_ERROR)
     if 'Labels' in names:
         column = 'new_Labels' if 'new_Labels' in names else 'Labels'
         return column, float, f'numbers in distance and {column}'
-    return 'laplacian_label', laplacian_label, 'a number in distance and a 0 or 1 in laplacian_label'
+    if 'laplacian_label' in names:
+        return 'laplacian_label', laplacian_label, 'a number in distance and a 0 or 1 in laplacian_label'
+    return None, None, 'a number in distance'
 
 
 def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5, progress=None):
     """Average overlapping patch distances into a map the size of shape.
 
-    Patch labels come from Labels, new_Labels or laplacian_label (see mapping_labels).
+    Patch labels come from Labels, new_Labels or laplacian_label, or are all 0 for a
+    CSV without them (see mapping_labels).
     progress, if given, is called with the fraction done (0 to 1), based on
     how much of the CSV has been read.
     """
@@ -91,7 +96,8 @@ def reconstruct(path, shape, patch=224, stride=112, mag=40., mask_mag=2.5, progr
         for line, row in enumerate(reader, 2):
             try:
                 y, x = grid_position(row['Imgs'])
-                d, label = float(row['distance']), read_label(row[label_column])
+                d = float(row['distance'])
+                label = read_label(row[label_column]) if label_column else 0.
                 if not math.isfinite(d) or not math.isfinite(label) or min(x,y) < 0:
                     raise ValueError('non-finite value or negative coordinate')
             except Exception as exc:

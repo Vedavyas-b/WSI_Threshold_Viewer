@@ -8,7 +8,9 @@ A run is laid out as the pipeline writes it:
       <list>\\mapping\\<wsi>.csv               the mapping CSVs
       <list>\\Heatmap_AiraDesk\\<wsi>\\heatmap\\<wsi>\\Anomaly.png
                                              each WSI's heatmap: every pixel that is not
-                                             black is tissue (its tissue mask)
+                                             black is tissue (its tissue mask). Older runs:
+                                             AiraDesk_ann, and heatmap\\heatmap_0.png
+                                             (slide_collection.HEATMAP_FOLDERS)
       <list>\\config_knn*.json                 the run's settings (magnification, stride,
                                              thresholds), see analysis_settings
       <list>\\ssim_blur\\<organ>\\Blur_Mask\\<wsi>.png
@@ -16,14 +18,24 @@ A run is laid out as the pipeline writes it:
                                              grey where blurred (those patches are not in
                                              the mapping CSV)
 
-Only the chosen folder and its own subfolders are looked at, never deeper.
+Only the chosen folder and its own subfolders are looked at, never deeper; except
+that a slide list naming none of the run's WSIs (left from another run) gives way to
+the list its config_knn.json names (test_wsi_list_txt), when that one names them.
+Folders with a threshold-analysis suffix (mapping_470_718) are never used.
 """
 from dataclasses import dataclass
+import json
 import ntpath
 import os
+from pathlib import Path
+import sys
+
+from analysis_settings import configs_in
+from share_paths import aliased, linux_path_on_windows
+from slide_collection import HEATMAP_FOLDERS
+from slide_library import slide_stem
 
 MAPPING_FOLDER = 'mapping'
-HEATMAP_FOLDER = 'Heatmap_AiraDesk'
 SSIM_FOLDER = 'ssim_blur'
 BLUR_MASK_FOLDER = 'Blur_Mask'
 
@@ -95,11 +107,73 @@ def resolve_run_folder(folder):
         raise ValueError('No slide list (.txt) named like its folder was found in the run folder.')
     note = '' if matches_folder(chosen) else f'{ntpath.basename(chosen)} is not named like its folder.'
     place = ntpath.dirname(chosen)
-    mapping,heatmap = child(place,MAPPING_FOLDER),child(place,HEATMAP_FOLDER)
-    missing = [name for name,path in ((MAPPING_FOLDER,mapping),(HEATMAP_FOLDER,heatmap)) if not path]
+    mapping = child(place,MAPPING_FOLDER)
+    heatmap = next(filter(None,(child(place,name) for name in HEATMAP_FOLDERS)),'')
+    missing = [name for name,path in ((MAPPING_FOLDER,mapping),(' or '.join(HEATMAP_FOLDERS),heatmap)) if not path]
     if missing:
         raise ValueError(f'No {" or ".join(missing)} folder beside {ntpath.basename(chosen)}.')
+    if not matches_folder(chosen):
+        chosen,note = run_slide_list(chosen,note,place,mapping)
     return RunFolder(folder,chosen,mapping,heatmap,note,ssim_blur_folder(place))
+
+
+def listed_names(path):
+    """The WSI names (any letter case) in a slide list, read loosely; empty when it
+    cannot be read."""
+    try:
+        with open(path,encoding='utf-8-sig',errors='replace') as handle:
+            lines = [line.strip().strip('"\'').strip() for line in handle]
+    except OSError:
+        return set()
+    return {slide_stem(line).casefold() for line in lines if line and not line.startswith('#')}
+
+
+def mapping_names(folder):
+    """The WSI names (any letter case) of a mapping folder's CSVs."""
+    try:
+        with os.scandir(folder) as entries:
+            return {ntpath.splitext(entry.name)[0].casefold() for entry in entries
+                    if ntpath.splitext(entry.name)[1].casefold() == '.csv'}
+    except OSError:
+        return set()
+
+
+def local_path(path):
+    """A path from a config file as this computer reaches it: a Linux path on a network
+    share as its Windows drive (share_paths), '' when there is none."""
+    path = aliased(path)
+    if sys.platform.startswith('win') and path.startswith('/') and not path.startswith('//'):
+        return linux_path_on_windows(path) or ''
+    return path
+
+
+def config_slide_list(place):
+    """The slide list a run's config_knn*.json names (test_wsi_list_txt), or ''."""
+    for config in configs_in(Path(place)):
+        try:
+            with open(config,encoding='utf-8-sig') as handle:
+                named = json.load(handle).get('test_wsi_list_txt')
+        except (OSError,ValueError,AttributeError):
+            continue
+        path = local_path(named) if isinstance(named,str) and named.strip() else ''
+        if path and os.path.isfile(path):
+            return path
+    return ''
+
+
+def run_slide_list(chosen,note,place,mapping):
+    """(slide list, note) for a run whose slide list is not named like its folder: that
+    list while it names any of the run's WSIs (mapping CSVs), else the one its config
+    names. Raises ValueError when neither does."""
+    wanted = mapping_names(mapping)
+    if not wanted or listed_names(chosen) & wanted:
+        return chosen,note
+    named = config_slide_list(place)
+    if named and listed_names(named) & wanted:
+        return named,(f'{ntpath.basename(chosen)} lists none of the run\'s WSIs; the slide list '
+                      f'from config_knn.json is used: {named}')
+    raise ValueError(f'{ntpath.basename(chosen)} lists none of the run\'s {len(wanted):,} WSIs '
+                     f'(mapping CSVs), and config_knn.json names no slide list that does.')
 
 
 def ssim_blur_folder(place):

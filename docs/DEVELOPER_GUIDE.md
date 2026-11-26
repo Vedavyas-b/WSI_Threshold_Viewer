@@ -67,7 +67,7 @@ write `wsi_viewer-dev.log` and also print the log lines in the launcher window.
 | [wsi_data.py](../src/wsi_data.py) | Image reading, WSI name matching, CSV checks (no Qt) |
 | [wsi_source.py](../src/wsi_source.py) | OpenSlide analysis-level selection and source identity for SVS/NDPI (no Qt) |
 | [wsi_tiles.py](../src/wsi_tiles.py) | Background detail-tile reads, shared slide handles and the bounded tile cache |
-| [run_folder.py](../src/run_folder.py) | Finding a run folder's slide list, mapping folder and Heatmap_AiraDesk folder (no Qt) |
+| [run_folder.py](../src/run_folder.py) | Finding a run folder's slide list, mapping folder and heatmap folder (no Qt) |
 | [analysis_settings.py](../src/analysis_settings.py) | Magnification and stride of a mapping run, read from its `config_knn*.json` (no Qt) |
 | [slide_library.py](../src/slide_library.py) | WSI path-list parsing, CSV filename index and search ranking (no Qt) |
 | [library_controller.py](../src/library_controller.py) | Window-wide library state and background indexing |
@@ -245,7 +245,9 @@ or `BLUR_LABEL` (3), so these files follow the rules above: blurred patches are
 zero contributions, grey, and left out of the anomaly percentage and score. Any
 other value refuses the row. Their `distance` column is used as it is (it equals
 `distance_remapped`); `ood`, `distance_raw`, `distance_remapped` and
-`rare_normal_vote` are ignored. A CSV with both columns uses `Labels`.
+`rare_normal_vote` are ignored. A CSV with both columns uses `Labels`. A CSV with
+neither (older runs: `Imgs, ood, distance`) gets no label column from
+`mapping_labels` (None) and every patch is read as label 0: no blur or QC.
 
 For threshold-analysis CSVs containing `new_Labels`, the viewer uses those
 updated labels for blur, QC and the anomaly percentage. It averages all raw
@@ -295,13 +297,21 @@ entry is preferred over the plain key, so one file can serve both systems.
 The collection has one input in the UI, a **run folder**. `run_folder.resolve_run_folder`
 looks in the chosen folder and its own subfolders (never deeper) for the slide list
 named like its folder (`<list>\\<list>.txt`; else the only `.txt`, with a `note`), and
-beside it `mapping\\` and `Heatmap_AiraDesk\\`. `CollectionController.choose_run` turns that into the existing
-inputs (`list_file`, `mask_folder` = the Heatmap_AiraDesk folder, `mapping_folder`;
+beside it `mapping\\` and the first of `slide_collection.HEATMAP_FOLDERS`
+(`Heatmap_AiraDesk`, `AiraDesk_ann`). Only these names are used, so a run's
+threshold-analysis folders (`mapping_470_718`, `Airadesk_470_718`) are never read;
+another heatmap folder name is one more entry in `HEATMAP_FOLDERS`. A list not named
+like its folder that names none of the mapping CSVs' WSIs gives way to the config's
+`test_wsi_list_txt` when that one does (`run_slide_list`; a Linux path is read through
+`share_paths`), else the folder is refused. `CollectionController.choose_run` turns that into the existing
+inputs (`list_file`, `mask_folder` = the heatmap folder, `mapping_folder`;
 `image_folder` stays empty), so indexing, reload, cancelling and disk checks below
 work unchanged; `run_error` says why a folder could not be used, `clear()` forgets it.
 
-A Heatmap_AiraDesk folder standing for the mask folder (`slide_collection.heatmap_folder`)
-is listed by `scan_heatmaps`: each `<wsi>\heatmap\<wsi>\Anomaly.png`, keyed in the
+A heatmap folder standing for the mask folder (`slide_collection.heatmap_folder`, by
+name) is listed by `scan_heatmaps`: each WSI folder's `heatmap\<wsi>\Anomaly.png`, else
+`heatmap\heatmap_0.png` (`wsi_heatmap`; `mask_pixels.heatmap_wsi_name` recognises
+both and names their WSI), keyed in the
 folder's state by its path inside the folder (`file_key`, as every file has the same
 name) and grouped by its WSI folder (`heatmap_wsi`). Its files are never opened while
 indexing (`input_check` gives no check). When a slide opens, `mask_pixels.read_tissue_mask`

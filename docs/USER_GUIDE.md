@@ -98,9 +98,17 @@ in it, in the folder itself or one of its subfolders:
   <list>\config_knn*.json                            the run's settings
 ```
 
+Older runs are read too: their heatmaps are in `AiraDesk_ann` instead of
+`Heatmap_AiraDesk`, some as `<wsi>\heatmap\heatmap_0.png`. Only the run's own
+`mapping` and heatmap folders are used. Threshold-analysis results kept in the same
+run, such as `mapping_470_718` or `Airadesk_470_718`, are never read.
+
 - **Slide list.** The `.txt` named like the folder it is in (`1a_1b_six_wsis\1a_1b_six_wsis.txt`).
   The box's second line names the list in use. Without a list named like its folder,
-  a run's only `.txt` is used, with a note in amber. A list holds one
+  a run's only `.txt` is used, with a note in amber. If that list names none of
+  the run's WSIs (it was left from another run), the list that the run's
+  `config_knn.json` names (`test_wsi_list_txt`) is used instead, when it names
+  them; the note says so. A list holds one
   SVS/NDPI path per line; quotes, comments and relative paths are supported.
   On Windows, a list written on Linux also works: a path such as
   `/mnt/cl006/Kidney/slide.svs` is read from the drive mapped to the `cl006`
@@ -110,7 +118,8 @@ in it, in the folder itself or one of its subfolders:
   Slides on **cl002** are read from **cl006**, where they are kept now: a path on
   cl002 (`/mnt/cl002/...`, `\\server\cl002\...` or a drive mapped to it) opens the
   same path on cl006. This applies to WSI lists and shared views.
-- **Tissue masks.** Each WSI's mask is made from its heatmap, `Anomaly.png`: every
+- **Tissue masks.** Each WSI's mask is made from its heatmap (`Anomaly.png`, or
+  `heatmap_0.png` in older runs): every
   pixel that is not black is tissue, including grey blur areas. Its size must match
   the WSI's 2.5x level, as any mask's must.
 - **Mapping CSVs.** From `mapping`, one per WSI, named like it.
@@ -126,11 +135,12 @@ in it, in the folder itself or one of its subfolders:
   and [Thresholds from the run](#thresholds-from-the-run)).
 
 The WSI name check reads a heatmap mask's name from its WSI folder, since every one
-is called `Anomaly.png`: `…\Heatmap_AiraDesk\<wsi>\heatmap\<wsi>\Anomaly.png` belongs
-to `<wsi>`. A message about names that do not match shows that name in brackets.
+is named alike: `…\Heatmap_AiraDesk\<wsi>\heatmap\<wsi>\Anomaly.png` and
+`…\AiraDesk_ann\<wsi>\heatmap\heatmap_0.png` belong to `<wsi>`. A message about names
+that do not match shows that name in brackets.
 
-A folder that is not a run (no slide list, or no `mapping` or `Heatmap_AiraDesk`
-folder beside it) is not used: a notice and the box's second line, in amber, say what
+A folder that is not a run (no slide list, or no `mapping` or heatmap folder beside
+it) is not used: a notice and the box's second line, in amber, say what
 is missing. Hover over the box for the full text and the paths. The section never
 changes size: **Clear Collection** is always there, greyed out until a run folder is
 chosen. **Manual Inputs**, under Current Slide Inputs, still load a base
@@ -285,11 +295,12 @@ The analysis uses fixed values (see [Fixed values](#fixed-values)). A CSV alone
 cannot establish its coordinate scale, and matching dimensions do not prove slide
 identity: check the displayed filenames.
 
-A mapping CSV needs **Imgs**, **distance** and patch labels: either a **Labels**
+A mapping CSV needs **Imgs** and **distance**. Patch labels come from a **Labels**
 column, or the **laplacian_label** column written by the rare-normal-suppression
 pipeline (0 for a clean patch, 1 for a blurred one). Blurred patches are shown
-grey and left out of **Anomaly %** and the score, whichever column marks them.
-Other columns, such as `ood` or `rare_normal_vote`, are ignored.
+grey and left out of **Anomaly %** and the score, whichever column marks them. A CSV
+with neither (older runs: `Imgs, ood, distance`) loads with every patch clean: no
+grey patches. Other columns, such as `ood` or `rare_normal_vote`, are ignored.
 
 ## Magnification and stride
 
