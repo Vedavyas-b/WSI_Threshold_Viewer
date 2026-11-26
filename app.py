@@ -159,6 +159,7 @@ class Window(PaintedTitleBar,W.QMainWindow):
         # usable config_knn.json (session only); chosen: set in a tab since it opened.
         self.run_settings = DEFAULT_ANALYSIS
         self.run_settings_chosen = False
+        self.run_settings_notice = None   # the popup of the window where they were last changed
         self.tabs.currentChanged.connect(self.companion_follow_tab)
         application = G.QGuiApplication.instance()
         application.screenAdded.connect(self.screens_changed)
@@ -303,15 +304,18 @@ class Window(PaintedTitleBar,W.QMainWindow):
             if not tab.imported and not tab.importing:
                 tab.apply_global_title(title)
 
-    def set_run_settings(self,analysis,edited=None):
+    def set_run_settings(self,analysis,edited=None,notice=None):
         """Use analysis for every slide without a usable config_knn.json, in every tab
         (edited: a slide from a shared view whose fields were changed, which follows
-        too). Refused, saying why, while a tab is loading or building."""
+        too). Refused, saying why, while a tab is loading or building. notice: the
+        popup of the window where it was changed (this one or the second window),
+        where its messages show."""
+        self.run_settings_notice = notice or self.copy_notice
         tabs = [self.tabs.widget(index) for index in range(self.tabs.count())]
         if any(tab.busy or tab.importing for tab in tabs):
             for tab in tabs:
                 tab.show_analysis()
-            self.copy_notice.hint('Wait until loading finishes, then change it.')
+            self.run_settings_notice.hint('Wait until loading finishes, then change it.')
             return
         previous = self.run_settings,self.run_settings_chosen
         self.run_settings,self.run_settings_chosen = analysis,True
@@ -321,18 +325,21 @@ class Window(PaintedTitleBar,W.QMainWindow):
 
     def revert_run_settings(self,tried,previous):
         """A heatmap could not be built with tried: every tab goes back to previous
-        ((analysis, chosen) from before it), once, however many builds failed."""
+        ((analysis, chosen) from before it) and to its distance maps from before, once,
+        however many builds failed."""
         if self.run_settings != tried:
             return
         self.run_settings,self.run_settings_chosen = previous
         LOAD_LOG.log(NOTE,'Could not build with %s; back to %s',describe_analysis(tried),
                      describe_analysis(previous[0]))
+        # Each tab puts back its maps from before; a tab still building does so when done.
         for index in range(self.tabs.count()):
             tab = self.tabs.widget(index)
             if not tab.busy and not tab.importing:
-                tab.apply_run_settings(previous[0])
-        self.copy_notice.notify(f'Back to {describe_analysis(previous[0])}: the heatmap could not be built '
-                                f'with {describe_analysis(tried)}.',4000)
+                tab.restore_run_settings()
+        notice = self.run_settings_notice or self.copy_notice
+        notice.notify(f'Back to {describe_analysis(previous[0])}: the heatmap could not be built '
+                      f'with {describe_analysis(tried)}.',4000)
 
     def focus_slide_search(self):
         self.activateWindow()   # from the second-monitor window too: the search is here

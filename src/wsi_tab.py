@@ -1813,39 +1813,61 @@ class WsiTab(W.QWidget):
                           current.stride if stride is None else int(stride))
         if chosen == current:
             return
-        self.window.set_run_settings(chosen,edited=slide)
+        # Its messages show in the window holding the field (the second window in Dual).
+        holder = (self.magnification,self.magnification_b)[pane].window()
+        self.window.set_run_settings(chosen,edited=slide,
+                                     notice=getattr(holder,'copy_notice',None) or self.window.copy_notice)
 
-    def undo_run_settings(self,tried,previous,before):
-        """A build with the magnification and stride tried failed: a shared view's slide
-        gets its own back, and the window goes back to previous everywhere."""
-        views = [slide for slide,(analysis,source) in before.items() if source == FROM_VIEW]
-        for slide in views:
-            slide.analysis,slide.analysis_source = before[slide]
-            self.invalidate(slide)
-        self.window.revert_run_settings(tried,previous)
-        # This tab too, when another tab's failure had already sent the window back.
+    def restore_run_settings(self):
+        """The window went back to its magnification and stride from before a change
+        that failed: each slide changed here gets its own values and its distance map
+        from before back, so only the heatmap is drawn again. A slide without a map then,
+        or whose inputs changed since, is built again instead."""
+        trial,self.run_settings_trial = self.run_settings_trial,None
+        restored = False
+        for slide,(analysis,source,maps,revision) in (trial or {}).get('slides',{}).items():
+            if (slide not in self.slides or maps[0] is None or slide.input_revision != revision
+                    or slide.analysis != trial['tried']):
+                continue
+            slide.analysis,slide.analysis_source = analysis,source
+            (slide.distance,slide.blur,slide.distances,slide.labels,
+             slide.skipped,slide.nonoverlapping_patches) = maps
+            self.drop_overlays(slide)
+            restored = True
+        if restored:
+            self.revision += 1
+            LOAD_LOG.info('Distance maps from before %s restored in %s',describe_analysis(trial['tried']),
+                          self.wsi_name() or 'a tab')
+        # Anything still at the failed values goes back by building again.
         self.apply_run_settings(self.window.run_settings)
-        if views and not self.busy:
-            self.build()
+        if restored and not self.busy:
+            self.update_controls()
+            self.schedule()
 
     def apply_run_settings(self,analysis,edited=None,previous=None):
         """The window's magnification and stride changed: this tab's slides without a
         usable config_knn.json take them (a shared view's keep their own unless edited),
         and their distance maps are built again with the same thresholds. previous: the
-        window's (analysis, chosen) before a change made here, to go back to if a build
-        fails (see error); None when going back."""
+        window's (analysis, chosen) before a change made here; then each changed slide's
+        values and distance map from before are kept (run_settings_trial), so a failed
+        change can put them back (restore_run_settings). None when going back."""
         changed,before = [],{}
         for slide in self.slides:
-            if slide is None or slide in changed or self.analysis_locked(slide):
+            if slide is None or slide in before or self.analysis_locked(slide):
                 continue
             if slide.analysis_source == FROM_VIEW and slide is not edited:
                 continue
             if slide.analysis == analysis and slide.analysis_source is None:
                 continue
-            before[slide] = slide.analysis,slide.analysis_source
+            before[slide] = (slide.analysis,slide.analysis_source,
+                             (slide.distance,slide.blur,slide.distances,slide.labels,
+                              slide.skipped,slide.nonoverlapping_patches))
             slide.analysis,slide.analysis_source = analysis,None
             if slide.paths.get('csv'):
                 changed.append(slide)
+        if previous is not None:
+            # A new change: whatever an earlier one kept is no longer needed.
+            self.run_settings_trial = None
         if not changed:
             self.update_controls()
             return
@@ -1854,9 +1876,14 @@ class WsiTab(W.QWidget):
         self.note_change()
         for slide in changed:
             self.invalidate(slide)
+        if previous is not None:
+            # Kept until the next change: pending while its builds run here (a failure
+            # sends the window back, see error), and after, in case another tab's fails.
+            self.run_settings_trial = {'tried':analysis,'previous':previous,'pending':True,
+                                       'slides':{slide:(*before[slide],slide.input_revision) for slide in changed}}
         self.build()
-        # Kept until those builds finish (built) or one fails (error).
-        self.run_settings_trial = (analysis,previous,before) if previous is not None and self.busy else None
+        if self.run_settings_trial is not None and not self.busy:
+            self.run_settings_trial['pending'] = False
 
     # ----- threshold sliders
 
@@ -3123,7 +3150,8 @@ class WsiTab(W.QWidget):
     def error(self,message,details=None,log=LOG):
         """Log the error with its details, then show it to the user."""
         log.error(message + ('\n'+details.rstrip() if details else ''))
-        trial,self.run_settings_trial = self.run_settings_trial,None
+        # A magnification and stride change whose build failed here: the window goes back.
+        trial = self.run_settings_trial if self.run_settings_trial and self.run_settings_trial['pending'] else None
         loading_wsi = self.load_cancel is not None
         self.busy = False
         for view in (self.view,self.view_b):
@@ -3144,7 +3172,10 @@ class WsiTab(W.QWidget):
         dialog.exec()
         dialog.deleteLater()
         if trial is not None and not importing:
-            self.undo_run_settings(*trial)
+            self.window.revert_run_settings(trial['tried'],trial['previous'])
+            if self.run_settings_trial is trial:
+                # Another tab's failure had already sent the window back: follow it here.
+                self.restore_run_settings()
         if importing:
             # An incomplete shared view is removed; the other tabs are untouched.
             IMPORT_LOG.log(NOTE,'Removed the tab of the shared view that could not be opened')
@@ -3241,12 +3272,12 @@ class WsiTab(W.QWidget):
                        f'{slide.nonoverlapping_patches:,}',f'{slide.skipped:,}')
         self.busy = False
         self.update_controls()
-        if not self.build_queue and self.run_settings_trial is not None:
-            tried = self.run_settings_trial[0]
-            self.run_settings_trial = None
-            if self.window.run_settings != tried:
+        trial = self.run_settings_trial
+        if not self.build_queue and trial is not None and trial['pending']:
+            trial['pending'] = False
+            if self.window.run_settings != trial['tried']:
                 # Another tab's build failed meanwhile and the window went back: follow it.
-                self.apply_run_settings(self.window.run_settings)
+                self.restore_run_settings()
                 if self.busy:
                     return
         if self.build_queue:

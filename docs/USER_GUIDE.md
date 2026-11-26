@@ -280,7 +280,8 @@ off until the image has a mapping CSV, as the thresholds are until its distances
   saved values stay with that view until you change them there.
 - If a heatmap cannot be built with the new values (for example, the CSV
   coordinates then exceed the image), every tab goes back to the values from before
-  the change and builds again with them; a notice says so.
+  the change and to the heatmaps it had with them, without reading the CSVs again; a
+  notice says so.
 
 If the heatmap fills only part of the tissue, or the app says that CSV coordinates
 exceed the image, the magnification or stride does not match the mapping run.
