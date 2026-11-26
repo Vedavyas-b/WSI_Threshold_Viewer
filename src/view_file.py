@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from analysis_settings import DEFAULT, MASK_MAGNIFICATION, PATCH_SIZE, checked, describe, problem
 from heatmap_export import ANOMALY_CUTOFF, saved_name
-from share_paths import local_mappings, resolve, share_of
+from share_paths import local_mappings, resolve, share_of, shown_path
 from wsi_data import INPUT_NAMES
 
 FORMAT = 'wsi-anomaly-heatmap-view'
@@ -131,6 +131,22 @@ def locate_inputs(data,mappings=None,exists=os.path.isfile,windows=None,view_pat
                 changed.append(path)
         located.append(paths)
     return located,missing,changed
+
+
+def locate_ssim_blur(pane,mappings=None,exists=os.path.isfile,windows=None):
+    """(path, warning) for a view pane's SSIM blur mask: its path on this computer, or
+    None (without one, or not found); a warning when it was not found or has changed
+    since the view was exported, else None."""
+    entry = pane.get('ssim_blur')
+    if entry is None:
+        return None,None
+    mappings = local_mappings() if mappings is None else mappings
+    path = resolve(entry,mappings,exists,windows)
+    if path is None:
+        return None,f'SSIM blur mask not found, shown without it: {described(entry)}'
+    if file_changed(entry,path):
+        return path,f'Changed since it was shared: {shown_path(path)}'
+    return path,None
 
 
 def clean_name(name):
@@ -333,6 +349,9 @@ def export_view(path,state,user,app_version,writer=None):
                 exported['show_overlay'] = pane['show_overlay']
             if pane.get('title'):
                 exported['title'] = pane['title']   # from 1.5.1; older versions ignore it
+            if pane.get('ssim_blur'):
+                # The run's SSIM blur mask, read again on opening; older versions ignore it.
+                exported['ssim_blur'] = file_entry(pane['ssim_blur'])
             exported['files'] = files
             analysis = pane.get('analysis',DEFAULT)
             exported['analysis'] = {'magnification':analysis.magnification,'stride':analysis.stride}
@@ -353,7 +372,8 @@ def export_view(path,state,user,app_version,writer=None):
                 data[key] = state[key]
         check(data)
         (write_view if writer is None else writer)(path,data)
-        return [described(entry) for pane in panes for entry in pane['files'].values()
+        return [described(entry) for pane in panes
+                for entry in [*pane['files'].values(),*([pane['ssim_blur']] if 'ssim_blur' in pane else [])]
                 if not entry.get('share') and 'relative' not in entry]
     except BaseException:
         for target in created:
@@ -458,6 +478,12 @@ def check_pane(pane,side,fail):
                 fail('This view file has an invalid relative mask asset path.')
             if pane.get('mask_provenance') is None:
                 fail('Relative mask assets require saved-mask details.')
+    if 'ssim_blur' in pane:
+        entry = pane['ssim_blur']
+        if (not isinstance(entry,dict) or 'relative' in entry
+                or not ((isinstance(entry.get('share'),str) and isinstance(entry.get('path'),str) and entry['path'])
+                        or (isinstance(entry.get('as_saved'),str) and entry['as_saved']))):
+            fail(f'This view file has an invalid SSIM blur mask path for {where}.')
     if 'show_overlay' in pane and not isinstance(pane['show_overlay'],bool):
         fail(f'This view file has invalid overlay visibility for {where}.')
     if 'analysis' in pane:

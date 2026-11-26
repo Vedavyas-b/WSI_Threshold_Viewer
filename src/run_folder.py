@@ -25,6 +25,7 @@ that could be (RunFolder.settings_choices).
 Only the chosen folder and its own subfolders are looked at, never deeper; except
 that a slide list naming none of the run's WSIs (left from another run) gives way to
 the list its config_knn.json names (test_wsi_list_txt), when that one names them.
+A run with several organs' SSIM blur has each WSI's mask looked up in all of them.
 Folders with a threshold-analysis suffix (mapping_470_718) are never used.
 """
 from dataclasses import dataclass
@@ -63,9 +64,15 @@ class RunFolder:
     mapping_folder: str
     heatmap_folder: str
     note: str = ''
-    blur_folder: str = ''   # ssim_blur\\<organ>\\Blur_Mask, or '' without SSIM
+    blur_folder: str = ''   # ssim_blur\\<organ>\\Blur_Mask (the first organ's), or '' without SSIM
     settings_file: str = ''
     settings_choices: tuple = ()
+    blur_folders: tuple = ()   # every organ's Blur_Mask, by organ name
+
+    @property
+    def blur_masks(self):
+        """The Blur_Mask folders to look in for a WSI's SSIM blur mask."""
+        return self.blur_folders or ((self.blur_folder,) if self.blur_folder else ())
 
     @property
     def name(self):
@@ -158,7 +165,8 @@ def resolve_run_folder(folder):
         chosen,note = run_slide_list(chosen,note,place,mapping)
     settings = (configs_in(Path(mapping)) or configs_in(Path(place)) or [''])[0]
     choices = () if settings else tuple(path.name for path in settings_candidates((mapping,place)))
-    return RunFolder(folder,chosen,mapping,heatmap,note,ssim_blur_folder(place),str(settings),choices)
+    blur = ssim_blur_folders(place)
+    return RunFolder(folder,chosen,mapping,heatmap,note,(blur or ('',))[0],str(settings),choices,blur)
 
 
 def listed_names(path):
@@ -220,34 +228,40 @@ def run_slide_list(chosen,note,place,mapping):
                      f'(mapping CSVs), and config_knn.json names no slide list that does.')
 
 
-def ssim_blur_folder(place):
-    """The SSIM blur masks beside a run's slide list (ssim_blur\\<organ>\\Blur_Mask), or ''."""
+def ssim_blur_folders(place):
+    """Every organ's SSIM blur masks beside a run's slide list
+    (ssim_blur\\<organ>\\Blur_Mask), by organ name; empty without SSIM."""
     ssim = child(place,SSIM_FOLDER)
     if not ssim:
-        return ''
+        return ()
     try:
         with os.scandir(ssim) as entries:
             organs = sorted((entry.path for entry in entries if entry.is_dir()),key=lambda p:(p.casefold(),p))
     except OSError:
-        return ''
-    for organ in organs:
-        found = child(organ,BLUR_MASK_FOLDER)
-        if found:
-            return found
-    return ''
+        return ()
+    return tuple(found for found in (child(organ,BLUR_MASK_FOLDER) for organ in organs) if found)
+
+
+def ssim_blur_folder(place):
+    """The first organ's SSIM blur masks (ssim_blur\\<organ>\\Blur_Mask), or ''."""
+    return (ssim_blur_folders(place) or ('',))[0]
 
 
 def blur_mask_path(run,slide_path):
-    """A run's SSIM blur mask for the WSI at slide_path (Blur_Mask\\<wsi>.png), or None
-    when the run has none for it. Checks the disk: call it in a worker."""
-    folder = run.blur_folder if run is not None else ''
-    if not folder:
+    """A run's SSIM blur mask for the WSI at slide_path (<wsi>.png in any organ's
+    Blur_Mask, the first organ by name that has one), or None when the run has none
+    for it. Checks the disk: call it in a worker."""
+    folders = run.blur_masks if run is not None else ()
+    if not folders:
         return None
     name = ntpath.splitext(ntpath.basename(str(slide_path)))[0]
     if ntpath.splitext(name)[1].casefold() in ('.svs','.ndpi'):
         name = ntpath.splitext(name)[0]
-    path = os.path.join(folder,name+'.png')
-    return path if os.path.isfile(path) else None
+    for folder in folders:
+        path = os.path.join(folder,name+'.png')
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 @dataclass(frozen=True)

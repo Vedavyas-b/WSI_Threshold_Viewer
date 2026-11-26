@@ -159,8 +159,11 @@ Only names can be added: a heatmap is still `<wsi>\heatmap\<wsi>\Anomaly.png` or
   CSV, so without this they would show as tissue without a heatmap. When the run has
   them, each slide's SSIM blur is drawn grey on the heatmap like the CSV's blur, and
   Results adds **Blur %**: the share of the tissue shown grey. Anomaly % and the
-  score are as the run computed them, from the CSV's patches. A run without an
-  `ssim_blur` folder (such as a development run) shows no Blur %.
+  score are as the run computed them, from the CSV's patches. A run with several
+  organs under `ssim_blur` finds each WSI's mask in whichever organ has it. A run
+  without an `ssim_blur` folder (such as a development run) shows no Blur %. A
+  shared view keeps the SSIM blur: it is read again from the run when the view is
+  opened, and if it can no longer be found the view opens without it and says so.
 - **Settings.** Magnification, stride and, when `custom_th` is true, the thresholds
   come from the run's `config_knn*.json` (see [Magnification and stride](#magnification-and-stride)
   and [Thresholds from the run](#thresholds-from-the-run)).

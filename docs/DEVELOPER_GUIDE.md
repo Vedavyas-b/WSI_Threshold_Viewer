@@ -362,17 +362,26 @@ Collection** confirms with a notice.
 
 ### SSIM blur
 
-`RunFolder.blur_folder` is `ssim_blur\<organ>\Blur_Mask` beside the slide list, when a
-deployment run has one (`run_folder.ssim_blur_folder`). `CollectionController.applied_run`
-is the run of the last successful load; `blur_mask(slide)` names a slide's
-`<wsi>.png` there (checked in the load worker). `load_supplied_study(blur_path=...)`
+`RunFolder.blur_folders` are every organ's `ssim_blur\<organ>\Blur_Mask` beside the slide
+list, by organ name, when a deployment run has them (`run_folder.ssim_blur_folders`;
+`blur_folder` is the first). `CollectionController.applied_run` is the run of the last
+successful load; `blur_mask(slide)` names a slide's `<wsi>.png` in the first of them that
+has it (`run_folder.blur_mask_path`, checked in the load worker). `load_supplied_study(blur_path=...)`
 reads it (`mask_pixels.read_blur_mask`: not black and not transparent, cut or padded
 to the tissue mask) and `supplied_loading.qc_blur` makes the grey area: the CSV's
 blur closed as before, plus the SSIM blur, inside the tissue. `Slide.ssim_blur` keeps
-it, so every rebuild (`start_build`) adds it again. `WsiTab.blur_percentage` (cached
+it, so every rebuild (`start_build`) adds it again, and `Slide.ssim_path` the file it was
+read from. `WsiTab.blur_percentage` (cached
 per blur and mask) is the grey share of the tissue, shown as **Blur %** in Results,
 `blur_percent` in the settings CSV and in shared views' results, only for slides with
 SSIM blur.
+
+A shared view records each side's SSIM blur mask as an optional pane entry
+`ssim_blur` (a file entry, as the inputs; older versions ignore it, the format version
+is unchanged). Opening reads it again in the import worker
+(`WsiTab.shared_ssim_blur`, `view_file.locate_ssim_blur`); when it is not found or not
+readable the view opens without it and the warnings say so. `finish_import` also
+compares the shared `blur_percent` with the rebuilt one.
 
 ### A run folder per Compare side
 

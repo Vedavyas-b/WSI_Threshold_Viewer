@@ -31,6 +31,7 @@ class SuppliedStudy:
     reconstructed: tuple
     paths: dict
     ssim: object = None   # the run's SSIM blur (bool array), or None without one
+    ssim_path: str = None   # the file it was read from
 
     def close(self):
         """Discard unpublished arrays only. Never remove or modify input files."""
@@ -96,7 +97,8 @@ def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,f
         if fingerprint(path) != before[key]:
             raise ValueError(f'{key.capitalize()} input changed during loading; reload the slide.')
     check_cancel()
-    result = SuppliedStudy(base,mask,(distance,blur,distances,labels,skipped,patches),paths,ssim)
+    result = SuppliedStudy(base,mask,(distance,blur,distances,labels,skipped,patches),paths,ssim,
+                           str(blur_path) if ssim is not None else None)
     report(1.)
     return result
 
