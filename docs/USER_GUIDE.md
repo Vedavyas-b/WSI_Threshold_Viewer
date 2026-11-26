@@ -32,7 +32,7 @@ and **Help ▾**:
 
 | Menu | Items |
 | --- | --- |
-| **Menu ▾** | **New WSI Tab** (Ctrl+T), **Open Saved View…** (Ctrl+O), **New Window** (Ctrl+Shift+N), **Export ▸** (**This View…** Ctrl+E, **All Tabs as CSV…**), **Save Visualization PNG…** (Ctrl+S), **Save Full-Resolution PNG…** (Ctrl+Shift+S), **Copy View** (Ctrl+Shift+C) |
+| **Menu ▾** | **New WSI Tab** (Ctrl+T), **Open Saved View…** (Ctrl+O), **New Window** (Ctrl+Shift+N), **Run Folder Names…**, **Export ▸** (**This View…** Ctrl+E, **All Tabs as CSV…**), **Save Visualization PNG…** (Ctrl+S), **Save Full-Resolution PNG…** (Ctrl+Shift+S), **Copy View** (Ctrl+Shift+C) |
 | **Help ▾** | **Keyboard Help** (F1), **About** |
 
 A **+** at the end of the tab row also opens a new tab. Every menu item can
@@ -103,6 +103,37 @@ Older runs are read too: their heatmaps are in `AiraDesk_ann` instead of
 `mapping` and heatmap folders are used. Threshold-analysis results kept in the same
 run, such as `mapping_470_718` or `Airadesk_470_718`, are never read.
 
+### Run Folder Names
+
+The parts of a run are found by name, in any letter case:
+
+| Part | Built-in names |
+|---|---|
+| Run settings file | `config_knn*.json` (`config_knn.json` first) |
+| Heatmap folder | `Heatmap_AiraDesk`, then `AiraDesk_ann` |
+| Mapping folder | `mapping` |
+
+When a run uses another name, add it in **Menu ▾ → Run Folder Names…**: type it under
+its part and click **Add**, then **Save**. The built-in names always stay; added names
+only add to them, are kept on this computer (in
+`%APPDATA%\WSIAnomalyHeatmapVisualizer\run_names.json`) and apply to every run folder
+and every window. A settings file name may use `*` (`config_wo_blur*.json`); folder
+names are exact. **Remove Added Names** goes back to the built-in names.
+
+You are asked when it matters, without opening the menu:
+
+- **A run folder without a heatmap or mapping folder** by these names opens Run
+  Folder Names with the problem at the top and the run's own folders under that
+  part: click one to add it (for example `Heatmap_v2`), then **Save**, and the folder
+  is opened again.
+- **A run without a settings file**, but with a `.json` that holds magnification
+  and stride under another name (for example `config_wo_blur_oldcheckpt.json`), offers
+  that file the same way, once per run folder in a session. Without it the run still
+  opens, with magnification and stride from the window.
+
+Only names can be added: a heatmap is still `<wsi>\heatmap\<wsi>\Anomaly.png` or
+`<wsi>\heatmap\heatmap_0.png`, and a mapping CSV still needs **Imgs** and **distance**.
+
 - **Slide list.** The `.txt` named like the folder it is in (`1a_1b_six_wsis\1a_1b_six_wsis.txt`).
   The box's second line names the list in use. Without a list named like its folder,
   a run's only `.txt` is used, with a note in amber. If that list names none of
@@ -141,7 +172,9 @@ that do not match shows that name in brackets.
 
 A folder that is not a run (no slide list, or no `mapping` or heatmap folder beside
 it) is not used: a notice and the box's second line, in amber, say what
-is missing. Hover over the box for the full text and the paths. The section never
+is missing. Hover over the box for the full text and the paths. A run without a
+settings file shows *No run settings file* in amber: its magnification and stride are
+those set in the window, and no thresholds are filled in. The section never
 changes size: **Clear Collection** is always there, greyed out until a run folder is
 chosen. **Manual Inputs**, under Current Slide Inputs, still load a base
 image, tissue mask and mapping CSV by hand.

@@ -263,6 +263,12 @@ QDialog#messageDialog { background: #ffffff; }
 QLabel#messageTitle { color: #1d2939; font-size: 16px; font-weight: 600; }
 QLabel#messageText { color: #475569; }
 QPlainTextEdit#messageDetails { background: #f8fafc; color: #334155; border: 1px solid #e2e8f0; border-radius: 7px; padding: 10px; font-size: 12px; }
+QDialog#runNamesDialog, QScrollArea#runNamesScroll, QScrollArea#runNamesScroll > QWidget, QWidget#runNamesContent { background: #ffffff; }
+QLabel#runNamesProblem { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; border-radius: 7px; padding: 9px 11px; }
+QLabel#runNamesBuiltIn { color: #64748b; font-size: 12px; }
+QLabel#runNamesError { color: #b42318; font-size: 12px; }
+QFrame#runNamesRow { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 7px; }
+QLabel#runNamesName { color: #1d2939; background: transparent; border: none; }
 QDialog#aboutDialog { background: #ffffff; }
 QLabel#aboutTitle { font-size: 18px; font-weight: 600; color: #1d2939; }
 QLabel#aboutDescription { color: #64748b; }

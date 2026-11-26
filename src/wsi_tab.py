@@ -37,7 +37,8 @@ from image_captions import captioned
 from pane_info import PaneInfoBar, clean_title
 from native_controls import AdvancedInputs, ChoiceField, DropdownArrow, MonitorsButton, ToolbarMenu, ZoomField, OpacitySlider, PercentField, ResetButton, StrideField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
 from native_dialogs import ErrorDialog, ask
-from run_folder import SideRun, index_run, resolve_run_folder
+from run_folder import MissingRunPart, SideRun, index_run, resolve_run_folder
+from run_names_dialog import offer_missing_part, offer_settings_file, settings_offer_due
 from supplied_loading import load_manual_base as load_base, load_supplied_study, qc_blur
 from view_file import history_lines, history_of, pane_analysis, verify_generated_mask
 from slide_collection import file_digest
@@ -2750,6 +2751,25 @@ class WsiTab(W.QWidget):
                 self.choose_pane_run(pane,folder)
         open_picker(self,'Select Run Folder',True,chosen,lambda:None)
 
+    def side_run(self,folder,retry,show_problem=None):
+        """The run in folder for a Compare side, or None when Run Folder Names opens first
+        (after the drop or picker has finished): for a folder without a heatmap or mapping
+        folder by a known name (retry() runs once names are saved; show_problem(text)
+        shows why meanwhile), or for a run with a settings file under another name
+        (offered once, then retry() runs either way). Other problems raise ValueError."""
+        try:
+            run = resolve_run_folder(folder)
+        except MissingRunPart as exc:
+            if show_problem is not None:
+                show_problem(str(exc))
+            problem = exc   # exc itself is cleared when the except block ends
+            C.QTimer.singleShot(0,self,lambda:offer_missing_part(self.window,problem) and retry())
+            return None
+        if settings_offer_due(run):
+            C.QTimer.singleShot(0,self,lambda:(offer_settings_file(self.window,run),retry()))
+            return None
+        return run
+
     def switch_pane_run(self,pane,folder):
         """The side showing a WSI takes that WSI's files from another run: its mapping CSV,
         heatmap mask, magnification and stride, thresholds (custom_th) and SSIM blur. The
@@ -2761,9 +2781,11 @@ class WsiTab(W.QWidget):
             self.window.copy_notice.hint('Wait until this finishes, then choose the run folder.')
             return
         try:
-            run = resolve_run_folder(folder)
+            run = self.side_run(folder,lambda:self.switch_pane_run(pane,folder))
         except ValueError as exc:
             self.window.copy_notice.notify(str(exc),4500)
+            return
+        if run is None:
             return
         name,revision,base = slide.name(),slide.input_revision,slide.paths.get('base')
         shape,fallback = slide.base.shape[:2],self.window.run_settings
@@ -2833,10 +2855,12 @@ class WsiTab(W.QWidget):
             self.window.copy_notice.hint('Wait until this finishes, then choose the run folder.')
             return
         try:
-            run = resolve_run_folder(folder)
+            run = self.side_run(folder,lambda:self.choose_pane_run(pane,folder),card.show_run_error)
         except ValueError as exc:
             card.show_run_error(str(exc))
             self.window.copy_notice.notify(str(exc),4500)
+            return
+        if run is None:
             return
         other = self.slides[1-pane]
         wanted = other.name() if other is not None and other.base is not None else None

@@ -20,6 +20,7 @@ from app_logging import NOTE, setup_logging
 from file_tasks import Job
 from collection_controller import CollectionController as LibraryController
 from collection_controls import CollectionControls, CollectionLabel
+from run_names_dialog import edit_run_names as open_run_names
 from companion_window import CompanionWindow, follow_minimize, second_screen
 from slide_picker import PaneSlideCard
 from library_search import SearchBox
@@ -254,6 +255,10 @@ class Window(PaintedTitleBar,W.QMainWindow):
         self.new_tab_action = self.menu_action(self.main_menu,'New WSI Tab',self.add,'Ctrl+T')
         self.open_view_action = self.menu_action(self.main_menu,'Open Saved View…',self.open_view_dialog,'Ctrl+O')
         self.new_window_action = self.menu_action(self.main_menu,'New Window',self.new_window,'Ctrl+Shift+N')
+        self.main_menu.addSeparator()
+        self.run_names_action = self.menu_action(self.main_menu,'Run Folder Names…',self.edit_run_names)
+        self.run_names_action.setToolTip('The names a run folder\'s settings file, heatmap folder and '
+                                         'mapping folder are found by')
         self.main_menu.addSeparator()
         self.export_menu = self.styled_menu(parent=self.main_menu)
         self.export_menu.setObjectName('exportMenu')
@@ -1038,6 +1043,12 @@ class Window(PaintedTitleBar,W.QMainWindow):
             tab.load_study(paths)
         except Exception as exc:
             tab.error('Could not load preview sample: ' + str(exc),log=LOAD_LOG)
+
+    def edit_run_names(self):
+        """Menu > Run Folder Names…: once new names are saved, the run folder last chosen
+        here is read again (one that could not be used may be now)."""
+        if open_run_names(self):
+            self.library.names_changed()
 
     def about(self):
         self.show_info(AboutDialog(self,APP_NAME,APP_VERSION,LOG_FILE,[f'Developed by {APP_AUTHOR}'],

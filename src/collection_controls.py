@@ -6,6 +6,8 @@ from library_controls import LibraryControls
 from icons import dot_pixmap, ring_icon, ring_pixmap
 from native_controls import DropdownArrow, SourceDropdown
 from native_dialogs import MissingMappingsDialog, ask, show_closing_on_outside_click
+from run_folder import MissingRunPart
+from run_names_dialog import offer_missing_part, offer_settings_file, settings_offer_due
 from share_paths import shown_path, shown_paths
 from workspace_loading import GlidingBar
 
@@ -448,9 +450,29 @@ class CollectionControls(W.QWidget):
         """A run folder chosen or dropped: its inputs are used once Load / Reload Collection runs."""
         if self.library.loading:
             return
-        if not self.library.choose_run(folder):
+        if self.library.choose_run(folder):
+            run = self.library.run
+            if settings_offer_due(run):
+                # After the drop or picker has finished: offer the run's settings files.
+                C.QTimer.singleShot(0,self,lambda:self.offer_settings(run))
+        elif isinstance(self.library.run_problem,MissingRunPart):
+            problem = self.library.run_problem
+            C.QTimer.singleShot(0,self,lambda:self.offer_names(folder,problem))
+        else:
             self.notify(self.library.run_error)
         self.refresh()
+
+    def offer_names(self,folder,problem):
+        """A run folder without a heatmap or mapping folder by a known name: Run Folder
+        Names opens with its folders to add; once saved, the folder is tried again."""
+        if offer_missing_part(self.window(),problem) and not self.library.loading:
+            self.use_run(folder)
+
+    def offer_settings(self,run):
+        """A run without a known settings file but with one under another name: offer it."""
+        if self.library.run is run and offer_settings_file(self.window(),run):
+            self.library.names_changed()
+            self.refresh()
 
     def select_run(self):
         """Select Run Folder (a click on the drop zone)."""
@@ -567,8 +589,8 @@ class CollectionControls(W.QWidget):
         # sidebar change height.
         if lib.run_error:
             hint,warning = lib.run_error,True
-        elif run is not None and run.note:
-            hint,warning = run.note,True
+        elif run is not None and run.warning:
+            hint,warning = run.warning,True
         elif run is not None:
             hint,warning = f'Slide list: {ntpath.basename(run.list_file)}',False
         else:

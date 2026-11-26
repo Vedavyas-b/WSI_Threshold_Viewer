@@ -68,6 +68,8 @@ write `wsi_viewer-dev.log` and also print the log lines in the launcher window.
 | [wsi_source.py](../src/wsi_source.py) | OpenSlide analysis-level selection and source identity for SVS/NDPI (no Qt) |
 | [wsi_tiles.py](../src/wsi_tiles.py) | Background detail-tile reads, shared slide handles and the bounded tile cache |
 | [run_folder.py](../src/run_folder.py) | Finding a run folder's slide list, mapping folder and heatmap folder (no Qt) |
+| [run_names.py](../src/run_names.py) | The names a run's settings file, heatmap and mapping folders are found by: built in, plus the user's (no Qt) |
+| [run_names_dialog.py](../src/run_names_dialog.py) | Run Folder Names: editing the added names, and offering a run's own folders or files when one is missing |
 | [analysis_settings.py](../src/analysis_settings.py) | Magnification and stride of a mapping run, read from its `config_knn*.json` (no Qt) |
 | [slide_library.py](../src/slide_library.py) | WSI path-list parsing, CSV filename index and search ranking (no Qt) |
 | [library_controller.py](../src/library_controller.py) | Window-wide library state and background indexing |
@@ -297,16 +299,44 @@ entry is preferred over the plain key, so one file can serve both systems.
 The collection has one input in the UI, a **run folder**. `run_folder.resolve_run_folder`
 looks in the chosen folder and its own subfolders (never deeper) for the slide list
 named like its folder (`<list>\\<list>.txt`; else the only `.txt`, with a `note`), and
-beside it `mapping\\` and the first of `slide_collection.HEATMAP_FOLDERS`
-(`Heatmap_AiraDesk`, `AiraDesk_ann`). Only these names are used, so a run's
-threshold-analysis folders (`mapping_470_718`, `Airadesk_470_718`) are never read;
-another heatmap folder name is one more entry in `HEATMAP_FOLDERS`. A list not named
+beside it the mapping and heatmap folders found by name (`run_names`, below). Only
+those names are used, so a run's threshold-analysis folders (`mapping_470_718`,
+`Airadesk_470_718`) are never read. A list not named
 like its folder that names none of the mapping CSVs' WSIs gives way to the config's
 `test_wsi_list_txt` when that one does (`run_slide_list`; a Linux path is read through
 `share_paths`), else the folder is refused. `CollectionController.choose_run` turns that into the existing
 inputs (`list_file`, `mask_folder` = the heatmap folder, `mapping_folder`;
 `image_folder` stays empty), so indexing, reload, cancelling and disk checks below
 work unchanged; `run_error` says why a folder could not be used, `clear()` forgets it.
+
+#### Run folder names
+
+`run_names.BUILT_IN` holds the built-in names per kind (`settings_files`:
+`config_knn*.json`; `heatmap_folders`: `Heatmap_AiraDesk`, `AiraDesk_ann`;
+`mapping_folders`: `mapping`). A user's added names are kept in
+`%APPDATA%\WSIAnomalyHeatmapVisualizer\run_names.json` (`names_file`); `added()` reads
+it again when its size or time changes, checks each entry (`problem`: a name, not a
+path; `.json` for settings files, which may use `*`/`?`; exact folder names) and
+drops the rest, and a broken file is logged and adds nothing. `names(kind)` is built
+in first, then added; `rank(kind, name)` gives the order, so a built-in name always
+wins. Added names never replace built-in ones. `analysis_settings.configs_in`,
+`slide_collection.heatmap_folder` and `run_folder.named_child` all read them.
+
+`resolve_run_folder` raises `MissingRunPart` (a `ValueError`) for a missing heatmap or
+mapping folder, with `kind`, `place` and `choices` (that run's other subfolders). A
+`RunFolder` records `settings_file` (beside the CSVs, else beside the slide list, as
+`config_path` looks) and, without one, `settings_choices`: `.json` files there that
+`read_config` accepts. `RunFolder.warning` is the box's amber line (the list's
+`note`, else `NO_SETTINGS`).
+
+`run_names_dialog.RunNamesDialog` edits the added names per kind (`KindSection`:
+built-in names, added rows with Remove, a checked field, and the run's `choices` as
+chips) and writes them with `run_names.save` (a temporary file, then replaced).
+`offer_missing_part` opens it for a `MissingRunPart`; `offer_settings_file` for a run
+with `settings_choices`, once per folder a session (`OFFERED`). Both are queued
+(`QTimer.singleShot`) after the drop or picker: `CollectionControls.use_run` then tries
+the folder again (`CollectionController.names_changed`), and `WsiTab.side_run` does
+the same for a Compare side. Menu > Run Folder Names… calls `names_changed` too.
 
 A heatmap folder standing for the mask folder (`slide_collection.heatmap_folder`, by
 name) is listed by `scan_heatmaps`: each WSI folder's `heatmap\<wsi>\Anomaly.png`, else

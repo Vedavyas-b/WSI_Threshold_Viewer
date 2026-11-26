@@ -10,9 +10,13 @@ A run is laid out as the pipeline writes it:
                                              each WSI's heatmap: every pixel that is not
                                              black is tissue (its tissue mask). Older runs:
                                              AiraDesk_ann, and heatmap\\heatmap_0.png
-                                             (slide_collection.HEATMAP_FOLDERS)
       <list>\\config_knn*.json                 the run's settings (magnification, stride,
                                              thresholds), see analysis_settings
+
+The folder and file names are run_names': built in, plus any the user added (Menu >
+Run Folder Names…). A folder that lacks one raises MissingRunPart, naming the
+subfolders that could be added; a run without a settings file names the .json files
+that could be (RunFolder.settings_choices).
       <list>\\ssim_blur\\<organ>\\Blur_Mask\\<wsi>.png
                                              a deployment run's SSIM blur, when it has one:
                                              grey where blurred (those patches are not in
@@ -30,30 +34,47 @@ import os
 from pathlib import Path
 import sys
 
-from analysis_settings import configs_in
+from analysis_settings import configs_in, settings_candidates
+from run_names import HEATMAP_FOLDERS, MAPPING_FOLDERS, TITLES, names, rank
 from share_paths import aliased, linux_path_on_windows
-from slide_collection import HEATMAP_FOLDERS
 from slide_library import slide_stem
 
-MAPPING_FOLDER = 'mapping'
 SSIM_FOLDER = 'ssim_blur'
 BLUR_MASK_FOLDER = 'Blur_Mask'
+NO_SETTINGS = 'No run settings file: magnification and stride are set in the window.'
+
+
+class MissingRunPart(ValueError):
+    """A run folder without a heatmap or mapping folder by any known name. kind: the
+    run_names kind missing; place: where it was looked for; choices: the subfolders
+    there that no name finds (one could be added)."""
+    def __init__(self,message,kind,place,choices):
+        super().__init__(message)
+        self.kind,self.place,self.choices = kind,place,tuple(choices)
 
 
 @dataclass(frozen=True)
 class RunFolder:
     """What a run folder holds. note: a warning to show (the slide list is not named
-    like its folder)."""
+    like its folder). settings_file: the run settings file found ('' without one);
+    settings_choices: then, the .json files with run settings that no name finds."""
     folder: str
     list_file: str
     mapping_folder: str
     heatmap_folder: str
     note: str = ''
     blur_folder: str = ''   # ssim_blur\\<organ>\\Blur_Mask, or '' without SSIM
+    settings_file: str = ''
+    settings_choices: tuple = ()
 
     @property
     def name(self):
         return ntpath.basename(self.folder.rstrip('\\/')) or self.folder
+
+    @property
+    def warning(self):
+        """The box's amber line: the slide list's note, else a missing settings file."""
+        return self.note or ('' if self.settings_file else NO_SETTINGS)
 
 
 def child(folder,name):
@@ -66,6 +87,21 @@ def child(folder,name):
     except OSError:
         pass
     return ''
+
+
+def subfolders(folder):
+    """folder's subfolders' names, by name."""
+    try:
+        with os.scandir(folder) as entries:
+            return sorted((entry.name for entry in entries if entry.is_dir()),key=str.casefold)
+    except OSError:
+        return []
+
+
+def named_child(place,kind,folders):
+    """The subfolder of place (folders: its names) that kind's names find first, or ''."""
+    ranked = sorted((rank(kind,name),name) for name in folders if rank(kind,name) is not None)
+    return os.path.join(place,ranked[0][1]) if ranked else ''
 
 
 def text_files(folder):
@@ -107,14 +143,22 @@ def resolve_run_folder(folder):
         raise ValueError('No slide list (.txt) named like its folder was found in the run folder.')
     note = '' if matches_folder(chosen) else f'{ntpath.basename(chosen)} is not named like its folder.'
     place = ntpath.dirname(chosen)
-    mapping = child(place,MAPPING_FOLDER)
-    heatmap = next(filter(None,(child(place,name) for name in HEATMAP_FOLDERS)),'')
-    missing = [name for name,path in ((MAPPING_FOLDER,mapping),(' or '.join(HEATMAP_FOLDERS),heatmap)) if not path]
-    if missing:
-        raise ValueError(f'No {" or ".join(missing)} folder beside {ntpath.basename(chosen)}.')
+    folders = subfolders(place)
+    found = {kind:named_child(place,kind,folders) for kind in (MAPPING_FOLDERS,HEATMAP_FOLDERS)}
+    for kind in (MAPPING_FOLDERS,HEATMAP_FOLDERS):
+        if not found[kind]:
+            known = {path.casefold() for path in found.values() if path}
+            choices = [name for name in folders
+                       if os.path.join(place,name).casefold() not in known and rank(kind,name) is None]
+            what = TITLES[kind][0].lower()+TITLES[kind][1:-1]   # 'heatmap folder'
+            raise MissingRunPart(f'No {what} ({", ".join(names(kind))}) beside {ntpath.basename(chosen)}.',
+                                 kind,place,choices)
+    mapping,heatmap = found[MAPPING_FOLDERS],found[HEATMAP_FOLDERS]
     if not matches_folder(chosen):
         chosen,note = run_slide_list(chosen,note,place,mapping)
-    return RunFolder(folder,chosen,mapping,heatmap,note,ssim_blur_folder(place))
+    settings = (configs_in(Path(mapping)) or configs_in(Path(place)) or [''])[0]
+    choices = () if settings else tuple(path.name for path in settings_candidates((mapping,place)))
+    return RunFolder(folder,chosen,mapping,heatmap,note,ssim_blur_folder(place),str(settings),choices)
 
 
 def listed_names(path):

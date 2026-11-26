@@ -75,6 +75,8 @@ class CollectionController(C.QObject):
         # last chosen one could not be used ('' when it could).
         self.run = None
         self.run_error = ''
+        self.run_problem = None   # the error itself (run_folder.MissingRunPart can be fixed by a name)
+        self.run_folder_tried = ''   # the last folder chosen, used or not
         self.applied = dict.fromkeys(INPUTS,'')   # inputs of the last successful load
         self.applied_run = None   # the run folder of the last successful load (its SSIM blur)
         self.snapshot = CollectionSnapshot()
@@ -138,16 +140,25 @@ class CollectionController(C.QObject):
         and heatmaps become the collection's inputs, loaded by Load / Reload Collection.
         Returns whether it could be used; run_error says why not, and the inputs stay
         as they were."""
+        self.run_folder_tried = str(folder)
         try:
             run = resolve_run_folder(folder)
         except ValueError as exc:
-            self.run_error = str(exc)
+            self.run_error,self.run_problem = str(exc),exc
             self.hints_changed.emit()
             return False
-        self.run,self.run_error = run,''
+        self.run,self.run_error,self.run_problem = run,'',None
         self.configure(image_folder='',list_file=run.list_file,mask_folder=run.heatmap_folder,
                        mapping_folder=run.mapping_folder)
         return True
+
+    def names_changed(self):
+        """Run Folder Names were saved: the last folder chosen is read again, so a folder
+        that could not be used may be now, and a settings file added is found. Not
+        while loading. Returns whether the folder could be used."""
+        if self.loading or not self.run_folder_tried:
+            return False
+        return self.choose_run(self.run_folder_tried)
 
     def blur_mask(self,slide):
         """The loaded run's SSIM blur mask for a collection slide (Blur_Mask\\<wsi>.png), or
@@ -172,6 +183,7 @@ class CollectionController(C.QObject):
             return False
         self.image_folder = self.list_file = self.mask_folder = self.mapping_folder = ''
         self.run,self.run_error,self.applied_run = None,'',None
+        self.run_problem,self.run_folder_tried = None,''
         self.source_mode = 'images'
         self.applied = dict.fromkeys(INPUTS,'')
         self.snapshot = CollectionSnapshot()

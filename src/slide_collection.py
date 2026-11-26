@@ -10,6 +10,7 @@ import ntpath
 import os
 from PIL import Image
 from mask_pixels import HEATMAP_IMAGE, HEATMAP_MASK, heatmap_wsi_name
+from run_names import HEATMAP_FOLDERS, matches
 from slide_library import LibrarySlide, LibrarySnapshot, path_identity, read_slide_list
 
 IMAGE_EXTENSIONS = {'.png','.jpg','.jpeg','.tif','.tiff'}
@@ -65,16 +66,10 @@ def scan_folder(folder,extensions,progress=None):
     return tuple(sorted(paths,key=lambda p:(p.casefold(),p))),state
 
 
-# A run's heatmap folder, by name (any letter case), the first one found beside its
-# slide list: Heatmap_AiraDesk, or AiraDesk_ann in older runs. Folders named with a
-# threshold-analysis suffix (Airadesk_470_718) are never used.
-HEATMAP_FOLDERS = ('Heatmap_AiraDesk','AiraDesk_ann')
-
-
 def heatmap_folder(path):
-    """Whether a mask folder is a run's heatmap folder (see run_folder)."""
-    name = ntpath.basename(str(path).rstrip('\\/')).casefold()
-    return bool(path) and name in {folder.casefold() for folder in HEATMAP_FOLDERS}
+    """Whether a mask folder is a run's heatmap folder, by its name (run_names:
+    Heatmap_AiraDesk, AiraDesk_ann, or a name the user added)."""
+    return bool(path) and matches(HEATMAP_FOLDERS,ntpath.basename(str(path).rstrip('\\/')))
 
 
 def heatmap_wsi(path):
