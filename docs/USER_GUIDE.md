@@ -138,8 +138,9 @@ Only names can be added: a heatmap is still `<wsi>\heatmap\<wsi>\Anomaly.png` or
   The box's second line names the list in use. Without a list named like its folder,
   a run's only `.txt` is used, with a note in amber. If that list names none of
   the run's WSIs (it was left from another run), the list that the run's
-  `config_knn.json` names (`test_wsi_list_txt`) is used instead, when it names
-  them; the note says so. A list holds one
+  settings file names (`test_wsi_list_txt`) is used instead, when it names
+  them; the note says so. If the run's settings file has a name the viewer does
+  not know yet, Run Folder Names opens so you can add it. A list holds one
   SVS/NDPI path per line; quotes, comments and relative paths are supported.
   On Windows, a list written on Linux also works: a path such as
   `/mnt/cl006/Kidney/slide.svs` is read from the drive mapped to the `cl006`

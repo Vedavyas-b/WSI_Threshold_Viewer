@@ -302,9 +302,13 @@ named like its folder (`<list>\\<list>.txt`; else the only `.txt`, with a `note`
 beside it the mapping and heatmap folders found by name (`run_names`, below). Only
 those names are used, so a run's threshold-analysis folders (`mapping_470_718`,
 `Airadesk_470_718`) are never read. A list not named
-like its folder that names none of the mapping CSVs' WSIs gives way to the config's
-`test_wsi_list_txt` when that one does (`run_slide_list`; a Linux path is read through
-`share_paths`), else the folder is refused. `CollectionController.choose_run` turns that into the existing
+like its folder that names none of the mapping CSVs' WSIs gives way to the run settings
+file's `test_wsi_list_txt` when that one does (`run_slide_list`; a Linux path is read through
+`share_paths`). The settings file is looked for as the run's settings are: in the mapping
+folder, then beside the list (`config_slide_list((mapping, place))`), and the note and
+messages name it. Without one the folder is refused; when only a `.json` with run
+settings under another name could correct the list, `MissingRunPart(SETTINGS_FILES, ...)`
+offers it in Run Folder Names, as a missing folder is. `CollectionController.choose_run` turns that into the existing
 inputs (`list_file`, `mask_folder` = the heatmap folder, `mapping_folder`;
 `image_folder` stays empty), so indexing, reload, cancelling and disk checks below
 work unchanged; `run_error` says why a folder could not be used, `clear()` forgets it.

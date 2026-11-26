@@ -258,13 +258,17 @@ def edit_run_names(parent,problem='',kind=None,choices=(),run_name=''):
 
 
 def offer_missing_part(parent,error):
-    """A run folder without a heatmap or mapping folder (run_folder.MissingRunPart): open
-    Run Folder Names with the problem and the run's other folders to add. Returns
+    """A run folder without a heatmap or mapping folder, or whose slide list only a
+    settings file under another name could correct (run_folder.MissingRunPart): open
+    Run Folder Names with the problem and the run's folders or files to add. Returns
     whether names were saved (the caller tries the folder again)."""
     run_name = ntpath.basename(str(error.place).rstrip('\\/'))
-    what = 'mapping folder' if error.kind == MAPPING_FOLDERS else 'heatmap folder'
-    hint = (f' If its {what} is one of the folders below, add its name.' if error.choices
-            else ' It has no other folders; check that this is the run folder.')
+    if error.kind == SETTINGS_FILES:
+        hint = ' If its run settings file is one of the files below, add its name.'
+    else:
+        what = 'mapping folder' if error.kind == MAPPING_FOLDERS else 'heatmap folder'
+        hint = (f' If its {what} is one of the folders below, add its name.' if error.choices
+                else ' It has no other folders; check that this is the run folder.')
     return edit_run_names(parent,f'{run_name} cannot be opened: {error}{hint}',error.kind,error.choices,run_name)
 
 
