@@ -287,7 +287,13 @@ class CollectionControls(W.QWidget):
         row = W.QHBoxLayout()
         self.reload_button = HintButton('Load Collection')
         self.missing_button = W.QPushButton('View Issues')
-        row.addWidget(self.reload_button)
+        # Reload takes the width View Issues leaves. Sized by its text and symbol room,
+        # the two were wider than the sidebar, which then widened all its rows and cut
+        # off their right edges under the scrollbar.
+        policy = self.reload_button.sizePolicy()
+        policy.setHorizontalPolicy(W.QSizePolicy.Ignored)
+        self.reload_button.setSizePolicy(policy)
+        row.addWidget(self.reload_button,1)
         row.addWidget(self.missing_button)
         layout.addLayout(row)
         self.mask_button.clicked.connect(lambda:self.select_folder('mask_folder',self.mask_button))
