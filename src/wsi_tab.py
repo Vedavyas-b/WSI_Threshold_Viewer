@@ -26,6 +26,7 @@ from analysis_settings import (CONFIG_NAME, DEFAULT as DEFAULT_ANALYSIS, MAGNIFI
                                thresholds_for)
 from app_logging import NOTE
 from engine import blend, coarse_inputs, reconstruct, render_layer
+from mask_pixels import read_blur_mask
 from file_tasks import Job, plain_message
 from collection_controls import CollectionControls as LibraryControls, open_picker
 from slide_picker import PanePlaceholder
@@ -141,6 +142,9 @@ class Slide:
         # note: why a config_knn.json that was found could not be used.
         self.analysis = DEFAULT_ANALYSIS
         self.analysis_source = self.analysis_note = None
+        # A deployment run's SSIM blur for this WSI (bool array, the tissue mask's size),
+        # drawn grey with the CSV's blur on every build; None without one.
+        self.ssim_blur = None
         # The run folder its files come from (its name), shown on its chip in Compare;
         # None: loaded by hand or from a shared view.
         self.run_name = None
@@ -181,6 +185,7 @@ class Slide:
         copy.collection_digests = dict(self.collection_digests)
         copy.mapping_folder = self.mapping_folder
         copy.analysis,copy.analysis_source,copy.analysis_note = self.run_settings()
+        copy.ssim_blur = self.ssim_blur
         copy.run_name = self.run_name
         return copy
 
@@ -2348,7 +2353,9 @@ class WsiTab(W.QWidget):
                           'show_overlay':self.pane_overlays[pane],
                           'results':{'anomaly_percent':None if percent is None else round(float(percent),4),
                                      'anomaly_score':None if score is None else round(float(score),4),
-                                     'nonoverlapping_patches':int(slide.nonoverlapping_patches)}})
+                                     'nonoverlapping_patches':int(slide.nonoverlapping_patches),
+                                     **({'blur_percent':round(float(self.blur_percentage(slide)),4)}
+                                        if self.blur_percentage(slide) is not None else {})}})
             if self.pane_titles[pane]:
                 panes[-1]['title'] = self.pane_titles[pane]
         state = {'mode':'compare' if compare else 'single',
@@ -2745,7 +2752,7 @@ class WsiTab(W.QWidget):
 
     def switch_pane_run(self,pane,folder):
         """The side showing a WSI takes that WSI's files from another run: its mapping CSV,
-        heatmap mask, magnification and stride, and thresholds (custom_th). The
+        heatmap mask, magnification and stride, thresholds (custom_th) and SSIM blur. The
         image shown is kept, never read again; a side shared with the other one gets its
         own copy, so the other side does not change. A WSI the run does not hold is named
         in a notice, and the side stays as it was."""
@@ -2775,10 +2782,12 @@ class WsiTab(W.QWidget):
                 raise ValueError(f'The heatmap of {name} in {run.name} does not match the image shown '
                                  f'({mask.shape[1]} x {mask.shape[0]} against {shape[1]} x {shape[0]} px).')
             settings,limits = settings_for(record.csv_path,fallback),thresholds_for(record.csv_path)
+            blur_path = side.blur_mask(record)
+            ssim = read_blur_mask(blur_path,mask.shape) if blur_path else None
             distance,raw_blur,distances,labels,skipped,patches = reconstruct(
                 record.csv_path,mask.shape,*parameters(settings[0]))
-            return side,record,(paths,mask,settings,limits,
-                                (distance,qc_blur(raw_blur,mask),distances,labels,skipped,patches))
+            return side,record,(paths,mask,settings,limits,ssim,
+                                (distance,qc_blur(raw_blur,mask,ssim),distances,labels,skipped,patches))
         def done(result):
             self.finish_processing()
             self.busy = False
@@ -2792,10 +2801,10 @@ class WsiTab(W.QWidget):
                 self.window.copy_notice.notify(f'{name} {why} {run.name}. This side stays as it was.',4500)
                 self.update_controls()
                 return
-            paths,mask,settings,limits,maps = loaded
+            paths,mask,settings,limits,ssim,maps = loaded
             target = self.own_slide(pane)   # a side shared with the other one gets its own copy
             target.paths = dict(paths)
-            target.mask,target.mask_provenance = mask,None
+            target.mask,target.mask_provenance,target.ssim_blur = mask,None,ssim
             target.mapping_folder,target.run_name,target.collection_stamp = side.mapping_folder,run.name,None
             target.collection_digests = {}
             self.adopt_run_settings(target,settings,self.where(pane))
@@ -2890,6 +2899,7 @@ class WsiTab(W.QWidget):
         library = self.window.library
         stamp = library.snapshot.stamp(record) if side is None else None
         mapping_folder = library.applied['mapping_folder'] if side is None else side.mapping_folder
+        source = side or library   # where its SSIM blur mask is
         run_name = side.run.name if side is not None else (library.applied_run.name if library.applied_run else None)
         digests = {}
         fallback = self.window.run_settings
@@ -2898,7 +2908,7 @@ class WsiTab(W.QWidget):
             run.append(settings_for(record.csv_path,fallback))
             limits.append(thresholds_for(record.csv_path))
             result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress,
-                                         analysis=run[0][0])
+                                         analysis=run[0][0],blur_path=source.blur_mask(record))
             if side is None:
                 digests.update(collection_digests(record))
             return result
@@ -2919,6 +2929,7 @@ class WsiTab(W.QWidget):
             candidate = Slide()
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
+            candidate.ssim_blur = result.ssim
             candidate.run_name = run_name
             if stamp is not None:
                 self.adopt_collection_files(candidate,stamp,digests)
@@ -2994,7 +3005,7 @@ class WsiTab(W.QWidget):
             run.append(settings_for(record.csv_path,fallback))
             limits.append(thresholds_for(record.csv_path))
             result = load_supplied_study(record.path,record.mask_path,record.csv_path,cancel,stage,progress,
-                                         analysis=run[0][0])
+                                         analysis=run[0][0],blur_path=library.blur_mask(record))
             digests.update(collection_digests(record))
             return result
         def loaded(result):
@@ -3011,6 +3022,7 @@ class WsiTab(W.QWidget):
             candidate = Slide()
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
+            candidate.ssim_blur = result.ssim
             candidate.run_name = library.applied_run.name if library.applied_run else None
             self.adopt_collection_files(candidate,stamp,digests)
             candidate.mapping_folder = mapping_folder
@@ -3435,12 +3447,12 @@ class WsiTab(W.QWidget):
         self.set_status('Reconstructing distance map' + side + '…')
         self.build_slide = slide
         self.build_revision = slide.input_revision
-        mask = slide.mask
+        mask,ssim = slide.mask,slide.ssim_blur
         def reconstruct_with_qc(progress):
             # The CSV accounts for most of the time; blur/QC cleanup is the last 5%.
             distance,raw_blur,distances,labels,skipped,nonoverlapping = reconstruct(
                 path,shape,patch,stride,magnification,mask_magnification,progress=lambda done:progress(.95*done))
-            blur = qc_blur(raw_blur,mask)
+            blur = qc_blur(raw_blur,mask,ssim)   # with the run's SSIM blur, when it has one
             progress(1.)
             return distance,blur,distances,labels,skipped,nonoverlapping
         BUILD_LOG.info('Reconstructing distance map%s at %s\n%s',side,describe_analysis(slide.analysis),path)
@@ -3543,6 +3555,21 @@ class WsiTab(W.QWidget):
                  show_loading=False,
                  pane=changed_panes[0] if len(changed_panes) == 1 and self.comparing() else None)
 
+    @staticmethod
+    def blur_percentage(slide):
+        """The share of slide's tissue shown grey (CSV blur and the run's SSIM blur), in
+        percent, for a slide with SSIM blur; None otherwise (no Blur % is shown)."""
+        if slide is None or slide.ssim_blur is None or slide.blur is None or slide.mask is None:
+            return None
+        # Counted once for each blur and mask (Results refreshes often).
+        key = (id(slide.blur),id(slide.mask))
+        cached = getattr(slide,'blur_share',None)
+        if cached is None or cached[0] != key:
+            tissue = int(np.count_nonzero(slide.mask))
+            share = 100.*np.count_nonzero(slide.blur & (slide.mask != 0))/tissue if tissue else None
+            slide.blur_share = cached = (key,share)
+        return cached[1]
+
     def anomaly_percentage(self,lower,upper,slide=None):
         return self.cached_result('percentage',lower,upper,slide)
 
@@ -3636,8 +3663,10 @@ class WsiTab(W.QWidget):
             slide = self.slides[pane]
             ready = self.overlay_composite is not None if pane == 0 else self.overlay_b is not None
             patches = f'{slide.nonoverlapping_patches:,}' if ready and slide is not None else '—'
+            blur = self.blur_percentage(slide)
             columns.append((self.pane_label(pane),percentage(pane) if ready else '—',
-                            score(pane) if ready else '—',patches))
+                            score(pane) if ready else '—',patches,
+                            f'{blur:.2f}%' if blur is not None else '—'))
         def row(label,index,weight=400):
             cells = ''.join(f'<td align="right" style="font-weight:{weight}; padding-left:10px">'
                             f'{escape(column[index])}</td>' for column in columns)
@@ -3647,6 +3676,9 @@ class WsiTab(W.QWidget):
                 + row('Anomaly %',1)
                 + row('Anomaly score',2)
                 + row('Non-overlapping patches',3)
+                # Only with a run's SSIM blur: the share of the tissue shown grey.
+                + (row('Blur %',4) if any(self.blur_percentage(self.slides[pane]) is not None for pane in panes)
+                   else '')
                 + '</table>')
 
     def update_results_if_ready(self):

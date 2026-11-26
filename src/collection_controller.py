@@ -6,7 +6,7 @@ import threading
 import time
 from PySide6 import QtCore as C, QtWidgets as W
 from file_tasks import Job
-from run_folder import resolve_run_folder
+from run_folder import blur_mask_path, resolve_run_folder
 from slide_collection import (WATCHED, CollectionSnapshot, changed_since, combine_collection, disk_changes,
                               failed_input, file_digest, files_to_open, heatmap_folder, index_input, list_input)
 from slide_library import path_identity
@@ -76,7 +76,7 @@ class CollectionController(C.QObject):
         self.run = None
         self.run_error = ''
         self.applied = dict.fromkeys(INPUTS,'')   # inputs of the last successful load
-        self.applied_run = None   # the run folder of the last successful load
+        self.applied_run = None   # the run folder of the last successful load (its SSIM blur)
         self.snapshot = CollectionSnapshot()
         self.loading = False
         self.cancelling = False   # Cancel Loading was clicked; the job is stopping
@@ -148,6 +148,11 @@ class CollectionController(C.QObject):
         self.configure(image_folder='',list_file=run.list_file,mask_folder=run.heatmap_folder,
                        mapping_folder=run.mapping_folder)
         return True
+
+    def blur_mask(self,slide):
+        """The loaded run's SSIM blur mask for a collection slide (Blur_Mask\\<wsi>.png), or
+        None without one. Checks the disk: call it in a worker."""
+        return blur_mask_path(self.applied_run,slide.path)
 
     def pending_inputs(self):
         """The inputs changed since the collection was loaded, in display order."""

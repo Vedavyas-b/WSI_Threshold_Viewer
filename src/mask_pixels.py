@@ -34,6 +34,20 @@ def read_heatmap_mask(path):
     return mask
 
 
+def read_blur_mask(path,shape):
+    """A run's SSIM blur mask (ssim_blur\\<organ>\\Blur_Mask\\<wsi>.png: grey where blurred,
+    transparent elsewhere) as a bool array of shape: blurred where a pixel is not black
+    and not transparent. Cut or padded at the bottom and right to shape, as the
+    pipeline cuts it to the tissue mask."""
+    with Image.open(path) as image:
+        pixels = np.array(image.convert('RGBA'))
+    blurred = np.any(pixels[:,:,:3] != 0,axis=2) & (pixels[:,:,3] != 0)
+    result = np.zeros(shape,bool)
+    height,width = min(shape[0],blurred.shape[0]),min(shape[1],blurred.shape[1])
+    result[:height,:width] = blurred[:height,:width]
+    return result
+
+
 def read_tissue_mask(path):
     """A tissue mask as 0/255 uint8: a run's heatmap by the not-black rule, any other
     file as a supplied binary mask (read_binary_mask)."""

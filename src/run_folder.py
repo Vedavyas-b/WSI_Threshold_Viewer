@@ -11,6 +11,10 @@ A run is laid out as the pipeline writes it:
                                              black is tissue (its tissue mask)
       <list>\\config_knn*.json                 the run's settings (magnification, stride,
                                              thresholds), see analysis_settings
+      <list>\\ssim_blur\\<organ>\\Blur_Mask\\<wsi>.png
+                                             a deployment run's SSIM blur, when it has one:
+                                             grey where blurred (those patches are not in
+                                             the mapping CSV)
 
 Only the chosen folder and its own subfolders are looked at, never deeper.
 """
@@ -20,6 +24,8 @@ import os
 
 MAPPING_FOLDER = 'mapping'
 HEATMAP_FOLDER = 'Heatmap_AiraDesk'
+SSIM_FOLDER = 'ssim_blur'
+BLUR_MASK_FOLDER = 'Blur_Mask'
 
 
 @dataclass(frozen=True)
@@ -31,6 +37,7 @@ class RunFolder:
     mapping_folder: str
     heatmap_folder: str
     note: str = ''
+    blur_folder: str = ''   # ssim_blur\\<organ>\\Blur_Mask, or '' without SSIM
 
     @property
     def name(self):
@@ -92,7 +99,37 @@ def resolve_run_folder(folder):
     missing = [name for name,path in ((MAPPING_FOLDER,mapping),(HEATMAP_FOLDER,heatmap)) if not path]
     if missing:
         raise ValueError(f'No {" or ".join(missing)} folder beside {ntpath.basename(chosen)}.')
-    return RunFolder(folder,chosen,mapping,heatmap,note)
+    return RunFolder(folder,chosen,mapping,heatmap,note,ssim_blur_folder(place))
+
+
+def ssim_blur_folder(place):
+    """The SSIM blur masks beside a run's slide list (ssim_blur\\<organ>\\Blur_Mask), or ''."""
+    ssim = child(place,SSIM_FOLDER)
+    if not ssim:
+        return ''
+    try:
+        with os.scandir(ssim) as entries:
+            organs = sorted((entry.path for entry in entries if entry.is_dir()),key=lambda p:(p.casefold(),p))
+    except OSError:
+        return ''
+    for organ in organs:
+        found = child(organ,BLUR_MASK_FOLDER)
+        if found:
+            return found
+    return ''
+
+
+def blur_mask_path(run,slide_path):
+    """A run's SSIM blur mask for the WSI at slide_path (Blur_Mask\\<wsi>.png), or None
+    when the run has none for it. Checks the disk: call it in a worker."""
+    folder = run.blur_folder if run is not None else ''
+    if not folder:
+        return None
+    name = ntpath.splitext(ntpath.basename(str(slide_path)))[0]
+    if ntpath.splitext(name)[1].casefold() in ('.svs','.ndpi'):
+        name = ntpath.splitext(name)[0]
+    path = os.path.join(folder,name+'.png')
+    return path if os.path.isfile(path) else None
 
 
 @dataclass(frozen=True)
@@ -105,6 +142,9 @@ class SideRun:
     @property
     def mapping_folder(self):
         return self.run.mapping_folder
+
+    def blur_mask(self,slide):
+        return blur_mask_path(self.run,slide.path)
 
     def find(self,name):
         """The run's slide named name (a WSI name, any letter case), or None."""

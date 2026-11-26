@@ -7,16 +7,21 @@ import cv2
 import numpy as np
 from analysis_settings import DEFAULT, parameters
 from engine import reconstruct
+from mask_pixels import read_blur_mask
 from wsi_data import read_base_image, read_image, validate_mapping_csv, validate_slide_names
 
 
-def qc_blur(raw_blur,mask):
+def qc_blur(raw_blur,mask,ssim=None):
     """The grey area of a heatmap: the CSV's blurred and QC patches inside the tissue,
-    closed (15x15, twice) as the viewer always has."""
+    closed (15x15, twice) as the viewer always has, plus a run's SSIM blur (ssim, a
+    bool array, already cleaned by the pipeline) inside the tissue."""
     raw_blur = raw_blur.copy()
     raw_blur[mask == 0] = False
-    return cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,
+    blur = cv2.morphologyEx(raw_blur.astype(np.uint8),cv2.MORPH_CLOSE,
                             np.ones((15,15),np.uint8),iterations=2)>0
+    if ssim is not None:
+        blur |= ssim & (mask != 0)
+    return blur
 
 
 @dataclass
@@ -25,15 +30,18 @@ class SuppliedStudy:
     mask: object
     reconstructed: tuple
     paths: dict
+    ssim: object = None   # the run's SSIM blur (bool array), or None without one
 
     def close(self):
         """Discard unpublished arrays only. Never remove or modify input files."""
-        self.base = self.mask = self.reconstructed = None
+        self.base = self.mask = self.reconstructed = self.ssim = None
 
 
-def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,fraction=None,analysis=DEFAULT):
+def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,fraction=None,analysis=DEFAULT,
+                        blur_path=None):
     """Read/validate all inputs before publication. Masks are never resized.
-    analysis: the magnification and stride of the CSV's mapping run.
+    analysis: the magnification and stride of the CSV's mapping run. blur_path: the
+    run's SSIM blur mask for this WSI, or None.
 
     Native reads finish before cancellation is observed. Fractions count actual
     completed work; a native read has no artificial intermediate progress.
@@ -80,14 +88,15 @@ def load_supplied_study(base_path,mask_path,csv_path,cancel=None,progress=None,f
     report(.95)
     stage('Applying supplied tissue mask')
     # Preserve the viewer's existing QC operations, and the supplied mask pixels.
-    blur = qc_blur(raw_blur,mask)
+    ssim = read_blur_mask(blur_path,mask.shape) if blur_path else None
+    blur = qc_blur(raw_blur,mask,ssim)
     report(.99)
     stage('Finalizing slide')
     for key,path in paths.items():
         if fingerprint(path) != before[key]:
             raise ValueError(f'{key.capitalize()} input changed during loading; reload the slide.')
     check_cancel()
-    result = SuppliedStudy(base,mask,(distance,blur,distances,labels,skipped,patches),paths)
+    result = SuppliedStudy(base,mask,(distance,blur,distances,labels,skipped,patches),paths,ssim)
     report(1.)
     return result
 

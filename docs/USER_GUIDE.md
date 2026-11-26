@@ -114,6 +114,13 @@ in it, in the folder itself or one of its subfolders:
   pixel that is not black is tissue, including grey blur areas. Its size must match
   the WSI's 2.5x level, as any mask's must.
 - **Mapping CSVs.** From `mapping`, one per WSI, named like it.
+- **SSIM blur.** A deployment run can also hold `ssim_blur\<organ>\Blur_Mask\<wsi>.png`:
+  the areas its SSIM check found blurred. Their patches are left out of the mapping
+  CSV, so without this they would show as tissue without a heatmap. When the run has
+  them, each slide's SSIM blur is drawn grey on the heatmap like the CSV's blur, and
+  Results adds **Blur %**: the share of the tissue shown grey. Anomaly % and the
+  score are as the run computed them, from the CSV's patches. A run without an
+  `ssim_blur` folder (such as a development run) shows no Blur %.
 - **Settings.** Magnification, stride and, when `custom_th` is true, the thresholds
   come from the run's `config_knn*.json` (see [Magnification and stride](#magnification-and-stride)
   and [Thresholds from the run](#thresholds-from-the-run)).
@@ -534,8 +541,8 @@ closing Manual Inputs slides the card so it stays centred, and both sides line u
   a run folder on it; the window's slide collection is not changed. The run's slides
   are read, then:
   - when the other side shows a WSI, **that WSI opens from the run on this side**,
-    with the run's own CSV, heatmap mask, magnification and stride, and thresholds
-    (`custom_th`); no second search. A WSI that is not in the run is
+    with the run's own CSV, heatmap mask, magnification and stride, thresholds
+    (`custom_th`) and SSIM blur; no second search. A WSI that is not in the run is
     named in a notice, and the side stays empty;
   - in either case the search above then lists **this run's** slides (its title reads
     *Slides of …*), to pick another.
@@ -580,8 +587,8 @@ slide is independent: changing either tab does not change the other.
   again, press Esc or click elsewhere to close it):
   - **Choose Run Folder…**: the WSI shown takes its files from another run, for
     example to compare two runs of one WSI side by side. The image is kept (not read
-    again); the run's mapping CSV, heatmap mask, magnification and stride, and thresholds
-    (`custom_th`) are loaded for it. A side that shows the same WSI as
+    again); the run's mapping CSV, heatmap mask, magnification and stride, thresholds
+    (`custom_th`) and SSIM blur are loaded for it. A side that shows the same WSI as
     the other gets its own copy, so the other side does not change. A WSI that the
     run does not hold is named in a notice, and the side stays as it was. For
     example: clear the left side, **Use the Same WSI as Right**, then **Choose Run
@@ -759,7 +766,7 @@ image's files) and confirms when it is done.
 - The suggested CSV filename is `WSI_Results_YourName_YYYY-MM-DD.csv`; you can
   change it in the save dialog. Unsupported filename characters are replaced.
 - Each CSV row records the thresholds and opacity the shown heatmap was made with,
-  its image's `title` (empty without one), and its results at those settings
+  its image's `title` (empty without one), `blur_percent` (with a run's SSIM blur), and its results at those settings
   (`anomaly_percent`, `anomaly_score`, `nonoverlapping_patches`). Shared views
   record the same results.
   A threshold typed just before exporting, or one that cannot be used (such as an

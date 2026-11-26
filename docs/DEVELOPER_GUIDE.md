@@ -320,6 +320,20 @@ while loading. **Clear Collection** is always shown and only enabled when there
 is something to clear, so the section never changes height. **Clear
 Collection** confirms with a notice.
 
+### SSIM blur
+
+`RunFolder.blur_folder` is `ssim_blur\<organ>\Blur_Mask` beside the slide list, when a
+deployment run has one (`run_folder.ssim_blur_folder`). `CollectionController.applied_run`
+is the run of the last successful load; `blur_mask(slide)` names a slide's
+`<wsi>.png` there (checked in the load worker). `load_supplied_study(blur_path=...)`
+reads it (`mask_pixels.read_blur_mask`: not black and not transparent, cut or padded
+to the tissue mask) and `supplied_loading.qc_blur` makes the grey area: the CSV's
+blur closed as before, plus the SSIM blur, inside the tissue. `Slide.ssim_blur` keeps
+it, so every rebuild (`start_build`) adds it again. `WsiTab.blur_percentage` (cached
+per blur and mask) is the grey share of the tissue, shown as **Blur %** in Results,
+`blur_percent` in the settings CSV and in shared views' results, only for slides with
+SSIM blur.
+
 ### A run folder per Compare side
 
 An empty side's card (`slide_picker.PaneSlideCard`) has its own `RunDropZone`.
@@ -328,7 +342,8 @@ loading card (`run_folder.index_run`: the same `index_input` / `combine_collecti
 as the window's collection) into a `run_folder.SideRun` (run + snapshot). The card
 then searches that snapshot (`PaneLibrarySearch.use_snapshot`), and the WSI the other
 side shows is found by name (`SideRun.find`) and opened with
-`start_pane_library_load(..., side=SideRun)`: mapping folder from the side's run, and no collection stamp, so Reload Collection does not follow it. The
+`start_pane_library_load(..., side=SideRun)`: mapping folder and SSIM blur from the
+side's run, and no collection stamp, so Reload Collection does not follow it. The
 card is part of the right pane, so in Dual it is in the second window too.
 
 Over a side's image, `pane_caption` shows one `SourceChip`, a small Menu-style button
@@ -339,7 +354,7 @@ click on the open chip closes it); chip and menu share one width: the chip is at
 least `SourceChip.MIN_WIDTH` (240 px) on every side, wider only for a long run name,
 and the menu takes the chip's width as it opens (`fit_menu_width`): **Choose Run Folder…**
 (`pick_pane_run`; with an image shown, `switch_pane_run` reads the run, finds the WSI
-by name and loads only its heatmap mask, CSV, settings and thresholds in
+by name and loads only its heatmap mask, CSV, settings, thresholds and SSIM blur in
 the worker, keeping the image; the side gets its own Slide via `own_slide`) and
 **Replace Base Image / Tissue Mask / Mapping CSV…** (`load`). A file chosen by hand
 clears `run_name`. Its box is

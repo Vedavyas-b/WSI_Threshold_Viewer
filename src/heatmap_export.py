@@ -135,13 +135,14 @@ def unique_path(path):
 
 
 def settings_row(paths,setting,lower,upper,opacity,anomaly=None,patches=None,exported_by='',exported_at='',
-                 mask_provenance=None,score=None,title='',analysis=DEFAULT):
+                 mask_provenance=None,score=None,title='',analysis=DEFAULT,blur=None):
     """One row of the settings CSV: a WSI's inputs, one threshold setting, the image's
     title, its results (anomaly percentage, anomaly score and non-overlapping patches),
     its mapping run's magnification and stride (analysis) and who exported it when."""
     return dict(base=paths['base'],mask=paths.get('mask',''),mapping=paths['csv'],setting=setting,title=title,
                 LT=lower,UT=upper,anomaly_percent='' if anomaly is None else round(float(anomaly),4),
                 anomaly_score='' if score is None else round(float(score),4),
+                blur_percent='' if blur is None else round(float(blur),4),
                 nonoverlapping_patches='' if patches is None else patches,
                 cutoff=ANOMALY_CUTOFF,opacity=opacity,**mapping_parameters(analysis),
                 exported_by=exported_by,exported_at=exported_at,
