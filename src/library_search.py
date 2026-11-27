@@ -7,6 +7,7 @@
 from html import escape
 import re
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from ui_theme import shade
 from native_controls import FadingScrollBar
 from slide_library import LibrarySnapshot
 from share_paths import shown_path
@@ -20,7 +21,7 @@ def highlighted_html(name, query):
         return escape(name)
     for match in re.finditer(re.escape(query), name, re.IGNORECASE):
         parts.append(escape(name[start:match.start()]))
-        parts.append('<span style="font-weight:700; color:#0f7e87;">'
+        parts.append(f'<span style="font-weight:700; color:{shade("#0f7e87")};">'
                      + escape(match.group()) + '</span>')
         start = match.end()
     parts.append(escape(name[start:]))
@@ -41,7 +42,7 @@ def search_icon():
     pixmap.fill(C.Qt.transparent)
     painter = G.QPainter(pixmap)
     painter.setRenderHint(G.QPainter.Antialiasing)
-    pen = G.QPen(G.QColor('#64748b'), 2.5)
+    pen = G.QPen(G.QColor(shade('#64748b')), 2.5)
     pen.setCapStyle(C.Qt.RoundCap)
     painter.setPen(pen)
     painter.drawEllipse(C.QRectF(6, 5, 17, 17))
@@ -118,7 +119,7 @@ class SuggestionRow(W.QFrame):
         kind = getattr(slide,'source_type',None)
         self.source_badge.setVisible(kind is not None)
         if kind is not None:
-            background,foreground = SOURCE_BADGES[kind]
+            background,foreground = (shade(colour) for colour in SOURCE_BADGES[kind])
             self.source_badge.setText(kind)
             self.source_badge.setStyleSheet(f'background: {background}; color: {foreground}; border: none; border-radius: 4px; font-size: 11px;')
         self.hint.setVisible(bool(slide.folder_hint))

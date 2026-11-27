@@ -14,11 +14,12 @@ right image's thresholds, moved from the main sidebar while the image is here, a
 copies of the shared controls kept in step with the tab.
 """
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from ui_theme import shade
 
 from collection_controls import CollectionLabel
 from collection_controls import CollectionControls
 from analysis_settings import MASK_MAGNIFICATION
-from native_controls import (CopyNotice, DropdownToolButton, MagnificationBar, MonitorsButton, OpacitySlider,
+from native_controls import (CopyNotice, DropdownToolButton, MagnificationBar, MonitorsButton, MoonToggle, OpacitySlider,
                              PercentField, SidebarCard, SidebarDrawer, ToggleSwitch, crossfade)
 from title_bar import PaintedTitleBar
 from slide_view import NOTICE_SHADE, paint_notice_card
@@ -99,6 +100,10 @@ class CompanionSidebar(W.QWidget):
         self.overlay.toggled.connect(self.set_overlay)
         form.addWidget(self.overlay)
         self.link = self.copy_toggle(form,tab.link_views)
+        self.difference = self.copy_toggle(form,tab.difference)   # drawn on this window's image
+        # Its Show panel, as under the main window's switch (opened and closed on its own).
+        self.difference_picker = tab.new_difference_picker(lambda:tab.view_b.setFocus(C.Qt.OtherFocusReason))
+        form.addWidget(self.difference_picker)
         # The right image's zoom, as the main sidebar's (MagnificationBar).
         self.zoom = MagnificationBar()
         self.zoom.chosen.connect(self.zoom_right)
@@ -264,13 +269,17 @@ class CompanionSidebar(W.QWidget):
     def refresh(self,*_):
         """Show the tab's current settings, without sending anything back."""
         tab = self.tab
-        controls = (self.same,self.compare,self.link,self.overlay,self.opacity,self.opacity_slider)
+        controls = (self.same,self.compare,self.link,self.difference,self.overlay,self.opacity,self.opacity_slider)
         blockers = [C.QSignalBlocker(control) for control in controls]
         try:
-            for copy in (self.same,self.compare,self.link):
+            for copy in (self.same,self.compare,self.link,self.difference):
                 copy.setChecked(copy.source.isChecked())
                 copy.setVisible(not copy.source.isHidden())
                 copy.setEnabled(copy.source.isEnabled())
+            # Its tooltip says what it needs while it cannot be used.
+            self.difference.setToolTip(tab.difference.toolTip())
+            self.difference_picker.setVisible(not tab.difference_picker.isHidden())
+            tab.sync_difference_picker(self.difference_picker)
             # Compare is always on for a tab shown here; it is turned off in the main
             # window (which would also take the image out of this one).
             self.compare.setEnabled(False)
@@ -423,7 +432,7 @@ class CompanionTab(W.QTabBar):
             text_rect.setRight(text_rect.right()-bar.badge_space(found))
         painter.setClipRect(text_rect,C.Qt.IntersectClip)
         # As the main tab bar: the selected tab's name dark, the others grey.
-        painter.setPen(G.QColor('#1d2939' if index == self.currentIndex() else '#64748b'))
+        painter.setPen(G.QColor(shade('#1d2939' if index == self.currentIndex() else '#64748b')))
         painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,
                          elide_tab_name(self.fontMetrics(),self.tabText(index),max(0,text_rect.width())))
         painter.restore()
@@ -487,7 +496,8 @@ class PageVeil(W.QWidget):
     on the same timings as those cards. It takes the clicks, so the faded image
     cannot be zoomed or panned meanwhile."""
     SHADE = NOTICE_SHADE                # the image views' card shade: the tissue stays clear
-    SOLID = G.QColor(226,232,240)       # the image area's own colour, over an empty side
+    # The image area's own colour (#e2e8f0, the workspace's), over an empty side.
+    SOLID = property(lambda self:G.QColor(shade('#e2e8f0','canvas')))
 
     def __init__(self,frame,solid=None):
         super().__init__(frame)
@@ -630,6 +640,7 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         # and minimizes it to a small bar. It takes the main window's style and
         # shortcuts, and goes when the main window goes.
         super().__init__(None,C.Qt.Window)
+        self.setProperty('themedStyle',True)   # ui_theme.apply_theme restyles it with the main one
         self.setStyleSheet(main.styleSheet())
         main.destroyed.connect(self.deleteLater)
         self.main = main
@@ -703,6 +714,10 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
             button.setMenu(menu)
             button.setPopupMode(W.QToolButton.InstantPopup)
             row.addWidget(button)
+        # Dark mode, as beside the main window's Help: it switches the whole app.
+        self.theme_button = MoonToggle(40)
+        self.theme_button.toggled.connect(main.theme_button.setChecked)
+        row.addWidget(self.theme_button)
         bar.addWidget(commands)
 
     # ----- the Dual tabs

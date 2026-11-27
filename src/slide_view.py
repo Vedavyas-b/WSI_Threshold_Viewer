@@ -1,6 +1,7 @@
 """The slide image view: base image and heatmap layers, zoom, fit, pan and the notice card."""
 import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from ui_theme import shade
 from uuid import uuid4
 from native_controls import touchpad_scroll
 from workspace_loading import WorkspaceLoading
@@ -35,13 +36,15 @@ def paint_notice_card(painter,rect,title,text):
     width = min(rect.width()-32,max(metrics.horizontalAdvance(title),metrics.horizontalAdvance(text))+56)
     height = metrics.height()*2+30
     card = C.QRectF(rect.center().x()-width/2,rect.center().y()-height/2,width,height)
-    painter.setPen(G.QPen(G.QColor('#dce2ea'),1))
-    painter.setBrush(G.QColor(255,255,255,235))
+    painter.setPen(G.QPen(G.QColor(shade('#dce2ea')),1))
+    card_colour = G.QColor(shade('#ffffff'))
+    card_colour.setAlpha(235)
+    painter.setBrush(card_colour)
     painter.drawRoundedRect(card,10,10)
     text_rect = card.adjusted(12,15,-12,-15)
-    painter.setPen(G.QColor('#334155'))
+    painter.setPen(G.QColor(shade('#334155')))
     painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignTop,title)
-    painter.setPen(G.QColor('#64748b'))
+    painter.setPen(G.QColor(shade('#64748b')))
     painter.drawText(text_rect,C.Qt.AlignHCenter | C.Qt.AlignBottom,metrics.elidedText(text,C.Qt.ElideRight,int(text_rect.width())))
 
 
@@ -57,6 +60,10 @@ class SlideView(W.QGraphicsView):
     # When the last touchpad step came (native_controls.touchpad_scroll).
     last_touchpad_scroll = float('-inf')
 
+    def refresh_theme(self):
+        """The grey around the slide, in the current mode (ui_theme.apply_theme)."""
+        self.setBackgroundBrush(G.QColor(shade('#e2e8f0','canvas')))
+
     def __init__(self):
         super().__init__()
         self.setAcceptDrops(False)
@@ -66,7 +73,7 @@ class SlideView(W.QGraphicsView):
         # Keep Qt's scroll ranges for drag/wheel navigation without visible bars.
         self.setHorizontalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
-        self.setBackgroundBrush(G.QColor('#e2e8f0'))
+        self.refresh_theme()   # the grey around the slide
         # Repaint the visible viewport as one frame while panning and zooming.
         self.setViewportUpdateMode(W.QGraphicsView.FullViewportUpdate)
         self.setScene(W.QGraphicsScene(self))
@@ -438,7 +445,7 @@ class SlideView(W.QGraphicsView):
         super().paintEvent(event)
         if self.item.pixmap().isNull():
             painter = G.QPainter(self.viewport())
-            painter.setPen(G.QColor('#64748b'))
+            painter.setPen(G.QColor(shade('#64748b')))
             painter.setFont(G.QFont('Segoe UI',18))
             rect = self.viewport().rect()
             painter.drawText(rect.adjusted(20,-30,-20,-30),C.Qt.AlignCenter,'Your Slide Workspace')
@@ -453,8 +460,8 @@ class SlideView(W.QGraphicsView):
             self.paint_notice(*self.fading_notice,self.notice_alpha)
         elif self.detail_error or self.detail_notice:
             painter = G.QPainter(self.viewport())
-            painter.fillRect(C.QRect(8,8,min(self.viewport().width()-16,480),36),G.QColor('#fff4d6'))
-            painter.setPen(G.QColor('#624600'))
+            painter.fillRect(C.QRect(8,8,min(self.viewport().width()-16,480),36),G.QColor(shade('#fff4d6')))
+            painter.setPen(G.QColor(shade('#624600')))
             painter.drawText(C.QRect(16,8,self.viewport().width()-32,36),C.Qt.AlignVCenter,
                              self.detail_error or self.detail_notice)
             painter.end()

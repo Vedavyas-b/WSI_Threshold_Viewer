@@ -1,5 +1,6 @@
 """Small reusable widgets: the toggle switch, number and threshold fields, and the bottom notice."""
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from ui_theme import is_dark, shade, themed
 import math
 import time
 
@@ -143,7 +144,7 @@ class DropdownArrow(C.QObject):
         painter.setRenderHint(G.QPainter.Antialiasing)
         painter.translate(center)
         painter.rotate(self.angle)
-        pen = G.QPen(G.QColor(color),1.5)
+        pen = G.QPen(G.QColor(shade(color)) if isinstance(color,str) else G.QColor(color),1.5)
         pen.setCapStyle(C.Qt.RoundCap)
         pen.setJoinStyle(C.Qt.RoundJoin)
         painter.setPen(pen)
@@ -221,11 +222,11 @@ class SourceChip(W.QPushButton):
         baseline = self.height()/2+(metrics.ascent()-metrics.descent())/2
         x = float(self.LEFT)
         if self.prefix:
-            painter.setPen(G.QColor(self.PREFIX_COLOR))
+            painter.setPen(G.QColor(shade(self.PREFIX_COLOR)))
             painter.drawText(C.QPointF(x,baseline),self.prefix)
             x += metrics.horizontalAdvance(self.prefix)+self.GAP
         room = max(10,int(self.width()-x-self.RIGHT))
-        painter.setPen(G.QColor(self.WARNING_COLOR if self.warning else self.TEXT_COLOR))
+        painter.setPen(G.QColor(shade(self.WARNING_COLOR if self.warning else self.TEXT_COLOR)))
         painter.drawText(C.QPointF(x,baseline),metrics.elidedText(self.full_text,C.Qt.ElideMiddle,room))
         width = max(7.,metrics.capHeight()*.85)
         self.arrow.paint(painter,C.QPointF(self.width()-self.ARROW_RIGHT,baseline-metrics.capHeight()/2),
@@ -243,6 +244,23 @@ class SourceDropdown(W.QFrame):
     OPEN_MS,OPEN_CURVE = 160,C.QEasingCurve.OutCubic
     CLOSE_MS,CLOSE_CURVE = 120,C.QEasingCurve.InCubic
     SLIDE = 6   # pixels travelled while opening; closing lifts by part of it
+    # In the light colours; refresh_theme applies them in the current mode.
+    STYLE = """
+            SourceDropdown { background: transparent; border: none; }
+            QFrame#sourceDropdownPanel { background: #ffffff; border: 1px solid #dce2ea; border-radius: 8px; }
+            QPushButton { text-align: left; color: #1d2939; background: transparent;
+                          border: none; border-radius: 6px; padding: 8px 24px 8px 14px; margin: 1px 0; }
+            QPushButton:hover, QPushButton:focus { background: #eef6f7; color: #0b5f66; }
+            QPushButton:disabled { color: #94a3b8; background: transparent; }
+            QPushButton[pickerSelected="true"], QPushButton[pickerSelected="true"]:disabled {
+                background: #eef6f7; color: #0b5f66;
+            }
+            QFrame#sourceDropdownLine { background: #e2e8f0; border: none; margin: 0; }
+        """
+
+    def refresh_theme(self):
+        """Light or dark mode changed (ui_theme.apply_theme)."""
+        self.setStyleSheet(themed(self.STYLE))
 
     def __init__(self,anchor,parent):
         super().__init__(parent)
@@ -261,17 +279,7 @@ class SourceDropdown(W.QFrame):
         self.items = W.QVBoxLayout(self.panel)
         self.items.setContentsMargins(6,6,6,6)
         self.items.setSpacing(0)
-        self.setStyleSheet("""
-            SourceDropdown { background: transparent; border: none; }
-            QFrame#sourceDropdownPanel { background: #ffffff; border: 1px solid #dce2ea; border-radius: 8px; }
-            QPushButton { text-align: left; color: #1d2939; background: transparent;
-                          border: none; border-radius: 6px; padding: 8px 24px 8px 14px; margin: 1px 0; }
-            QPushButton:hover, QPushButton:focus { background: #eef6f7; color: #0b5f66; }
-            QPushButton:disabled { color: #94a3b8; background: transparent; }
-            QPushButton[pickerSelected="true"], QPushButton[pickerSelected="true"]:disabled {
-                background: #eef6f7; color: #0b5f66;
-            }
-        """)
+        self.refresh_theme()
         self.effect = W.QGraphicsOpacityEffect(self)
         self.setGraphicsEffect(self.effect)
         self.closing = False
@@ -318,7 +326,7 @@ class SourceDropdown(W.QFrame):
     def addSeparator(self):
         line = W.QFrame()
         line.setFixedHeight(1)
-        line.setStyleSheet('background: #e2e8f0; border: none; margin: 0;')
+        line.setObjectName('sourceDropdownLine')   # coloured by STYLE
         self.items.addSpacing(5)
         self.items.addWidget(line)
         self.items.addSpacing(5)
@@ -483,7 +491,7 @@ class TabAddButton(W.QToolButton):
         painter = W.QStylePainter(self)
         painter.drawComplexControl(W.QStyle.CC_ToolButton,option)
         painter.setRenderHint(G.QPainter.Antialiasing)
-        pen = G.QPen(G.QColor('#0f7e87' if self.underMouse() else '#64748b'),1.6)
+        pen = G.QPen(G.QColor(shade('#0f7e87' if self.underMouse() else '#64748b')),1.6)
         pen.setCapStyle(C.Qt.RoundCap)
         painter.setPen(pen)
         center = C.QRectF(self.rect()).center()
@@ -522,7 +530,7 @@ class FadingScrollBar(W.QScrollBar):
         painter.setRenderHint(G.QPainter.Antialiasing)
         painter.setOpacity(self.fade_opacity)
         painter.setPen(C.Qt.NoPen)
-        painter.setBrush(G.QColor('#94a3b8' if self.underMouse() or self.isSliderDown() else '#b8c5d4'))
+        painter.setBrush(G.QColor(shade('#94a3b8' if self.underMouse() or self.isSliderDown() else '#b8c5d4')))
         painter.drawRoundedRect(C.QRectF(thumb),2,2)
         painter.end()
 
@@ -671,7 +679,7 @@ class SidebarHandle(W.QToolButton):
         painter.drawComplexControl(W.QStyle.CC_ToolButton,option)   # background and border from the style sheet
         painter.setRenderHint(G.QPainter.Antialiasing)
         active = self.underMouse() or self.hasFocus()
-        pen = G.QPen(G.QColor('#0f7e87' if active else '#64748b'),1.75)
+        pen = G.QPen(G.QColor(shade('#0f7e87' if active else '#64748b')),1.75)
         pen.setCapStyle(C.Qt.RoundCap)
         pen.setJoinStyle(C.Qt.RoundJoin)
         painter.setPen(pen)
@@ -814,14 +822,14 @@ class ToggleSwitch(W.QCheckBox):
         else:
             off,on = '#cbd5e1','#0f7e87'
         # Blend the track colour from off to on by the knob position.
-        off,on = G.QColor(off),G.QColor(on)
+        off,on = G.QColor(shade(off)),G.QColor(shade(on))
         color = G.QColor.fromRgbF(*(a+(b-a)*self.knob for a,b in zip(off.getRgbF()[:3],on.getRgbF()[:3])))
         painter.setPen(C.Qt.NoPen)
         painter.setBrush(color)
         painter.drawRoundedRect(track,10,10)
-        painter.setBrush(G.QColor('#ffffff'))
+        painter.setBrush(G.QColor(shade('#ffffff','knob')))
         painter.drawEllipse(C.QRectF(4+14*self.knob,y+3,14,14))
-        painter.setPen(G.QColor('#1d2939' if self.isEnabled() else '#94a3b8'))
+        painter.setPen(G.QColor(shade('#1d2939' if self.isEnabled() else '#94a3b8')))
         painter.setFont(self.font())
         painter.drawText(self.rect().adjusted(48,0,-2,0),C.Qt.AlignLeft | C.Qt.AlignVCenter,self.text())
         painter.end()
@@ -885,14 +893,21 @@ class MonitorsButton(W.QToolButton):
         return C.QSize(self.WIDTH,self.HEIGHT)
 
     def colors(self):
-        """(outline, fill, monitors) for the current state."""
+        """(outline, fill, monitors) for the current state, in the current mode."""
         if not self.isEnabled():
-            return '#e2e8f0','#f8fafc','#cbd5e1'
-        if self.isChecked():
-            return '#0f7e87','#dceff0' if self.underMouse() else '#eef8f8','#0f7e87'
-        if self.underMouse():
-            return '#b4d8dc','#eef6f7','#0f7e87'
-        return '#cbd5e1','#ffffff','#64748b'
+            colors = '#e2e8f0','#f8fafc','#cbd5e1'
+        elif self.isChecked():
+            colors = '#0f7e87','#dceff0' if self.underMouse() else '#eef8f8','#0f7e87'
+        elif self.underMouse():
+            colors = '#b4d8dc','#eef6f7','#0f7e87'
+        else:
+            colors = '#cbd5e1','#ffffff','#64748b'
+        return tuple(shade(color) for color in colors)
+
+    def refresh_theme(self):
+        """Light or dark mode changed: the new colours at once, without a fade."""
+        self.color_fade.stop()
+        self.display_colors = tuple(G.QColor(color) for color in self.colors())
 
     def paintEvent(self,event):
         outline,fill,ink = self.display_colors
@@ -927,7 +942,7 @@ class MonitorsButton(W.QToolButton):
         painter.drawText(C.QPointF(group_left+icon_width+label_gap-text_bounds.left(),
                                   rect.center().y()-text_bounds.center().y()),'Dual')
         if self.hasFocus() and self.property('keyboardFocus'):
-            painter.setPen(G.QPen(G.QColor('#0f7e87'),1))
+            painter.setPen(G.QPen(G.QColor(shade('#0f7e87')),1))
             painter.setBrush(C.Qt.NoBrush)
             painter.drawRoundedRect(rect.adjusted(-.5,-.5,.5,.5),self.RADIUS+1,self.RADIUS+1)
         painter.end()
@@ -1173,7 +1188,10 @@ class ThresholdSlider(W.QWidget):
     released = C.Signal()
     HANDLE = 16
     TRACK = 4
-    TEAL,TRACK_COLOR,DISABLED = G.QColor('#0f7e87'),G.QColor('#e2e8f0'),G.QColor('#cbd5e1')
+    # Read while painting, so they follow light and dark mode.
+    TEAL = property(lambda self:G.QColor(shade('#0f7e87')))
+    TRACK_COLOR = property(lambda self:G.QColor(shade('#e2e8f0')))
+    DISABLED = property(lambda self:G.QColor(shade('#cbd5e1')))
 
     def __init__(self,placeholder=(500.,580.),parent=None):
         super().__init__(parent)
@@ -1352,7 +1370,7 @@ class ThresholdSlider(W.QWidget):
         for name,x in (('lower',a),('upper',b)):
             active = enabled and (self.dragging == name or (not self.dragging and self.hovered == name))
             painter.setPen(G.QPen(accent if not empty else (self.TEAL if enabled else self.DISABLED),1))
-            painter.setBrush(G.QColor('#eef8f8') if active else G.QColor('#f8fafc' if not enabled else '#ffffff'))
+            painter.setBrush(G.QColor(shade('#eef8f8')) if active else G.QColor(shade('#f8fafc' if not enabled else '#ffffff')))
             painter.drawEllipse(C.QPointF(x,middle),radius,radius)
         painter.end()
 
@@ -1395,7 +1413,7 @@ class ResetButton(W.QPushButton):
         painter = G.QPainter(self)
         painter.setRenderHint(G.QPainter.Antialiasing)
         painter.setPen(C.Qt.NoPen)
-        color = G.QColor('#f8fafc')
+        color = G.QColor(shade('#f8fafc'))
         color.setAlphaF(.72*self.veil)
         painter.setBrush(color)
         painter.drawRoundedRect(C.QRectF(self.rect()),11,11)
@@ -1424,8 +1442,8 @@ class DisclosureButton(W.QToolButton):
         painter = W.QStylePainter(self)
         painter.drawComplexControl(W.QStyle.CC_ToolButton,option)   # background and border from the style sheet
         painter.setRenderHint(G.QPainter.Antialiasing)
-        active = self.underMouse() or self.hasFocus()
-        color = G.QColor('#0f7e87' if active else '#475569')
+        active = self.isEnabled() and (self.underMouse() or self.hasFocus())
+        color = G.QColor(shade('#0f7e87' if active else '#475569' if self.isEnabled() else '#94a3b8'))
         pen = G.QPen(color,1.6)
         pen.setCapStyle(C.Qt.RoundCap)
         pen.setJoinStyle(C.Qt.RoundJoin)
@@ -1496,12 +1514,12 @@ def crossfade(widget,duration_ms=None):
 
 class AdvancedInputs(W.QWidget):
     """Clip fixed-size content while animating its visible height."""
-    def __init__(self,parent=None):
+    def __init__(self,parent=None,title='Manual Inputs'):
         super().__init__(parent)
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(0)
-        self.button = DisclosureButton('Manual Inputs')
+        self.button = DisclosureButton(title)
         layout.addWidget(self.button)
         self.clip = W.QWidget()
         self.clip.setFixedHeight(0)
@@ -1543,6 +1561,90 @@ class AdvancedInputs(W.QWidget):
         self.animation.start()
 
 
+class DifferenceChoices(AdvancedInputs):
+    """What Show Difference draws, opened in place under its switch as Manual Inputs
+    is: All, Both, Left only and Right only, each a full-width button with its colour
+    and its share of the compared tissue. The chosen one is marked as a loaded input
+    button is. chosen(key) is sent when another one is clicked."""
+    chosen = C.Signal(str)
+    # (key, label, index into the colours; None for All, which shows all three)
+    CHOICES = (('all','All',None),('both','Both',0),('left','Left only',1),('right','Right only',2))
+    SWATCH = 10
+
+    def __init__(self,colours,parent=None):
+        super().__init__(parent,'Show: All')
+        self.current = 'all'
+        self.buttons,self.shares = {},{}
+        for key,label,index in self.CHOICES:
+            button = W.QPushButton()
+            button.setProperty('loaded',False)
+            button.setAccessibleName(label)
+            row = W.QHBoxLayout(button)
+            row.setContentsMargins(12,0,12,0)
+            row.setSpacing(5)
+            for colour in (colours if index is None else (colours[index],)):
+                swatch = W.QLabel()
+                swatch.setFixedSize(self.SWATCH,self.SWATCH)
+                swatch.setStyleSheet('background: #%02x%02x%02x; border-radius: 2px;' % tuple(colour))
+                row.addWidget(swatch,0,C.Qt.AlignVCenter)
+            row.addSpacing(3)
+            name = W.QLabel(label)
+            share = W.QLabel()
+            for text in (name,share):
+                text.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+            row.addWidget(name,0,C.Qt.AlignVCenter)
+            row.addStretch()
+            row.addWidget(share,0,C.Qt.AlignVCenter)
+            button.clicked.connect(lambda checked=False,k=key:self.choose(k))
+            self.form.addWidget(button)
+            self.buttons[key],self.shares[key] = button,share
+            button.texts = (name,share)
+        self.set_choice('all')
+
+    def label(self,key):
+        return next(label for choice,label,_ in self.CHOICES if choice == key)
+
+    def set_choice(self,key):
+        """Show key as chosen, without sending chosen."""
+        if key == getattr(self,'shown',None):
+            return   # the tab sets it on every update
+        self.current = self.shown = key
+        self.button.setText('Show: '+self.label(key))
+        self.button.update()
+        for choice,button in self.buttons.items():
+            button.setProperty('loaded',choice == key)
+            button.style().unpolish(button)
+            button.style().polish(button)
+            # The text as a loaded input button's (the theme's [loaded="true"] colour).
+            for text in button.texts:
+                text.setStyleSheet('background: transparent;'+(f' color: {shade("#0b5f66")};' if choice == key else ''))
+
+    def refresh_theme(self):
+        """Light or dark mode changed: the chosen button's text again (set_choice)."""
+        current,self.shown = self.current,None
+        self.set_choice(current)
+
+    def set_shares(self,counts):
+        """Each choice's share of the compared tissue from counts (compared, both, left
+        only, right only; All is any of them), or nothing while there are none."""
+        compared,*groups = counts if counts else (0,0,0,0)
+        values = dict(zip(('both','left','right'),groups),all=sum(groups))
+        for key,share in self.shares.items():
+            share.setText(f'{100*values[key]/compared:.2f}%' if compared else '')
+            self.buttons[key].setAccessibleName(f'{self.label(key)} {share.text()}'.strip())
+
+    def set_available(self,on):
+        """Usable only while the difference is shown; closed while it is not."""
+        if not on and self.button.isChecked():
+            self.button.setChecked(False)
+        self.setEnabled(on)
+
+    def choose(self,key):
+        if key != self.current:
+            self.set_choice(key)
+            self.chosen.emit(key)
+
+
 class ThresholdField(W.QLineEdit):
     """A number entry that starts empty and shows an example placeholder."""
     valueChanged = C.Signal(object)
@@ -1553,9 +1655,7 @@ class ThresholdField(W.QLineEdit):
         super().__init__()
         self.setObjectName('thresholdField')
         self.setPlaceholderText(placeholder)
-        palette = self.palette()
-        palette.setColor(G.QPalette.PlaceholderText,G.QColor('#94a3b8'))
-        self.setPalette(palette)
+        self.refresh_theme()
         validator = G.QDoubleValidator(0,maximum,3,self)
         validator.setNotation(G.QDoubleValidator.StandardNotation)
         validator.setLocale(C.QLocale.c())
@@ -1565,6 +1665,12 @@ class ThresholdField(W.QLineEdit):
         self.focus_after_enter = None
         self.partner = None
         self.limit_provider = None
+
+    def refresh_theme(self):
+        """The example placeholder's grey, in the current mode."""
+        palette = self.palette()
+        palette.setColor(G.QPalette.PlaceholderText,G.QColor(shade('#94a3b8')))
+        self.setPalette(palette)
 
     def value(self):
         """The committed threshold, or None when the field is empty."""
@@ -1737,7 +1843,7 @@ class ChoiceField(W.QToolButton):
         painter = W.QStylePainter(self)
         painter.drawComplexControl(W.QStyle.CC_ToolButton,option)
         color = G.QColor(self.palette().color(G.QPalette.ButtonText) if self.isEnabled()
-                         else G.QColor(self.DISABLED_COLOR))
+                         else G.QColor(shade(self.DISABLED_COLOR)))
         width = self.arrow_width()
         # The chevron ends at the fields' right padding; the value ends just before it.
         right = self.width()-10
@@ -1798,3 +1904,68 @@ class CopyNotice(W.QLabel):
         self.raise_()
         self.fade_to(1.)
         self.timer.start(duration_ms)
+
+
+# Adapted from SCN Marker, src/native_controls.py: moon_path and MoonToggle (same author;
+# internal project, no third-party licence), drawn here in this app's header colours.
+def moon_path(centre,diameter):
+    """A crescent moon: a disc with a smaller offset disc taken out of its upper right,
+    moved so the crescent's own outline (not the full disc) is centred on centre."""
+    disc = G.QPainterPath()
+    disc.addEllipse(C.QRectF(0,0,diameter,diameter))
+    bite = G.QPainterPath()
+    bite.addEllipse(C.QRectF(diameter*.36,-diameter*.2,diameter*.86,diameter*.86))
+    crescent = disc.subtracted(bite)
+    crescent.translate(centre-crescent.boundingRect().center())
+    return crescent
+
+
+class MoonToggle(W.QToolButton):
+    """The header's dark mode button: a square with a moon, beside Menu and Help, as
+    tall as they are, with their corners and border. Off: their plain look. On: a teal
+    outline and moon on a light teal tint, so the state reads at a glance. Hover and
+    press as on the header buttons; after Tab (only) the border turns teal. A tool
+    button, so the app's pointer and Tab-only focus ring apply to it."""
+    RADIUS = 6   # QToolBar QToolButton in ui_theme
+    MOON = 15
+
+    def __init__(self,side,parent=None):
+        super().__init__(parent)
+        self.setObjectName('themeButton')
+        self.setCheckable(True)
+        self.setFixedSize(side,side)
+        self.setFocusPolicy(C.Qt.TabFocus)
+        self.setAttribute(C.Qt.WA_Hover)
+        self.setAccessibleName('Dark mode')
+        self.refresh_theme()
+
+    def refresh_theme(self):
+        """Follow the mode (another window's button may have changed it)."""
+        if self.isChecked() != is_dark():
+            blocker = C.QSignalBlocker(self)
+            self.setChecked(is_dark())
+            del blocker
+        self.setToolTip(f'Switch to {"light" if is_dark() else "dark"} mode. '
+                        'Slides, heatmaps and saved pictures stay the same.')
+        self.update()
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        box = C.QRectF(self.rect())
+        hovered,pressed = self.underMouse(),self.isDown()
+        if self.isChecked():
+            outline = moon = '#0f7e87'
+            background = '#dceff0' if pressed else '#eef8f8'
+        else:
+            outline,moon = ('#b4d8dc' if hovered else '#cbd5e1'),'#1d2939'
+            background = '#dceff0' if pressed else '#eef6f7' if hovered else '#ffffff'
+        if self.hasFocus() and self.property('keyboardFocus'):
+            outline = '#0f7e87'
+        painter.setPen(G.QPen(G.QColor(shade(outline)),1))
+        painter.setBrush(G.QColor(shade(background)))
+        painter.drawRoundedRect(box.adjusted(.5,.5,-.5,-.5),self.RADIUS,self.RADIUS)
+        painter.setPen(C.Qt.NoPen)
+        painter.setBrush(G.QColor(shade(moon)))
+        painter.drawPath(moon_path(box.center(),self.MOON))
+        painter.end()

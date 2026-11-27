@@ -8,6 +8,7 @@ widget per match and the results are not a second card nested inside it.
 import re
 import weakref
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from ui_theme import shade
 from library_search import SuggestionPopup, search_icon, paint_soft_shadow, SHADOW_MARGINS, SOURCE_BADGES
 from collection_controls import RunDropZone, open_picker
 from native_controls import AdvancedInputs, ToolbarMenu
@@ -113,7 +114,7 @@ class SlideMatchDelegate(W.QStyledItemDelegate):
         rect = C.QRectF(option.rect)
         if option.state & W.QStyle.State_Selected:
             painter.setPen(C.Qt.NoPen)
-            painter.setBrush(G.QColor('#eef8f8'))
+            painter.setBrush(G.QColor(shade('#eef8f8')))
             painter.drawRoundedRect(rect,6,6)
         name_font = G.QFont(option.font)
         bold = G.QFont(name_font)
@@ -125,7 +126,7 @@ class SlideMatchDelegate(W.QStyledItemDelegate):
         status_width = small_metrics.horizontalAdvance(status_text(slide))
         right = rect.right()-TEXT_INSET
         painter.setFont(small)
-        painter.setPen(G.QColor(STATUS_COLORS[mapping_state(slide)]))
+        painter.setPen(G.QColor(shade(STATUS_COLORS[mapping_state(slide)])))
         painter.drawText(C.QRectF(right-status_width,rect.top(),status_width,rect.height()),
                          C.Qt.AlignRight|C.Qt.AlignVCenter,status_text(slide))
         left = rect.left()+TEXT_INSET
@@ -153,7 +154,7 @@ class SlideMatchDelegate(W.QStyledItemDelegate):
             baseline = top+name_metrics.ascent()
             hint = G.QFontMetrics(small).elidedText(slide.folder_hint,C.Qt.ElideMiddle,width)
             painter.setFont(small)
-            painter.setPen(G.QColor('#94a3b8'))
+            painter.setPen(G.QColor(shade('#94a3b8')))
             painter.drawText(C.QPointF(left,top+name_metrics.height()+gap+small_metrics.ascent()),hint)
         else:
             baseline = rect.center().y()+(name_metrics.ascent()-name_metrics.descent())/2
@@ -174,7 +175,7 @@ class SlideMatchDelegate(W.QStyledItemDelegate):
                 continue
             font = bold if highlighted else plain
             painter.setFont(font)
-            painter.setPen(G.QColor('#0f7e87' if highlighted else '#334155'))
+            painter.setPen(G.QColor(shade('#0f7e87' if highlighted else '#334155')))
             painter.drawText(C.QPointF(x,baseline),part)
             x += G.QFontMetricsF(font).horizontalAdvance(part)
 
@@ -641,7 +642,7 @@ class OpenTabsPicker(W.QPushButton):
         super().paintEvent(event)
         painter = G.QPainter(self)
         painter.setRenderHint(G.QPainter.Antialiasing)
-        painter.setPen(G.QPen(G.QColor('#64748b' if self.isEnabled() else '#94a3b8'),1.5))
+        painter.setPen(G.QPen(G.QColor(shade('#64748b' if self.isEnabled() else '#94a3b8')),1.5))
         center = C.QPointF(self.width()-18,self.height()/2)
         painter.drawPolyline([center+C.QPointF(-3,-1.5),center+C.QPointF(0,1.5),center+C.QPointF(3,-1.5)])
         painter.end()

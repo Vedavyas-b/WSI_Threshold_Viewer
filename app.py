@@ -26,14 +26,14 @@ from slide_picker import PaneSlideCard
 from library_search import SearchBox
 from slide_library import path_identity
 from heatmap_export import settings_row, unique_path, write_settings_csv
-from native_controls import CopyNotice, DropdownToolButton, ToolbarMenu, TabAddButton
+from native_controls import CopyNotice, DropdownToolButton, MoonToggle, ToolbarMenu, TabAddButton
 from native_dialogs import (AboutDialog, ErrorDialog, KeyboardHelpDialog, NameDialog, ask,
                             show_closing_on_outside_click, show_message)
 from preview_defaults import configured_study, find_study, local_setting
 from single_instance import SingleInstance, channel_name, send_to_running
 from title_bar import PaintedTitleBar
 from share_paths import shown_path
-from ui_theme import STYLE, use_button_pointer
+from ui_theme import apply_theme, is_dark, stylesheet, use_button_pointer
 from analysis_settings import DEFAULT as DEFAULT_ANALYSIS, describe as describe_analysis
 from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, analysis_settings, check,
                        clean_name, describe_changes, described, file_entry, filename_part, history_lines,
@@ -73,6 +73,15 @@ def resource_path(relative_path):
     """Resolve bundled assets in both source previews and PyInstaller builds."""
     root = Path(getattr(sys,'_MEIPASS',ROOT))
     return root/relative_path
+
+
+def set_dark_mode(dark):
+    """Light or dark mode for the whole app, from any window's moon button: every window
+    fades to it, the buttons follow (MoonToggle.refresh_theme), and it is remembered."""
+    if dark == is_dark():
+        return
+    apply_theme(W.QApplication.instance(),dark,animated=True)
+    app_settings().setValue('display/theme','dark' if dark else 'light')
 
 
 def default_window_size(available):
@@ -130,7 +139,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         else:
             self.resize(*DEFAULT_WINDOW_SIZE)
         use_button_pointer()
-        self.setStyleSheet(STYLE)
+        self.setProperty('themedStyle',True)   # ui_theme.apply_theme restyles it
+        self.setStyleSheet(stylesheet())
         self.tabs = W.QTabWidget()
         self.tabs.setTabBar(WsiTabBar(self))
         self.tabs.setDocumentMode(True)
@@ -288,6 +298,10 @@ class Window(PaintedTitleBar,W.QMainWindow):
         self.help_button.setMenu(self.help_menu)
         self.help_button.setPopupMode(W.QToolButton.InstantPopup)
         bar.addWidget(self.help_button)
+        # Dark mode changes the whole app, so its button sits with Menu and Help.
+        self.theme_button = MoonToggle(40)
+        self.theme_button.toggled.connect(set_dark_mode)
+        bar.addWidget(self.theme_button)
 
     def add(self):
         tab = WsiTab(self)
@@ -1211,6 +1225,8 @@ if __name__=='__main__':
     app.setApplicationVersion(APP_VERSION)
     app.setWindowIcon(G.QIcon(str(resource_path('assets/app_icon.png'))))
     app.setStyle('Fusion')
+    if app_settings().value('display/theme','light') == 'dark':
+        apply_theme(app,True)   # before the first window: it opens dark, without a fade
     window=Window()
     # Owned by the app, not a window: any window may be closed while others stay open.
     instance = SingleInstance(channel,app)

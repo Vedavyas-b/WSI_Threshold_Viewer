@@ -1,6 +1,7 @@
 """Release Slide Collection controls; all configuration is session-only."""
 import ntpath
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from ui_theme import shade
 from collection_controller import collection_name
 from library_controls import LibraryControls
 from icons import dot_pixmap, ring_icon, ring_pixmap
@@ -124,15 +125,15 @@ class RunDropZone(W.QPushButton):
         enabled = self.isEnabled()
         active = enabled and (self.drag_over or self.underMouse()
                               or (self.hasFocus() and bool(self.property('keyboardFocus'))))
-        teal,grey,ink,soft = G.QColor('#0f7e87'),G.QColor('#94a3b8'),G.QColor('#1d2939'),G.QColor('#64748b')
+        teal,grey,ink,soft = G.QColor(shade('#0f7e87')),G.QColor(shade('#94a3b8')),G.QColor(shade('#1d2939')),G.QColor(shade('#64748b'))
         if not enabled:
-            ink = soft = grey = G.QColor('#cbd5e1')
+            ink = soft = grey = G.QColor(shade('#cbd5e1'))
         pen = G.QPen(teal if active else grey,1.2,C.Qt.DashLine)
         pen.setDashPattern([4,3])
         painter.setPen(pen)
         # A soft grey box, a little darker under the pointer, teal-tinted while a folder is dragged over it.
-        painter.setBrush(G.QColor('#e6f3f4' if self.drag_over else '#e9eef4' if active
-                                  else '#f1f5f9' if enabled else '#f8fafc'))
+        painter.setBrush(G.QColor(shade('#e6f3f4' if self.drag_over else '#e9eef4' if active
+                                        else '#f1f5f9' if enabled else '#f8fafc')))
         painter.drawRoundedRect(C.QRectF(self.rect()).adjusted(.6,.6,-.6,-.6),self.RADIUS,self.RADIUS)
         # The +, then the two lines, stacked and centred (room is kept for the mark on the right).
         title_font = G.QFont(self.font())
@@ -154,7 +155,7 @@ class RunDropZone(W.QPushButton):
             top = (self.height()-(circle+6+lines))/2
             centre = C.QPointF(self.width()/2,top+circle/2)
         painter.setPen(G.QPen(teal if active else soft,1.4))
-        painter.setBrush(G.QColor('#ffffff') if enabled else C.Qt.NoBrush)
+        painter.setBrush(G.QColor(shade('#ffffff')) if enabled else C.Qt.NoBrush)
         painter.drawEllipse(centre,circle/2,circle/2)
         painter.drawLine(centre+C.QPointF(-5.5,0),centre+C.QPointF(5.5,0))
         painter.drawLine(centre+C.QPointF(0,-5.5),centre+C.QPointF(0,5.5))
@@ -169,7 +170,7 @@ class RunDropZone(W.QPushButton):
         painter.drawText(C.QRectF(x,y,width,title_metrics.height()),align,title)
         y += title_metrics.height()+1
         painter.setFont(hint_font)
-        painter.setPen(G.QColor('#a16207') if self.warning and enabled else soft)
+        painter.setPen(G.QColor(shade('#a16207')) if self.warning and enabled else soft)
         painter.drawText(C.QRectF(x,y,width,hint_metrics.height()),align,hint)
         painter.end()
 
@@ -328,10 +329,10 @@ class CollectionLoadingOverlay(W.QWidget):
         painter = G.QPainter(self)
         # Cover the complete button area, including the rounded corners and
         # rightmost pixel, so no underlying button borders show through.
-        painter.fillRect(self.rect(),G.QColor('#ffffff'))
+        painter.fillRect(self.rect(),G.QColor(shade('#ffffff')))
         painter.setRenderHint(G.QPainter.Antialiasing)
         painter.setPen(C.Qt.NoPen)
-        painter.setBrush(G.QColor('#f8fafc'))
+        painter.setBrush(G.QColor(shade('#f8fafc')))
         painter.drawRoundedRect(C.QRectF(self.rect()),8,8)
 
     def set_stage(self,text,detail=''):

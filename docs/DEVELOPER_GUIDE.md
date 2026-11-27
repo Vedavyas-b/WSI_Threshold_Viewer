@@ -117,6 +117,41 @@ images in Compare). Copy View puts it on the clipboard as a `QImage`.
 The opacity field shows percent; views, saved view files and the settings CSV
 keep it from 0 to 1.
 
+**Show Difference** (Compare, the same WSI on both sides) draws another RGBA layer
+on the right view. `engine.agreement_codes` gives each pixel a group as one byte:
+anomalous on a side when its score at that side's thresholds is above
+`ANOMALY_CUTOFF` (0.25), so both, left only, right only, blurred on either side, or
+none; it returns the pixel counts too. `engine.agreement_colours` colours the groups
+the Show choice names (`DIFFERENCE_SHOWN`; blur always grey), so another choice is a
+recolour, not a new comparison. The choices are `native_controls.DifferenceChoices`,
+an `AdvancedInputs` (the Manual Inputs reveal) with one button per choice and its
+share; the second window builds its own with `WsiTab.new_difference_picker` and
+follows the tab through `sync_difference_picker`. `WsiTab.preview` does the work in
+the same worker after any heatmap that changed, keyed by both heatmaps' cache keys
+(`cache_key_diff`) and the choice (`diff_layer_choice`), so toggling the switch
+reuses it and only new thresholds or inputs compare again; `right_layer` picks what the right view shows, and
+`forget_difference` drops it with either heatmap. While a handle is dragged,
+`render_difference_preview` draws a coarse one from the same coarse inputs as the
+heatmap preview. Saving a picture still uses the heatmaps.
+
+**Light and dark mode** (`ui_theme`) follow SCN Marker's approach. The app's style
+sheet (`STYLE`) and painted controls are written in the light colours, and light
+mode uses them unchanged. `SHADES` names every one of them with its dark
+counterpart; `themed(css)` translates a style sheet colour by colour (`STYLE_ROLES`
+names a colour that has another job in a rule, such as `#1d2939` as the tooltip
+background, or `#e2e8f0` as the grey around the slide), and painted controls call
+`shade(colour[, name])` while painting. `apply_theme(app, dark, animated=True)`
+restyles every window with the `themedStyle` property (the main windows and the
+second window), sets Qt's palette for dark mode (and puts the light one back exactly),
+calls `refresh_theme()` on widgets that keep colours ready-made (the slide view's
+background, the source dropdown, the Show panel, Results' HTML) and repaints the
+title bars (`title_bar`, with Windows' dark caption buttons in dark mode).
+`MoonToggle` beside Help (and in the second window's header) switches it through
+`app.set_dark_mode`, which saves `display/theme`; `main()` applies a saved dark mode
+before the first window. A new colour must be added to `SHADES` with its dark value.
+Slides, heatmaps, the difference map, icons and saved pictures (`image_captions`)
+never follow the mode.
+
 ## Messages
 
 | Message | Where |
@@ -475,7 +510,11 @@ status rather than failing their folder. `CollectionController._build` first
 lists every input (`list_input`: names, sizes and times; the WSI list's hash and
 lines), then indexes with that listing, so nothing is listed twice. Its progress
 is weighted by real work: each file still to open counts 1 (`files_to_open`), a
-list line `LINE_WORK`, and matching takes the last `MATCH_SHARE`. Both loading
+list line `LINE_WORK`, and matching takes the last `MATCH_SHARE`. A run's heatmap
+folder is listed last: its WSI folders are read first (`heatmap_wsi_folders`), and
+looking up each one's heatmap counts `HEATMAP_WORK` (`scan_heatmaps`' `checked`),
+since for a run folder that lookup is most of the load and nothing is opened
+afterwards. Other folder listings only count the files found. Both loading
 cards use `workspace_loading.GlidingBar`, which glides to each value; the
 percentages beside it read its fill (`percent()`), never the latest report.
 Later **Reload Collection** lists the loaded inputs, compares them with the

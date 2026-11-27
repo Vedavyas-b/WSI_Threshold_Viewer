@@ -1,5 +1,6 @@
 """Workspace loading veil. It never resizes or snapshots the slide itself."""
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from ui_theme import shade
 
 # Every loading bar's height. With the theme's 3 px corners (ui_theme, QProgressBar)
 # it keeps round ends; much thinner and Qt draws them flat.
@@ -143,7 +144,8 @@ class WorkspaceLoading(W.QWidget):
 
     def paintEvent(self,event):
         painter = G.QPainter(self)
-        color = G.QColor(226,232,240,round(195*self.alpha))
+        color = G.QColor(shade('#e2e8f0','canvas'))   # the workspace's grey (226, 232, 240 in light)
+        color.setAlpha(round(195*self.alpha))
         if self.parentWidget().objectName() == 'imageWorkspace':
             painter.setRenderHint(G.QPainter.Antialiasing)
             painter.setPen(C.Qt.NoPen)

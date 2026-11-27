@@ -1,5 +1,15 @@
-"""Shared desktop styling for the WSI viewer."""
-from PySide6 import QtCore as C, QtWidgets as W
+"""Shared desktop styling for the WSI viewer, in light and dark mode.
+
+The light colours are the app's own: STYLE and the painted controls are written in
+them, and light mode uses them unchanged. Dark mode gives each of them a dark
+counterpart (SHADES): the style sheet is translated colour by colour (themed), and
+painted controls look theirs up while painting (shade). The switch between the two
+(apply_theme) and its short fade follow SCN Marker, src/ui_theme.py (same author;
+internal project, no third-party licence).
+"""
+import re
+
+from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 
 class ButtonPointer(C.QObject):
@@ -291,3 +301,237 @@ QScrollArea#helpScroll { border: none; background: transparent; }
 QScrollArea#helpScroll > QWidget > QWidget { background: #ffffff; }
 QToolTip { background: #1d2939; color: white; border: none; padding: 6px; }
 """
+
+
+# ----- light and dark
+
+# Every colour the controls are drawn with, by name: (light, dark). The light values
+# are the app's own, so light mode is unchanged. A light colour's first name here is
+# its usual meaning (NAMES); the names after the blank line reuse a light colour for
+# another job, which dark mode tells apart (STYLE_ROLES, or shade(colour, name)).
+# Slide pixels, heatmaps, the difference map and saved pictures never follow the mode.
+SHADES = {
+    'card':('#ffffff','#1f242c'),          # cards, fields, buttons, menus
+    'ink':('#1d2939','#e6eaf0'),           # text
+    'ink_soft':('#334155','#cfd6e0'),      # secondary text
+    'icon':('#475569','#b5c0cf'),
+    'icon_alt':('#475467','#b5c0cf'),
+    'muted':('#64748b','#9aa6b6'),
+    'disabled':('#94a3b8','#7d8a9b'),
+    'accent':('#0f7e87','#3fb3bc'),
+    'accent_hover':('#0b6a73','#63c7cf'),
+    'accent_pressed':('#075961','#2b9aa3'),
+    'accent_ink':('#0b5f66','#91d8dd'),
+    'hover':('#eef6f7','#283c43'),
+    'accent_tint':('#eef8f8','#1b3a3e'),   # chosen and loaded controls, Results
+    'pressed':('#dceff0','#2f4d54'),
+    'hover_line':('#b4d8dc','#467078'),
+    'strong_line':('#cbd5e1','#485564'),
+    'line':('#dce2ea','#313945'),
+    'divider':('#e2e8f0','#343d49'),
+    'subtle':('#f1f5f9','#2a313b'),
+    'page':('#f5f7fb','#161a20'),
+    'panel':('#f8fafc','#232931'),
+    'field_off':('#eef2f6','#2a313b'),
+    'progress':('#91cbd0','#3fb3bc'),
+    'scroll':('#b8c5d4','#556273'),
+    'warning':('#a16207','#f4b860'),
+    'caution':('#b45309','#f0a45c'),
+    'success':('#15803d','#5fd18a'),
+    'danger':('#b42318','#f0857a'),
+    'warn_bg':('#fffbeb','#3a2f17'),
+    'warn_ink':('#92400e','#f4c77a'),
+    'warn_line':('#fde68a','#6b5524'),
+    'drop_hover':('#e6f3f4','#1d3a3e'),    # the run folder drop zone
+    'drop_active':('#e9eef4','#2a323c'),
+    'png_bg':('#e7f1fb','#1f3346'),        # search result badges
+    'png_ink':('#315f86','#9cc3e6'),
+    'wsi_bg':('#eee8fa','#2f2842'),
+    'wsi_ink':('#6b4a8f','#c6b0e6'),
+    'banner_bg':('#fff4d6','#3a3118'),     # notes drawn over an image
+    'banner_ink':('#624600','#f2d58a'),
+    'note_line':('#f2d78a','#6b5524'),
+    'note_bg':('#fdf4dc','#3a3118'),
+    'note_ink':('#9a6700','#f4c77a'),
+
+    'notice':('#1d2939','#2d3945'),        # tooltips and the copy notice: dark in both
+    'on_notice':('#ffffff','#e6eaf0'),
+    'canvas':('#e2e8f0','#12161b'),        # around the slide
+    'tab':('#e2e8f0','#252b34'),           # tabs not chosen
+    'knob':('#ffffff','#e6eaf0'),          # slider and switch knobs
+    'primary':('#0f7e87','#1d8f98'),       # Build Heatmap and the like, white text
+    'primary_hover':('#0b6a73','#26a0a9'),
+    'primary_pressed':('#075961','#177980'),
+    'primary_off':('#e2e8f0','#29313b'),
+    'track':('#eef2f6','#343d49'),         # progress bar track
+}
+NAMES = {}
+for _name,(_light,_) in SHADES.items():
+    NAMES.setdefault(_light,_name)
+
+# (part of a style rule's line, light colour, name): where a colour has another job.
+STYLE_ROLES = (
+    ('QToolTip','#1d2939','notice'),
+    ('QLabel#copyNotice','#1d2939','notice'),
+    ('QLabel#copyNotice','#ffffff','on_notice'),
+    ('QFrame#imageWorkspace','#e2e8f0','canvas'),
+    ('QGraphicsView#slideView','#e2e8f0','canvas'),
+    ('QTabBar::tab {','#e2e8f0','tab'),
+    ('QPushButton#primary','#0f7e87','primary'),
+    ('QPushButton#primary','#0b6a73','primary_hover'),
+    ('QPushButton#primary','#075961','primary_pressed'),
+    ('QPushButton#primary:disabled','#e2e8f0','primary_off'),
+    ('QProgressBar {','#eef2f6','track'),
+    ('QSlider#opacitySlider::handle','#ffffff','knob'),
+)
+HEX = re.compile(r'#[0-9a-fA-F]{6}\b')
+WHITE_BACKGROUND = re.compile(r'(background(?:-color)?:\s*)white\b')
+
+_dark = False
+_light_palette = None
+_scheme_set = False
+
+
+def is_dark():
+    return _dark
+
+
+def shade(colour,name=None):
+    """colour, one of the app's light colours (#rrggbb), in the current mode; name
+    picks one of its other jobs (SHADES). Unknown colours stay as they are."""
+    if name is not None:
+        return SHADES[name][1 if _dark else 0]
+    if not _dark:
+        return colour
+    known = NAMES.get(colour.lower())
+    return SHADES[known][1] if known else colour
+
+
+def themed(css):
+    """A style sheet written in the light colours, for the current mode."""
+    if not _dark:
+        return css
+    lines = []
+    for line in css.split('\n'):
+        roles = {colour:name for part,colour,name in STYLE_ROLES if part in line}
+        line = WHITE_BACKGROUND.sub(r'\1#ffffff',line)
+        lines.append(HEX.sub(lambda found:shade(found.group(0),roles.get(found.group(0).lower())),line))
+    return '\n'.join(lines)
+
+
+def stylesheet():
+    """The windows' style sheet (STYLE) in the current mode."""
+    return themed(STYLE)
+
+
+def dark_palette():
+    """Qt's palette in the dark colours, for what no style rule colours."""
+    palette = G.QPalette()
+    roles = {'Window':'page','WindowText':'ink','Base':'card','AlternateBase':'panel','Text':'ink',
+             'Button':'card','ButtonText':'ink','BrightText':'on_notice','Highlight':'accent',
+             'ToolTipBase':'notice','ToolTipText':'on_notice','PlaceholderText':'disabled',
+             'Link':'accent','Light':'card','Midlight':'divider','Mid':'strong_line',
+             'Dark':'disabled','Shadow':'muted'}
+    for role,name in roles.items():
+        palette.setColor(getattr(G.QPalette.ColorRole,role),G.QColor(SHADES[name][1]))
+    palette.setColor(G.QPalette.ColorRole.HighlightedText,G.QColor('#102529'))
+    for role in ('WindowText','Text','ButtonText'):
+        palette.setColor(G.QPalette.ColorGroup.Disabled,getattr(G.QPalette.ColorRole,role),
+                         G.QColor(SHADES['disabled'][1]))
+    return palette
+
+
+class ThemeFade(W.QWidget):
+    """A picture of the window as it was, fading out over it after a mode change, so
+    the whole window changes at once instead of part by part. Only the picture
+    fades: the slides and their views are never touched."""
+    DURATION_MS = 180
+
+    def __init__(self,window,picture):
+        super().__init__(window)
+        self.picture = picture
+        self.opacity = 1.
+        self.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(C.Qt.WA_NoSystemBackground)
+        self.setFocusPolicy(C.Qt.NoFocus)
+        self.setGeometry(window.rect())
+        self.fade = C.QVariantAnimation(self)
+        self.fade.setDuration(self.DURATION_MS)
+        self.fade.setStartValue(1.)
+        self.fade.setEndValue(0.)
+        self.fade.setEasingCurve(C.QEasingCurve.OutCubic)
+        self.fade.valueChanged.connect(self.step)
+        self.fade.finished.connect(self.finish)
+        window.installEventFilter(self)
+
+    def step(self,value):
+        self.opacity = float(value)
+        self.update()
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setOpacity(self.opacity)
+        painter.drawPixmap(0,0,self.picture)
+        painter.end()
+
+    def eventFilter(self,watched,event):
+        if event.type() in (C.QEvent.Resize,C.QEvent.Hide,C.QEvent.Close):
+            self.finish()
+        return False
+
+    def finish(self):
+        self.fade.stop()
+        self.hide()
+        window = self.parentWidget()
+        if window is not None:
+            window.removeEventFilter(self)
+            if getattr(window,'theme_fade',None) is self:
+                window.theme_fade = None
+        self.deleteLater()
+
+
+def apply_theme(app,dark,*,animated=False):
+    """Light or dark mode for the whole app: every window that uses the app's style
+    sheet (property themedStyle), Qt's palette, painted controls (they read shade()
+    when painting; refresh_theme() redoes what a widget keeps ready-made) and the
+    window title bars. animated: each shown window fades from how it looked."""
+    global _dark,_light_palette,_scheme_set
+    if _light_palette is None:
+        _light_palette = G.QPalette(app.palette())   # light mode puts back exactly this
+    windows = [top for top in app.topLevelWidgets() if top.property('themedStyle')]
+    pictures = {}
+    if animated and dark != _dark:
+        for window in windows:
+            previous = getattr(window,'theme_fade',None)
+            if previous is not None:
+                previous.finish()
+            if window.isVisible():
+                pictures[window] = window.grab()
+    _dark = bool(dark)
+    hints = app.styleHints()
+    if _dark and hasattr(hints,'setColorScheme'):
+        hints.setColorScheme(C.Qt.ColorScheme.Dark)
+        _scheme_set = True
+    elif not _dark and _scheme_set and hasattr(hints,'unsetColorScheme'):
+        hints.unsetColorScheme()
+        _scheme_set = False
+    app.setPalette(dark_palette() if _dark else _light_palette)
+    css = stylesheet()
+    for window in windows:
+        window.setStyleSheet(css)
+    for widget in app.allWidgets():
+        refresh = getattr(widget,'refresh_theme',None)
+        if callable(refresh):
+            refresh()
+        widget.update()
+    from title_bar import paint_title_bar
+    for top in app.topLevelWidgets():
+        if top.isVisible() and isinstance(top,(W.QMainWindow,W.QDialog)):
+            paint_title_bar(top)
+    for window,picture in pictures.items():
+        if not picture.isNull():
+            overlay = ThemeFade(window,picture)
+            window.theme_fade = overlay
+            overlay.show()
+            overlay.raise_()
+            overlay.fade.start()

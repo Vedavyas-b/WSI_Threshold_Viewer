@@ -9,6 +9,7 @@ from pathlib import PurePath
 import time
 
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from ui_theme import shade
 from icons import WARNING_COLOR, ring_pixmap
 from native_controls import leave_field
 from workspace_loading import WorkspaceLoading
@@ -55,7 +56,10 @@ class TitleField(W.QLineEdit):
     touchpad, fades softly at a cut-off edge and shows in full on hover. Typing or
     pasting past TITLE_LENGTH says so in the window's short message."""
     EDGE_FADE = 24
-    HOVER = G.QColor('#f8fafc')   # QLineEdit#paneTitle:hover in ui_theme
+    @staticmethod
+    def hover():
+        """QLineEdit#paneTitle:hover in ui_theme, in the current mode."""
+        return G.QColor(shade('#f8fafc'))
 
     def __init__(self,view):
         super().__init__()
@@ -162,7 +166,7 @@ class TitleField(W.QLineEdit):
         if not (left or right):
             return
         # Fade into the field's own background: its hover shade, or the row's white.
-        background = self.HOVER if self.underMouse() and not self.hasFocus() else G.QColor('#ffffff')
+        background = self.hover() if self.underMouse() and not self.hasFocus() else G.QColor(shade('#ffffff'))
         clear = G.QColor(background)
         clear.setAlpha(0)
         area = self.text_area()
@@ -216,7 +220,7 @@ class NoticeTag(W.QWidget):
         self.text = ''
         self.warning = True
         self.compact = False
-        self.background = G.QColor('#ffffff')
+        self.background = G.QColor(shade('#ffffff'))
         self.alpha = 0.
         self.edge = NoticeFade(self)
         self.fade = C.QVariantAnimation(self)
@@ -279,6 +283,10 @@ class NoticeTag(W.QWidget):
             self.hide()
             self.edge.hide()
 
+    def refresh_theme(self):
+        """Light or dark mode changed (ui_theme.apply_theme)."""
+        self.background = G.QColor(shade('#ffffff'))
+
     def set_background(self,color):
         if color != self.background:
             self.background = G.QColor(color)
@@ -308,7 +316,7 @@ class NoticeTag(W.QWidget):
             x += self.ICON+self.GAP
         if not self.compact:
             painter.setFont(self.label_font())
-            painter.setPen(G.QColor(WARNING_COLOR if self.warning else '#475467'))
+            painter.setPen(G.QColor(shade(WARNING_COLOR if self.warning else '#475467')))
             painter.drawText(C.QRect(x,0,self.width()-x,self.height()),
                              C.Qt.AlignVCenter|C.Qt.AlignLeft,self.text)
         painter.end()
@@ -363,7 +371,7 @@ class PaneInfoBar(W.QFrame):
     def place_tag(self):
         self.tag.place(self.title.geometry())
         hovered = self.title.underMouse() and not self.title.hasFocus()
-        self.tag.set_background(TitleField.HOVER if hovered else G.QColor('#ffffff'))
+        self.tag.set_background(TitleField.hover() if hovered else G.QColor(shade('#ffffff')))
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
