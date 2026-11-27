@@ -621,6 +621,10 @@ closing Manual Inputs slides the card so it stays centred, and both sides line u
   rest and does not move the controls below. A line under the field gives the
   number of matches. Arrow Down moves into the list and Enter confirms a selected
   or unique match. Escape closes the list, clears the query and leaves the field.
+  Clicking in the field (or pressing Tab into it) with nothing typed lists every
+  slide by name, as the main search does; a click elsewhere or Esc closes the list.
+  Its title (*Slides of …*) is shortened in the middle when the run's name is long;
+  hover over it for the whole name.
   The search is disabled, with an explanation, until the collection is set up.
   **Ctrl+F** always goes to the top search, not to this field.
 - **Run Folder for This Side**: the same grey box as the sidebar's, to open this side
@@ -642,6 +646,15 @@ closing Manual Inputs slides the card so it stays centred, and both sides line u
   run, whose distances can be on another scale. Slides opened from a side's run are
   not updated by Reload Collection. To change the run of a side that shows an image,
   clear the side (× next to its name) and choose again.
+- **Opened Before**: each run opened for a side (a control run, say) is kept until the
+  app closes, the last five, newest first, in every tab and window. This section,
+  shown once there is one, lists them like Open Tabs: click **Use a Run Opened
+  Before** and choose one, and it is used at once, without reading the folder again.
+  Long names are shortened in the middle; hover over a shortened one for its full
+  name. Closing a tab does not remove them; dropping a run folder again reads it
+  afresh. The main collection is never listed, and choosing its folder in the box
+  above opens nothing: a notice says to search its slides above, or to use **Use the
+  Same WSI**.
 - **Open Tabs**: the **Use Slide from Tab** dropdown lists loaded Single-mode tabs
   (**No Open Tabs Available** when there are none). Choosing one copies its
   inputs and committed thresholds without reading the WSI again. Compare tabs are
@@ -680,6 +693,10 @@ slide is independent: changing either tab does not change the other.
     run does not hold is named in a notice, and the side stays as it was. For
     example: clear the left side, **Use the Same WSI as Right**, then **Choose Run
     Folder…** on the left chip: the same slide, from another run, beside the right.
+    Under it, while the side shows another run's files, **Main Collection** names the
+    window's collection to switch back to, and the runs **opened before** follow;
+    each is one click, without reading it again. Choosing the run that side already
+    uses opens nothing: a notice says so.
   - **Replace Base Image / WSI…**, **Replace Tissue Mask…**, **Replace Mapping
     CSV…**: change one file of that side by hand.
 - **Clearing.** The × beside an image's chip clears that side so another WSI can

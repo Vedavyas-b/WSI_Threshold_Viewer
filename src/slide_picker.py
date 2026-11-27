@@ -11,6 +11,7 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from library_search import SuggestionPopup, search_icon, paint_soft_shadow, SHADOW_MARGINS, SOURCE_BADGES
 from collection_controls import RunDropZone, open_picker
 from native_controls import AdvancedInputs, ToolbarMenu
+from run_folder import recent_side_runs
 from slide_library import LibrarySnapshot
 from share_paths import shown_path
 
@@ -20,6 +21,40 @@ TEXT_INSET = 12                         # the menu items' horizontal padding, so
 STATUS_GAP = 16
 STATUS_TEXTS = ('CSV found','CSV missing','CSV ambiguous','CSV unchecked')
 STATUS_COLORS = {'found':'#15803d','missing':'#b45309','ambiguous':'#b45309','unchecked':'#94a3b8'}
+
+
+def run_menu_actions(menu,sides,chosen,width,title='Opened Before'):
+    """Actions for runs (SideRun; the runs opened before, newest first) in menu: a
+    title, then each run's name, shortened in the middle to width pixels, with its
+    full name (never its path) as the tooltip; chosen(side) runs when one is clicked.
+    The caller adds them where they belong."""
+    menu.setToolTipsVisible(False)   # Qt would show each item's text; see show_name_tip
+    if not menu.property('nameTips'):
+        menu.setProperty('nameTips',True)
+        menu.hovered.connect(lambda action,menu=menu:show_name_tip(menu,action))
+    metrics = menu.fontMetrics()
+    heading = G.QAction(title,menu)
+    heading.setEnabled(False)
+    actions = [heading]
+    for side in sides:
+        name = side.run.name
+        shown = metrics.elidedText(name,C.Qt.ElideMiddle,max(40,width))
+        action = G.QAction(shown.replace('&','&&'),menu)
+        action.setData(name if shown != name else None)   # the whole name, only when shortened
+        action.triggered.connect(lambda checked=False,side=side:chosen(side))
+        actions.append(action)
+    return actions
+
+
+def show_name_tip(menu,action):
+    """A menu item hovered: the whole run name beside it when its name was shortened
+    (run_menu_actions keeps it as the item's data); no tip for any other item."""
+    name = action.data() if action is not None else None
+    if isinstance(name,str) and name:
+        rect = menu.actionGeometry(action)
+        W.QToolTip.showText(menu.mapToGlobal(rect.bottomLeft()),name,menu)
+    else:
+        W.QToolTip.hideText()
 
 
 def mapping_state(slide):
@@ -223,6 +258,9 @@ class PaneLibrarySearch(W.QWidget):
         # the window's collection; None: the window's.
         self.override = None
         self.matches = ()
+        # The full list shows only after a click in the field or Tab into it, never when
+        # focus lands there by itself (a window opening, such as the second one in Dual).
+        self.listing_wanted = False
         self.target_height = 0
         self.max_list_height = MAX_VISIBLE_ROWS*HINT_ROW_HEIGHT
         self.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed)
@@ -281,9 +319,14 @@ class PaneLibrarySearch(W.QWidget):
     def update_results(self,*args):
         ready = self.search.isEnabled()
         query = self.search.text().strip()
-        # All matches, ranked; the list scrolls rather than truncating.
-        self.matches = (self.snapshot.suggestions(query,limit=max(1,len(self.snapshot.slides)))
-                        if ready and query else ())
+        # All matches, ranked; the list scrolls rather than truncating. With nothing typed,
+        # a click in the field lists every slide by name, as the main search does.
+        if ready and query:
+            self.matches = self.snapshot.suggestions(query,limit=max(1,len(self.snapshot.slides)))
+        elif ready and self.listing_wanted and self.search.hasFocus():
+            self.matches = self.snapshot.listing()
+        else:
+            self.matches = ()
         self.results.setUniformItemSizes(not any(slide.folder_hint for slide in self.matches))
         self.results.model().set_matches(self.matches,query)
         self.results.setCurrentRow(-1)   # typing must not implicitly select the first result
@@ -350,6 +393,9 @@ class PaneLibrarySearch(W.QWidget):
             return
         self.target_height = height
         self.animation.stop()
+        # While it grows or shrinks the list is shorter than its rows: no scroll bar
+        # flashing in and out; it comes back (when needed) once the list has its height.
+        self.results.setVerticalScrollBarPolicy(C.Qt.ScrollBarAlwaysOff)
         if height:
             self.results.show()
             self.popup.setParent(self.window())
@@ -381,6 +427,8 @@ class PaneLibrarySearch(W.QWidget):
         if not self.target_height:
             self.results.hide()
             self.popup.hide()
+            return
+        self.results.setVerticalScrollBarPolicy(C.Qt.ScrollBarAsNeeded)   # only with more rows than fit
 
     def submit(self,item=None,selected=None):
         if not self.search.isEnabled():
@@ -396,6 +444,9 @@ class PaneLibrarySearch(W.QWidget):
             self.set_hint(slide.name+': '+status_text(slide)+'. Check the collection folders and reload.')
             return
         self.dismiss_results()
+        if self.search.hasFocus() or self.results.hasFocus():
+            self.search.clearFocus()   # done searching: the full list must not come back
+            self.results.clearFocus()
         self.chosen.emit(slide)
 
     def dismiss_results(self):
@@ -406,6 +457,7 @@ class PaneLibrarySearch(W.QWidget):
         self.results.setFixedHeight(0)
 
     def hideEvent(self,event):
+        self.listing_wanted = False   # shown again (another tab, the second window): asked again
         self.dismiss_results()
         super().hideEvent(event)
 
@@ -414,18 +466,36 @@ class PaneLibrarySearch(W.QWidget):
         if focused is not None and (focused is self.search or self.search.isAncestorOf(focused)
                                    or focused is self.results or self.results.isAncestorOf(focused)):
             return
+        self.listing_wanted = False   # left the search: the next focus must be a click or Tab
         self.search.clear()
         self.dismiss_results()
 
     def eventFilter(self,watched,event):
         if event.type() == C.QEvent.MouseButtonPress and (self.search.hasFocus() or self.popup.isVisible()):
             position = event.globalPosition().toPoint()
-            if (not self.popup.rect().contains(self.popup.mapFromGlobal(position))
-                    and not self.search.rect().contains(self.search.mapFromGlobal(position))):
+            # The list counts only while it is shown: a closed list's old place (the card
+            # under the field) is outside, so a click there leaves the search.
+            in_list = self.popup.isVisible() and self.popup.rect().contains(self.popup.mapFromGlobal(position))
+            if not in_list and not self.search.rect().contains(self.search.mapFromGlobal(position)):
                 self.search.clear()
                 self.dismiss_results()
                 self.search.clearFocus()
                 self.results.clearFocus()
+        if watched is self.search and event.type() == C.QEvent.FocusIn:
+            # Only a click or Tab asks for the full list; any other focus (a window opening
+            # or activated, a tab shown, the card moving to the second window) does not,
+            # except coming back from the open list itself (Up from its first row).
+            asked = event.reason() in (C.Qt.MouseFocusReason,C.Qt.TabFocusReason,C.Qt.BacktabFocusReason)
+            self.listing_wanted = asked or (self.listing_wanted and bool(self.target_height)
+                                            and event.reason() == C.Qt.OtherFocusReason)
+            C.QTimer.singleShot(0,self,self.update_results)
+        if (watched is self.search and event.type() == C.QEvent.MouseButtonPress and self.search.hasFocus()
+                and not self.target_height):
+            self.listing_wanted = True
+            C.QTimer.singleShot(0,self,self.update_results)   # clicked again: the list comes back
+        if (watched is self.window() and self.target_height
+                and event.type() in (C.QEvent.Resize,C.QEvent.Move,C.QEvent.WindowDeactivate)):
+            self.dismiss_results()   # as the main search: the window moved or another one is in use
         if watched in (self.search,self.results) and event.type() == C.QEvent.FocusOut:
             # Down/Up navigation can move focus between the field and results.
             # Wait until the new focus is known before deciding it was abandoned.
@@ -433,9 +503,9 @@ class PaneLibrarySearch(W.QWidget):
         if event.type() == C.QEvent.KeyPress:
             if watched in (self.search,self.results) and event.key() == C.Qt.Key_Escape:
                 self.dismiss_results()
-                self.search.clear()
                 self.results.clearFocus()
                 self.search.clearFocus()
+                self.search.clear()
                 return True
             if watched is self.search and event.key() == C.Qt.Key_Down and self.matches:
                 self.results.setFocus(C.Qt.OtherFocusReason)
@@ -486,6 +556,7 @@ class OpenTabsPicker(W.QPushButton):
         self.popup.aboutToHide.connect(self.closed)
         self.rows.itemClicked.connect(self.select)
         self.rows.installEventFilter(self)
+        self.rows.viewport().installEventFilter(self)   # the pointer leaving the rows
 
     def set_records(self,records):
         self.popup.hide()
@@ -541,6 +612,8 @@ class OpenTabsPicker(W.QPushButton):
         self.chosen.emit(record)
 
     def eventFilter(self,watched,event):
+        if watched is self.rows.viewport() and event.type() == C.QEvent.Leave:
+            self.rows.setCurrentRow(-1)   # the hover colour follows the pointer out
         if self.popup.isVisible() and event.type() == C.QEvent.MouseButtonPress:
             position = event.globalPosition().toPoint()
             if self.rect().contains(self.mapFromGlobal(position)):
@@ -574,6 +647,42 @@ class OpenTabsPicker(W.QPushButton):
         painter.end()
 
 
+class OpenedRunsPicker(OpenTabsPicker):
+    """The runs opened before for a side (SideRun), listed as Open Tabs lists slides:
+    each run's name, shortened in the middle when long, with the name alone (no path)
+    as its tooltip. chosen(side) when one is clicked."""
+    TEXT = 'Use a Run Opened Before'
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setText(self.TEXT)
+        self.setToolTip('Open this side from a run folder opened before, without reading it again')
+        self.runs_key = None
+
+    def set_runs(self,sides):
+        key = tuple(id(side) for side in sides)
+        if key == self.runs_key:
+            return   # unchanged: an open list stays open
+        self.runs_key = key
+        self.popup.hide()
+        self.rows.clear()
+        for side in sides:
+            item = W.QListWidgetItem(side.run.name,self.rows)
+            item.setData(C.Qt.UserRole,side)
+            item.setSizeHint(C.QSize(0,self.ROW_HEIGHT))
+        self.setEnabled(bool(sides))
+        self.setText(self.TEXT)
+
+    def toggle_popup(self):
+        super().toggle_popup()
+        # Now the list has its width: the whole name on hover only for names shortened.
+        room = self.rows.viewport().width()-16
+        metrics = self.rows.fontMetrics()
+        for row in range(self.rows.count()):
+            item = self.rows.item(row)
+            item.setToolTip(item.text() if metrics.horizontalAdvance(item.text()) > room else '')
+
+
 class PaneSlideCard(W.QFrame):
     """An empty Compare side's card: library search, tab dropdown, manual inputs.
 
@@ -581,6 +690,7 @@ class PaneSlideCard(W.QFrame):
     """
     WIDTH = 640
     ROOM_MARGIN = 24
+    cards = weakref.WeakSet()   # every card, so the runs opened before show in each
     MARGINS,COMPACT_MARGINS = (24,20,24,16),(20,14,20,12)
     # The run folder box's height: full, and in a pane with little room (a laptop screen).
     RUN_ZONE_HEIGHT,COMPACT_RUN_ZONE_HEIGHT = 72,56
@@ -609,8 +719,12 @@ class PaneSlideCard(W.QFrame):
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
         self.gap(16)
+        # One line, shortened in the middle to the card's width ('Slides of <run>'): a long
+        # run name without spaces could not wrap and would widen the card past the pane.
         self.collection_title = self.section('Slide Collection')
-        self.collection_title.setWordWrap(True)
+        self.collection_title.setMinimumWidth(0)
+        self.collection_title.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Preferred)
+        self.collection_text = 'Slide Collection'
         layout.addWidget(self.collection_title)
         self.gap(6)
         self.library_widget = PaneLibrarySearch(tab.window.library)
@@ -629,6 +743,20 @@ class PaneSlideCard(W.QFrame):
         self.run_zone.clicked.connect(self.pick_run)
         self.run_zone.dropped.connect(lambda folder:tab.choose_pane_run(pane,folder))
         layout.addWidget(self.run_zone)
+        # The runs opened for a side before (in any tab, until the app closes), as Open
+        # Tabs lists slides: one click opens one again without reading it again. Shown
+        # only when there are some.
+        self.recent = W.QWidget()
+        column = W.QVBoxLayout(self.recent)
+        column.setContentsMargins(0,12,0,0)
+        column.setSpacing(4)
+        column.addWidget(self.section('Opened Before'))
+        self.recent_picker = OpenedRunsPicker(self)
+        self.recent_picker.chosen.connect(self.use_recent)
+        column.addWidget(self.recent_picker)
+        self.recent.hide()   # until refresh_recent finds runs
+        layout.addWidget(self.recent)
+        PaneSlideCard.cards.add(self)
         self.gap(12)
         layout.addWidget(self.section('Open Tabs'))
         self.gap(4)
@@ -670,6 +798,7 @@ class PaneSlideCard(W.QFrame):
         for item,size in self.gaps:
             item.changeSize(0,round(size*.6) if compact else size,W.QSizePolicy.Minimum,W.QSizePolicy.Fixed)
         self.run_zone.set_height(self.COMPACT_RUN_ZONE_HEIGHT if compact else self.RUN_ZONE_HEIGHT)
+        self.recent.layout().setContentsMargins(0,round(12*.6) if compact else 12,0,0)
         layout.invalidate()
         self.updateGeometry()
         self.queue_room()
@@ -690,7 +819,57 @@ class PaneSlideCard(W.QFrame):
         size.setWidth(280)
         return size
 
+    def recent_sides(self):
+        """The runs opened before this side can open from: never the main collection."""
+        return recent_side_runs(self.tab.window.library.applied.get('mapping_folder'))
+
+    def refresh_recent(self):
+        sides = self.recent_sides()
+        self.recent_picker.set_runs(sides)
+        if self.recent.isHidden() == bool(sides):
+            self.recent.setVisible(bool(sides))
+            # The card's height changed: the page centres it again at once.
+            self.updateGeometry()
+            page = self.parentWidget()
+            if page is not None and page.layout() is not None:
+                page.layout().invalidate()
+            self.queue_room()
+
+    def set_collection_title(self,text):
+        self.collection_text = text
+        self.show_collection_title()
+
+    def show_collection_title(self):
+        """The search's title in one line, shortened in the middle when it does not fit;
+        the whole of it on hover then."""
+        label = self.collection_title
+        width = label.width() if label.width() > 1 else self.WIDTH-sum(self.MARGINS[::2])
+        shown = label.fontMetrics().elidedText(self.collection_text,C.Qt.ElideMiddle,width)
+        label.setText(shown)
+        label.setToolTip(self.collection_text if shown != self.collection_text else '')
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        self.show_collection_title()
+
+    @classmethod
+    def refresh_all_recent(cls):
+        """A run was opened for a side: every card offers it."""
+        for card in list(cls.cards):
+            try:
+                card.refresh_recent()
+            except RuntimeError:   # its widget is already gone
+                pass
+
+    def use_recent(self,side):
+        self.tab.choose_pane_run(self.pane,side.run.folder,side)
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        self.refresh_recent()
+
     def refresh(self):
+        self.refresh_recent()
         available = self.tab.available_open_slides()
         self.records = [(weakref.ref(source),pane,weakref.ref(slide),label)
                         for source,pane,slide,label in available]
@@ -736,7 +915,7 @@ class PaneSlideCard(W.QFrame):
         """This side searches and opens slides from side (its own run folder)."""
         self.side = side
         count = len(side.snapshot.slides)
-        self.collection_title.setText(f'Slides of {side.run.name}')
+        self.set_collection_title(f'Slides of {side.run.name}')
         self.library_widget.use_snapshot(side.snapshot)
         self.show_run(side.run,f'{count:,} slide{"" if count == 1 else "s"} · search above, or drop another run')
         self.queue_room()

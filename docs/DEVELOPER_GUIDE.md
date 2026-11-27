@@ -409,6 +409,36 @@ side shows is found by name (`SideRun.find`) and opened with
 side's run, and no collection stamp, so Reload Collection does not follow it. The
 card is part of the right pane, so in Dual it is in the second window too.
 
+Each `SideRun` read with slides is kept by `WsiTab.remember_run` in
+`run_folder._recent_runs` (`remember_side_run`: newest first, one per run by
+`same_run` on the mapping folder, `RECENT_LIMIT` 5; module state, so for every tab and
+window until the app closes, never saved). Never the main collection
+(`main_collection_folder`: the library's applied mapping folder). Every card
+(`PaneSlideCard.cards`, a `WeakSet`) lists them in its **Opened Before** section, an
+`OpenedRunsPicker` (an `OpenTabsPicker`: names elided in the middle by the list, the
+name alone as the tooltip, only when shortened; `set_runs` leaves an open list alone
+when nothing changed), shown only with runs (`refresh_recent`, on `refresh`,
+`showEvent` and `refresh_all_recent`; the page re-centres the card). A side chip's
+menu lists, under Choose Run Folder…, the main collection while the side shows
+another run (`main_collection_side`: the library's `applied_run` and the snapshot
+already read), then the runs opened before (`fill_source_menu`, as it opens, with
+`slide_picker.run_menu_actions`: names elided to the menu's width; the menu's own
+tooltips stay off, as Qt would show every item's text, and `show_name_tip` shows the
+whole name only for a shortened one, kept as the action's data). An
+`OpenTabsPicker` row's hover colour clears when the pointer leaves the list. A chosen one is
+passed as `known` to `choose_pane_run` / `switch_pane_run`, which then skip
+`resolve_run_folder` and `index_run`. `choose_pane_run` refuses the main collection's
+folder and `switch_pane_run` the side's own run (`same_run`), each with a notice;
+notices shorten long names (`short_name`). `SourceChip` lives in `native_controls`.
+
+The card's search title is one line elided in the middle (`set_collection_title`,
+again on resize), so a long run name never widens the card. The card's search lists
+every slide (`listing()`) when its field is clicked or tabbed into with nothing typed
+(`listing_wanted`: never when focus lands there by itself, as when the second window
+opens), as the main search does; a click outside it, Esc, or its window moving or
+losing focus closes the list. The list's scroll bar is off while it animates
+(`animate_list`) and back as needed once it has its height (`finish_animation`).
+
 Over a side's image, `pane_caption` shows one `SourceChip`, a small Menu-style button
 (`#sourceChip` rule; a grey Run / Files prefix and the name drawn in `paintEvent`,
 amber for Inputs missing): the slide's `run_name`, else Manual inputs or Saved view, with a `ToolbarMenu` attached by `setMenu`, as Menu

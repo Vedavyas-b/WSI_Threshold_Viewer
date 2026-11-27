@@ -30,15 +30,16 @@ from engine import blend, coarse_inputs, reconstruct, render_layer
 from mask_pixels import read_blur_mask
 from file_tasks import Job, plain_message
 from collection_controls import CollectionControls as LibraryControls, open_picker
-from slide_picker import PanePlaceholder
+from slide_picker import PanePlaceholder, PaneSlideCard, run_menu_actions
 from heatmap_export import (VIEW_SIDE_LIMIT, ZOOM_SIDE_LIMIT, anomaly_percentage, anomaly_score, matched_height,
                             save_visualization, saved_name, shrunk, unique_path, zoomed_region)
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
 from pane_info import PaneInfoBar, clean_title
-from native_controls import AdvancedInputs, ChoiceField, DropdownArrow, MagnificationBar, MonitorsButton, ToolbarMenu, OpacitySlider, PercentField, ResetButton, StrideField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
+from native_controls import AdvancedInputs, ChoiceField, DropdownArrow, MagnificationBar, MonitorsButton, SourceChip, ToolbarMenu, OpacitySlider, PercentField, ResetButton, StrideField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
 from native_dialogs import ErrorDialog, ask
-from run_folder import MissingRunPart, SideRun, index_run, resolve_run_folder
+from run_folder import (MissingRunPart, SideRun, index_run, recent_side_runs, remember_side_run,
+                        resolve_run_folder, same_run)
 from run_names_dialog import offer_missing_part, offer_settings_file, settings_offer_due
 from supplied_loading import load_manual_base as load_base, load_supplied_study, qc_blur
 from view_file import history_lines, history_of, locate_ssim_blur, pane_analysis, verify_generated_mask
@@ -79,6 +80,12 @@ SETTINGS_NAME = ('WSI Anomaly Heatmap Visualizer','WSI Anomaly Heatmap Visualize
 
 def lower_first(text):
     return text[0].lower() + text[1:]
+
+
+def short_name(name,limit=48):
+    """A run or WSI name for a notice: a long one shortened in the middle."""
+    name = str(name)
+    return name if len(name) <= limit else name[:limit//2-1]+'…'+name[-(limit-limit//2):]
 
 
 def same_file(first,second):
@@ -322,6 +329,7 @@ class WsiTab(W.QWidget):
         self.image_frames = []
         self.source_chips = []   # each side's chip: where its files come from (pane_caption)
         self.source_menus = []
+        self.recent_actions = {}   # pane: the runs opened before in its chip's menu (fill_source_menu)
         self.clear_buttons = []
         self.pane_stacks = []
         self.placeholder_buttons = []
@@ -737,6 +745,11 @@ class WsiTab(W.QWidget):
                 continue
             action = menu.addAction(choice[0])
             action.triggered.connect(choice[1])
+        # The runs opened before go under Choose Run Folder…, filled as the menu opens
+        # (before fit_menu_width, which needs its items).
+        separator = menu.actions()[1]
+        menu.aboutToShow.connect(lambda pane=pane,menu=menu,separator=separator:
+                                 self.fill_source_menu(pane,menu,separator))
         menu.aboutToHide.connect(chip.clearFocus)
         chip.arrow.follow(menu)
         # Attached as Menu and Help attach theirs: Qt opens and closes it (with the system's
@@ -2804,28 +2817,83 @@ class WsiTab(W.QWidget):
             return None
         return run
 
-    def switch_pane_run(self,pane,folder):
+    def main_collection_folder(self):
+        """The mapping folder of the window's loaded collection, or ''."""
+        return self.window.library.applied.get('mapping_folder') or ''
+
+    def remember_run(self,side):
+        """A run read for a side: offered again in every empty side's card and side chip,
+        in every tab and window, until the app closes. Not the main collection."""
+        if side.snapshot.search_ready and not same_run(side.mapping_folder,self.main_collection_folder()):
+            remember_side_run(side)
+            PaneSlideCard.refresh_all_recent()
+
+    def main_collection_side(self):
+        """The window's loaded collection as a SideRun (its run and the slides already
+        read), for a side to switch back to without reading it again; None without one."""
+        library = self.window.library
+        run = library.applied_run
+        if run is None or not library.snapshot.search_ready or not same_run(run.mapping_folder,
+                                                                            self.main_collection_folder()):
+            return None
+        return SideRun(run,library.snapshot)
+
+    def fill_source_menu(self,pane,menu,separator):
+        """A side chip's menu as it opens, under Choose Run Folder…: the main collection,
+        while this side shows another run's files (to switch back), then the runs opened
+        before (never the main collection, nor the run this side already uses)."""
+        for action in self.recent_actions.pop(pane,()):
+            menu.removeAction(action)
+            action.deleteLater()
+        slide = self.slides[pane]
+        if slide is None or slide.base is None:
+            return
+        width = self.source_chips[pane].width()-32
+        def chosen(side):
+            self.switch_pane_run(pane,side.run.folder,side)
+        actions = []
+        main = self.main_collection_side()
+        if main is not None and not same_run(main.mapping_folder,slide.mapping_folder):
+            actions += run_menu_actions(menu,[main],chosen,width,'Main Collection')
+        sides = recent_side_runs(self.main_collection_folder(),slide.mapping_folder)
+        if sides:
+            actions += run_menu_actions(menu,sides,chosen,width)
+        if actions:
+            menu.insertActions(separator,actions)
+            self.recent_actions[pane] = actions
+
+    def switch_pane_run(self,pane,folder,known=None):
         """The side showing a WSI takes that WSI's files from another run: its mapping CSV,
         heatmap mask, magnification and stride, thresholds (custom_th) and SSIM blur. The
         image shown is kept, never read again; a side shared with the other one gets its
         own copy, so the other side does not change. A WSI the run does not hold is named
-        in a notice, and the side stays as it was."""
+        in a notice, and the side stays as it was. known: a run opened before (a
+        SideRun), used without reading its folder again. The run this side already uses
+        is not read again: a notice says so. Another one, the main collection's
+        included, switches the side to it."""
         slide = self.slides[pane]
         if self.busy or self.importing or slide is None or slide.base is None:
             self.window.copy_notice.hint('Wait until this finishes, then choose the run folder.')
             return
-        try:
-            run = self.side_run(folder,lambda:self.switch_pane_run(pane,folder))
-        except ValueError as exc:
-            self.window.copy_notice.notify(str(exc),4500)
-            return
-        if run is None:
-            return
+        if known is not None:
+            run = known.run
+        else:
+            try:
+                run = self.side_run(folder,lambda:self.switch_pane_run(pane,folder))
+            except ValueError as exc:
+                self.window.copy_notice.notify(str(exc),4500)
+                return
+            if run is None:
+                return
         name,revision,base = slide.name(),slide.input_revision,slide.paths.get('base')
+        if same_run(run.mapping_folder,slide.mapping_folder):
+            self.window.copy_notice.notify(f'The {PANE_NAMES[pane]} side already shows {short_name(name)} from '
+                                           f'{short_name(run.name)}. It was not read again.',4000)
+            return
         shape,fallback = slide.base.shape[:2],self.window.run_settings
         LOAD_LOG.info('Run folder for the %s side: %s',PANE_NAMES[pane],run.folder)
         def work(stage):
-            side = SideRun(run,index_run(run,stage))
+            side = known if known is not None else SideRun(run,index_run(run,stage))
             record = side.find(name)
             if record is None or not record.open_ready:
                 return side,record,None
@@ -2848,13 +2916,15 @@ class WsiTab(W.QWidget):
             self.finish_processing()
             self.busy = False
             side,record,loaded = result
+            self.remember_run(side)
             if self.slides[pane] is not slide or slide.input_revision != revision:
                 self.set_status('Inputs changed meanwhile; the run folder was not used.')
                 self.update_controls()
                 return
             if loaded is None:
                 why = 'is not in' if record is None else f'cannot be opened from ({record.collection_status})'
-                self.window.copy_notice.notify(f'{name} {why} {run.name}. This side stays as it was.',4500)
+                self.window.copy_notice.notify(f'{short_name(name)} {why} {short_name(run.name)}. '
+                                               'This side stays as it was.',4500)
                 self.update_controls()
                 return
             paths,mask,settings,limits,(ssim,ssim_path),maps = loaded
@@ -2877,42 +2947,51 @@ class WsiTab(W.QWidget):
             self.update_controls()
             self.schedule()
             self.hint_run_settings(target,not complete)
-            self.window.copy_notice.notify(f'{PANE_NAMES[pane].capitalize()} side: {name} from {run.name}',3000)
+            self.window.copy_notice.notify(f'{PANE_NAMES[pane].capitalize()} side: {short_name(name)} from '
+                                           f'{short_name(run.name)}',3000)
         self.run(work,done,f'Reading the run folder for the {PANE_NAMES[pane]} side',LOAD_LOG,
                  stages=True,pool=self.window.analysis_pool,pane=pane if self.comparing() else None)
 
-    def choose_pane_run(self,pane,folder):
+    def choose_pane_run(self,pane,folder,known=None):
         """A run folder chosen (or dropped) for an empty Compare side: its slides are read
         in the background; then the WSI the other side shows opens from it here (no second
-        search), or, with the other side empty, this side's search lists that run."""
+        search), or, with the other side empty, this side's search lists that run.
+        known: a run opened before (a SideRun), used at once without reading it again.
+        The main collection is never read again for a side: a notice points to its
+        search above and Use the Same WSI."""
         card = self.open_slide_choices[pane]
         if self.busy or self.importing or not self.comparing() or self.pane_has_image(pane):
             self.window.copy_notice.hint('Wait until this finishes, then choose the run folder.')
             return
-        try:
-            run = self.side_run(folder,lambda:self.choose_pane_run(pane,folder),card.show_run_error)
-        except ValueError as exc:
-            card.show_run_error(str(exc))
-            self.window.copy_notice.notify(str(exc),4500)
-            return
-        if run is None:
-            return
+        if known is not None:
+            run = known.run
+        else:
+            try:
+                run = self.side_run(folder,lambda:self.choose_pane_run(pane,folder),card.show_run_error)
+            except ValueError as exc:
+                card.show_run_error(str(exc))
+                self.window.copy_notice.notify(str(exc),4500)
+                return
+            if run is None:
+                return
         other = self.slides[1-pane]
         wanted = other.name() if other is not None and other.base is not None else None
-        card.show_run(run,'Reading its slides…')
-        LOAD_LOG.info('Run folder for the %s side: %s',PANE_NAMES[pane],run.folder)
-        def index(stage):
-            return index_run(run,stage)   # its steps are named; the bar shows activity
-        def indexed(snapshot):
-            self.finish_processing()
-            self.busy = False
-            side = SideRun(run,snapshot)
+        if same_run(run.mapping_folder,self.main_collection_folder()):
+            same = f', or click Use the Same WSI as {PANE_NAMES[1-pane].capitalize()}' if wanted else ''
+            self.window.copy_notice.notify(f'{short_name(run.name)} is already the main collection: search its '
+                                           f'slides above{same}. It was not read again.',5000)
+            return
+        LOAD_LOG.info('Run folder for the %s side: %s%s',PANE_NAMES[pane],run.folder,
+                      ' (opened before)' if known is not None else '')
+        def opened(side):
+            snapshot = side.snapshot
             if not snapshot.search_ready:
                 problem = snapshot.list_error or snapshot.mask_error or snapshot.mapping_error or 'No slides were found.'
                 card.show_run_error(problem)
-                self.window.copy_notice.notify(f'{run.name}: {problem}',4500)
+                self.window.copy_notice.notify(f'{short_name(run.name)}: {problem}',4500)
                 self.update_controls()
                 return
+            self.remember_run(side)
             card.use_side(side)
             self.update_controls()
             if not wanted or not self.comparing() or self.pane_has_image(pane):
@@ -2921,10 +3000,21 @@ class WsiTab(W.QWidget):
             if record is None or not record.open_ready:
                 why = 'is not in' if record is None else f'cannot be opened from ({record.collection_status})'
                 card.show_run(run,f'{wanted} {why} this run')
-                self.window.copy_notice.notify(f'{wanted} {why} {run.name}. Search this run below to choose a slide.',
+                self.window.copy_notice.notify(f'{short_name(wanted)} {why} {short_name(run.name)}. '
+                                               'Search this run below to choose a slide.',
                                                4500)
                 return
             self.start_pane_library_load(pane,record,self.window.search_display_defaults(),side)
+        if known is not None:
+            opened(known)
+            return
+        card.show_run(run,'Reading its slides…')
+        def index(stage):
+            return index_run(run,stage)   # its steps are named; the bar shows activity
+        def indexed(snapshot):
+            self.finish_processing()
+            self.busy = False
+            opened(SideRun(run,snapshot))
         self.run(index,indexed,f'Reading the run folder for the {PANE_NAMES[pane]} side',LOAD_LOG,
                  stages=True,pool=self.window.analysis_pool,pane=pane)
 
@@ -4046,80 +4136,6 @@ def draw_copy(painter):
     back.lineTo(10.5,3.5)
     painter.drawPath(back)
     painter.drawRoundedRect(C.QRectF(6.25,6.25,7.25,7.25),1.5,1.5)
-
-
-class SourceChip(W.QPushButton):
-    """The button under a Compare side's WSI name saying where its files come from, a
-    small version of Menu and Help: a grey prefix (Run, Files), the name (shortened in
-    the middle when long; amber for a problem) and a chevron that turns while its menu
-    is open. Its look comes from the #sourceChip style rule; the text is drawn here."""
-    MAX_TEXT = 300
-    # The same width on both sides (and in both windows) for the same text: never less
-    # than its menu's longest item needs, wider only for a long run name.
-    MIN_WIDTH = 240
-    LEFT,GAP,RIGHT = 10,6,26   # padding before the prefix, after it, and the chevron's room
-    ARROW_RIGHT = 13
-    PREFIX_COLOR,TEXT_COLOR,WARNING_COLOR,ARROW_COLOR = '#94a3b8','#1d2939','#a16207','#64748b'
-
-    def __init__(self,parent=None):
-        super().__init__(parent)
-        self.setObjectName('sourceChip')
-        self.setMinimumWidth(self.MIN_WIDTH)
-        self.arrow = DropdownArrow(self)
-        self.full_text,self.prefix,self.warning = '','',False
-
-    def set_full_text(self,text,prefix='',warning=False):
-        if (text,prefix,warning) != (self.full_text,self.prefix,self.warning):
-            self.full_text,self.prefix,self.warning = text,prefix,warning
-            self.setText(text.replace('&','&&'))   # for accessibility; drawn in paintEvent
-            self.updateGeometry()
-            self.update()
-        self.fit_menu()
-
-    def shown_text(self):
-        return self.fontMetrics().elidedText(self.full_text,C.Qt.ElideMiddle,self.MAX_TEXT)
-
-    def sizeHint(self):
-        metrics = self.fontMetrics()
-        prefix = metrics.horizontalAdvance(self.prefix)+self.GAP if self.prefix else 0
-        width = self.LEFT+prefix+metrics.horizontalAdvance(self.shown_text())+self.RIGHT
-        return C.QSize(width,super().sizeHint().height())
-
-    def minimumSizeHint(self):
-        return self.sizeHint()
-
-    def fit_menu(self):
-        """The chip and its menu share one width: the chip is at least as wide as the
-        menu's items need (Manual inputs), and the menu as wide as the chip (a long run
-        name). The menu's own 6 px shadow margins are outside the panel on each side."""
-        # A fixed width, not the menu's measured one: that depends on when and in which
-        # window the menu was styled, and gave the two sides different widths.
-        self.menu_width = self.MIN_WIDTH
-        self.setMinimumWidth(self.MIN_WIDTH)
-
-    def fit_menu_width(self):
-        """Just before the menu opens: exactly the chip's width."""
-        self.fit_menu()
-        self.menu_panel.setFixedWidth(self.width()+2*ToolbarMenu.PANEL_MARGIN)
-
-    def paintEvent(self,event):
-        option = W.QStyleOptionButton()
-        self.initStyleOption(option)
-        painter = W.QStylePainter(self)
-        painter.drawControl(W.QStyle.CE_PushButtonBevel,option)   # background and border (#sourceChip)
-        metrics = self.fontMetrics()
-        baseline = self.height()/2+(metrics.ascent()-metrics.descent())/2
-        x = float(self.LEFT)
-        if self.prefix:
-            painter.setPen(G.QColor(self.PREFIX_COLOR))
-            painter.drawText(C.QPointF(x,baseline),self.prefix)
-            x += metrics.horizontalAdvance(self.prefix)+self.GAP
-        room = max(10,int(self.width()-x-self.RIGHT))
-        painter.setPen(G.QColor(self.WARNING_COLOR if self.warning else self.TEXT_COLOR))
-        painter.drawText(C.QPointF(x,baseline),metrics.elidedText(self.full_text,C.Qt.ElideMiddle,room))
-        width = max(7.,metrics.capHeight()*.85)
-        self.arrow.paint(painter,C.QPointF(self.width()-self.ARROW_RIGHT,baseline-metrics.capHeight()/2),
-                         width,self.ARROW_COLOR)
 
 
 class FadingButton(W.QToolButton):
