@@ -38,7 +38,7 @@ import sys
 from analysis_settings import configs_in, settings_candidates
 from run_names import HEATMAP_FOLDERS, MAPPING_FOLDERS, SETTINGS_FILES, TITLES, names, rank
 from share_paths import aliased, linux_path_on_windows
-from slide_library import slide_stem
+from slide_library import path_identity, slide_stem
 
 SSIM_FOLDER = 'ssim_blur'
 BLUR_MASK_FOLDER = 'Blur_Mask'
@@ -295,6 +295,34 @@ class SideRun:
         found = [slide for slide in self.snapshot.slides if slide.name.casefold() == wanted]
         ready = [slide for slide in found if slide.open_ready]
         return (ready or found or [None])[0]
+
+
+def same_run(first,second):
+    """Whether two mapping folders are the same run's (any letter case or separator).
+    A run is known by its mapping folder: the same whether its folder or the folder
+    above it was chosen."""
+    return bool(first and second) and path_identity(first) == path_identity(second)
+
+
+# Runs read for a Compare side, newest first: offered again in every tab and window
+# until the app closes (never saved). The main collection is never among those offered.
+RECENT_LIMIT = 5
+_recent_runs = []
+
+
+def remember_side_run(side):
+    """Put side first among the runs opened before (one entry per run: a run read again
+    replaces its older entry), keeping RECENT_LIMIT."""
+    _recent_runs[:] = [side]+[other for other in _recent_runs
+                              if not same_run(other.mapping_folder,side.mapping_folder)]
+    del _recent_runs[RECENT_LIMIT:]
+
+
+def recent_side_runs(*leave_out):
+    """The runs opened before, newest first, without those of the mapping folders in
+    leave_out (the main collection's, a side's own)."""
+    return [side for side in _recent_runs
+            if not any(same_run(side.mapping_folder,folder) for folder in leave_out)]
 
 
 def index_run(run,progress=None):

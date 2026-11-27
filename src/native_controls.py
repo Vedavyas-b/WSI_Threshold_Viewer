@@ -153,6 +153,85 @@ class DropdownArrow(C.QObject):
         painter.restore()
 
 
+class SourceChip(W.QPushButton):
+    """The button under a Compare side's WSI name saying where its files come from, a
+    small version of Menu and Help: a grey prefix (Run, Files), the name (shortened in
+    the middle when long; amber for a problem) and a chevron that turns while its menu
+    is open. Its look comes from the #sourceChip style rule; the text is drawn here."""
+    MAX_TEXT = 300
+    # The same width on both sides (and in both windows) for the same text: never less
+    # than its menu's longest item needs, wider only for a long run name.
+    MIN_WIDTH = 240
+    LEFT,GAP,RIGHT = 10,6,26   # padding before the prefix, after it, and the chevron's room
+    ARROW_RIGHT = 13
+    PREFIX_COLOR,TEXT_COLOR,WARNING_COLOR,ARROW_COLOR = '#94a3b8','#1d2939','#a16207','#64748b'
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setObjectName('sourceChip')
+        self.setMinimumWidth(self.MIN_WIDTH)
+        self.arrow = DropdownArrow(self)
+        self.full_text,self.prefix,self.warning = '','',False
+
+    def set_full_text(self,text,prefix='',warning=False):
+        if (text,prefix,warning) != (self.full_text,self.prefix,self.warning):
+            self.full_text,self.prefix,self.warning = text,prefix,warning
+            self.setText(text.replace('&','&&'))   # for accessibility; drawn in paintEvent
+            self.updateGeometry()
+            self.update()
+        self.fit_menu()
+
+    def shown_text(self):
+        return self.fontMetrics().elidedText(self.full_text,C.Qt.ElideMiddle,self.MAX_TEXT)
+
+    def sizeHint(self):
+        metrics = self.fontMetrics()
+        prefix = metrics.horizontalAdvance(self.prefix)+self.GAP if self.prefix else 0
+        width = self.LEFT+prefix+metrics.horizontalAdvance(self.shown_text())+self.RIGHT
+        return C.QSize(width,super().sizeHint().height())
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def fit_menu(self):
+        """The chip and its menu share one width: the chip is at least as wide as the
+        menu's items need (Manual inputs), and the menu as wide as the chip (a long run
+        name). The menu's own 6 px shadow margins are outside the panel on each side."""
+        # A fixed width, not the menu's measured one: that depends on when and in which
+        # window the menu was styled, and gave the two sides different widths.
+        self.menu_width = self.MIN_WIDTH
+        self.setMinimumWidth(self.MIN_WIDTH)
+
+    def fit_menu_width(self):
+        """Fit the chip and all menu items inside the panel, including its margins."""
+        self.fit_menu()
+        menu = self.menu_panel
+        # Release the previous opening's fixed size before measuring new run names.
+        menu.setMinimumWidth(0)
+        menu.setMaximumWidth(16777215)
+        menu.ensurePolished()
+        menu.setFixedWidth(max(self.width()+2*ToolbarMenu.PANEL_MARGIN,menu.sizeHint().width()))
+
+    def paintEvent(self,event):
+        option = W.QStyleOptionButton()
+        self.initStyleOption(option)
+        painter = W.QStylePainter(self)
+        painter.drawControl(W.QStyle.CE_PushButtonBevel,option)   # background and border (#sourceChip)
+        metrics = self.fontMetrics()
+        baseline = self.height()/2+(metrics.ascent()-metrics.descent())/2
+        x = float(self.LEFT)
+        if self.prefix:
+            painter.setPen(G.QColor(self.PREFIX_COLOR))
+            painter.drawText(C.QPointF(x,baseline),self.prefix)
+            x += metrics.horizontalAdvance(self.prefix)+self.GAP
+        room = max(10,int(self.width()-x-self.RIGHT))
+        painter.setPen(G.QColor(self.WARNING_COLOR if self.warning else self.TEXT_COLOR))
+        painter.drawText(C.QPointF(x,baseline),metrics.elidedText(self.full_text,C.Qt.ElideMiddle,room))
+        width = max(7.,metrics.capHeight()*.85)
+        self.arrow.paint(painter,C.QPointF(self.width()-self.ARROW_RIGHT,baseline-metrics.capHeight()/2),
+                         width,self.ARROW_COLOR)
+
+
 class SourceDropdown(W.QFrame):
     """Live child panel: a modal file picker disables it without dismissing it.
     It fades and slides in below its button, and fades out the same way. Like

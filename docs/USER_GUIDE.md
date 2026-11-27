@@ -110,15 +110,16 @@ The parts of a run are found by name, in any letter case:
 | Part | Built-in names |
 |---|---|
 | Run settings file | `config_knn*.json` (`config_knn.json` first) |
+| Organ settings file | `*_ivfpq*.json` (such as `organ_config_ivfpq.json`) |
 | Heatmap folder | `Heatmap_AiraDesk`, then `AiraDesk_ann` |
 | Mapping folder | `mapping` |
 
 When a run uses another name, add it in **Menu ▾ → Run Folder Names…**: type it under
 its part and click **Add**, then **Save**. The built-in names always stay; added names
 only add to them, are kept on this computer (in
-`%APPDATA%\WSIAnomalyHeatmapVisualizer\run_names.json`) and apply to every run folder
-and every window. A settings file name may use `*` (`custom_config*.json`); folder
-names are exact. **Remove Added Names** goes back to the built-in names.
+`%APPDATA%\WSIAnomalyHeatmapVisualizer\run_names.json`, for each Windows user) and apply
+to every run folder and every window. A file name may use `*` (`custom_config*.json`);
+folder names are exact. **Remove Added Names** goes back to the built-in names.
 
 You are asked when it matters, without opening the menu:
 
@@ -166,8 +167,10 @@ Only names can be added: a heatmap is still `<wsi>\heatmap\<wsi>\Anomaly.png` or
   shared view keeps the SSIM blur: it is read again from the run when the view is
   opened, and if it can no longer be found the view opens without it and says so.
 - **Settings.** Magnification, stride and, when `custom_th` is true, the thresholds
-  come from the run's `config_knn*.json` (see [Magnification and stride](#magnification-and-stride)
-  and [Thresholds from the run](#thresholds-from-the-run)).
+  come from the run's `config_knn*.json`; what it leaves out comes from its organ
+  settings file, when it names its `organ` (see [Magnification and stride](#magnification-and-stride),
+  [Thresholds from the run](#thresholds-from-the-run) and
+  [Organ settings file](#organ-settings-file)).
 
 The WSI name check reads a heatmap mask's name from its WSI folder, since every one
 is named alike: `…\Heatmap_AiraDesk\<wsi>\heatmap\<wsi>\Anomaly.png` and
@@ -349,13 +352,14 @@ starting with the left's values. Both are off until the image has a mapping CSV,
 the thresholds are until its distances.
 
 - When a mapping CSV loads, both are read from the run's `config_knn.json`: beside the
-  CSV, or beside the mapping folder. A run listing several magnifications (such as
-  `[20, 40]`) uses the last one, as the pipeline does. The other magnifications are
+  CSV, or beside the mapping folder. A run listing several magnifications uses the
+  highest: `[20, 40]` is 40x and `[5, 10]` is 10x. The other magnifications are
   then greyed out and Stride is off, because the run used these values.
-- Without a `config_knn.json`, or one that does not list them (rare-normal-suppression
-  runs keep them in a separate organ settings file), a slide starts with the values
-  last chosen in this window (40x and 112 to start with). A notice asks you to check
-  them until you choose some.
+- A `config_knn.json` that does not list them but names its `organ` takes them from
+  its [organ settings file](#organ-settings-file); the tooltip names that file.
+- Without a `config_knn.json`, or when neither it nor an organ settings file gives
+  them, a slide starts with the values last chosen in this window (40x and 112 to
+  start with). A notice asks you to check them until you choose some.
 - **A change applies to that image only.** Choosing another value for one side builds
   that side's heatmap again with the same thresholds; the other side and other tabs
   keep theirs. When both sides show the same WSI, the side you change gets its own
@@ -378,11 +382,43 @@ and Upper Threshold fields:
 - when Reload Collection brings in a new mapping CSV;
 - when a mapping CSV is loaded by hand, if both fields are empty.
 
-Thresholds you typed are never replaced. The config's thresholds are not used when
-`custom_th` is false or missing, or when `threshold_in_percentile` is true (those are
-percentiles, not distances): the fields stay empty and a notice says the run's config
-gives no thresholds, together with the magnification and stride when it gives none of
-those either.
+Thresholds you typed are never replaced. When `custom_th` is false or missing, the
+thresholds come from the run's [organ settings file](#organ-settings-file), if its
+config names its `organ`. When `threshold_in_percentile` is true (those are
+percentiles, not distances), or neither file gives usable thresholds, the fields stay
+empty and a notice says the run's config gives no thresholds, together with the
+magnification and stride when it gives none of those either.
+
+## Organ settings file
+
+Some runs keep magnification, stride and thresholds per organ in a separate file
+(`organ_config_ivfpq.json`), and their `config_knn.json` only names the organ:
+
+```json
+"organ": "liver"
+```
+
+```json
+{"liver": {"thresholds": [500, 650], "magnification": [20, 40], "stride": 112, ...},
+ "kidney": {"thresholds": [530, 615], ...}}
+```
+
+- **Where it is looked for:** beside the run's `config_knn.json` and in its mapping
+  folder, by name (`*_ivfpq*.json`, or a name added in
+  [Run Folder Names](#run-folder-names)). A path written inside the config (such as
+  `organ_config`) is never opened: copy the organ settings file into the run.
+- **What is read:** only the run's organ's own `thresholds`, `magnification` (the
+  highest) and `stride`, never keys inside it such as `rare_normal_suppression`.
+- **The run's config comes first.** The organ settings file only gives what the
+  config leaves out: the thresholds when `custom_th` is not true, magnification and
+  stride when the config does not list them.
+- **Never silent.** The magnification tooltip and the load log name the file and the
+  organ (`organ_config_ivfpq.json (liver)`). When it cannot be used, the note says
+  why: none found, no section for the organ, values that are not usable, or two such
+  files that give different values (then neither is used).
+
+The organ settings file holds the organ's current values: if it was changed after
+the run, the new values are shown.
 
 ## Fixed values
 
@@ -585,6 +621,10 @@ closing Manual Inputs slides the card so it stays centred, and both sides line u
   rest and does not move the controls below. A line under the field gives the
   number of matches. Arrow Down moves into the list and Enter confirms a selected
   or unique match. Escape closes the list, clears the query and leaves the field.
+  Clicking in the field (or pressing Tab into it) with nothing typed lists every
+  slide by name, as the main search does; a click elsewhere or Esc closes the list.
+  Its title (*Slides of …*) is shortened in the middle when the run's name is long;
+  hover over it for the whole name.
   The search is disabled, with an explanation, until the collection is set up.
   **Ctrl+F** always goes to the top search, not to this field.
 - **Run Folder for This Side**: the same grey box as the sidebar's, to open this side
@@ -606,6 +646,15 @@ closing Manual Inputs slides the card so it stays centred, and both sides line u
   run, whose distances can be on another scale. Slides opened from a side's run are
   not updated by Reload Collection. To change the run of a side that shows an image,
   clear the side (× next to its name) and choose again.
+- **Opened Before**: each run opened for a side (a control run, say) is kept until the
+  app closes, the last five, newest first, in every tab and window. This section,
+  shown once there is one, lists them like Open Tabs: click **Use a Run Opened
+  Before** and choose one, and it is used at once, without reading the folder again.
+  Long names are shortened in the middle; hover over a shortened one for its full
+  name. Closing a tab does not remove them; dropping a run folder again reads it
+  afresh. The main collection is never listed, and choosing its folder in the box
+  above opens nothing: a notice says to search its slides above, or to use **Use the
+  Same WSI**.
 - **Open Tabs**: the **Use Slide from Tab** dropdown lists loaded Single-mode tabs
   (**No Open Tabs Available** when there are none). Choosing one copies its
   inputs and committed thresholds without reading the WSI again. Compare tabs are
@@ -644,6 +693,10 @@ slide is independent: changing either tab does not change the other.
     run does not hold is named in a notice, and the side stays as it was. For
     example: clear the left side, **Use the Same WSI as Right**, then **Choose Run
     Folder…** on the left chip: the same slide, from another run, beside the right.
+    Under it, while the side shows another run's files, **Main Collection** names the
+    window's collection to switch back to, and the runs **opened before** follow;
+    each is one click, without reading it again. Choosing the run that side already
+    uses opens nothing: a notice says so.
   - **Replace Base Image / WSI…**, **Replace Tissue Mask…**, **Replace Mapping
     CSV…**: change one file of that side by hand.
 - **Clearing.** The × beside an image's chip clears that side so another WSI can

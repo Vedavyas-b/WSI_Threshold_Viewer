@@ -5,13 +5,19 @@ patch lies on the slide depends on the run's analysis magnification and stride, 
 the heatmap needs both to be drawn in the right place. The pipeline writes them to
 config_knn.json beside the mapping folder (or a settings file the user named, see
 run_names); without one they are set by hand.
+
+Some runs keep them, and the thresholds, in an organ settings file instead
+(organ_config_ivfpq.json: {"liver": {"thresholds": [500, 650], "magnification": [20, 40],
+"stride": 112, ...}, ...}); the run's settings file then names its organ ("organ":
+"liver"). That file is looked for beside the settings file and in the mapping folder
+only, never at a path a settings file names (organ_settings).
 """
 import json
 import math
 from pathlib import Path
 from typing import NamedTuple
 
-from run_names import SETTINGS_FILES, rank
+from run_names import ORGAN_FILES, SETTINGS_FILES, names, rank
 
 PATCH_SIZE = 224
 MASK_MAGNIFICATION = 2.5
@@ -22,6 +28,18 @@ CONFIG_NAME = 'config_knn.json'
 class Analysis(NamedTuple):
     magnification: float
     stride: int
+
+
+class Organ(NamedTuple):
+    """What a run's organ settings file gives: the organ, its values for the keys asked
+    for (None when it has no such key), and the files that give them (all agree)."""
+    name: str
+    values: dict
+    paths: tuple
+
+    def describe(self):
+        """'organ_config_ivfpq.json (liver)'."""
+        return f'{self.paths[0].name} ({self.name})'
 
 
 DEFAULT = Analysis(40., 112)
@@ -119,87 +137,220 @@ def config_path(csv_path):
 
 
 def last(value):
-    """A setting the pipeline writes as a list, one per magnification: the patches are
-    named and placed by the last (highest) one, as the pipeline stitches its maps."""
+    """A setting the pipeline writes as a list, one per magnification (model_input_sizes):
+    its last entry."""
     if isinstance(value,list) and value:
         return value[-1]
     return value
 
 
-def read_config(path):
-    """The magnification and stride in a config_knn.json, or ValueError with the reason."""
+def highest(value):
+    """A magnification the pipeline writes as a list ([20, 40], [5, 10]): the highest,
+    by which the patches are named and placed, in whatever order the list is written.
+    A list with anything but numbers is returned as it is (problem then says so)."""
+    if isinstance(value,list) and value:
+        return max(value) if all(number(entry) for entry in value) else value
+    return value
+
+
+def load(path):
+    """A settings file's JSON, or ValueError."""
     try:
         with open(path,encoding='utf-8-sig') as handle:
-            data = json.load(handle)
+            return json.load(handle)
     except (OSError,UnicodeDecodeError,json.JSONDecodeError) as exc:
         raise ValueError('it could not be read') from exc
+
+
+def search_folders(config,csv_path):
+    """Where a run's organ settings file is looked for: beside its settings file, then
+    in the mapping folder (the CSV's), each once."""
+    folders = [Path(config).parent]
+    if csv_path is not None and Path(csv_path).parent != folders[0]:
+        folders.append(Path(csv_path).parent)
+    return folders
+
+
+def organ_files(folders):
+    """The organ settings files (*_ivfpq*.json, or a name this user added) in folders,
+    in order: by folder, then by name."""
+    found = []
+    for folder in folders:
+        try:
+            paths = [path for path in Path(folder).iterdir()
+                     if path.suffix.casefold() == '.json' and rank(ORGAN_FILES,path.name) is not None]
+        except OSError:
+            continue
+        found += sorted((path for path in paths if path.is_file()),
+                        key=lambda path:(rank(ORGAN_FILES,path.name),path.name.casefold()))
+    return found
+
+
+def organ_section(data,organ):
+    """An organ settings file's section for organ (its key in any letter case), or None."""
+    if not isinstance(data,dict):
+        return None
+    if isinstance(data.get(organ),dict):
+        return data[organ]
+    sections = [value for key,value in data.items()
+                if isinstance(key,str) and key.strip().casefold() == organ.casefold()]
+    return sections[0] if len(sections) == 1 and isinstance(sections[0],dict) else None
+
+
+def organ_settings(data,folders,keys):
+    """What the run's organ settings file gives for keys, from the top of its organ's
+    section only (not, say, rare_normal_suppression's thresholds): (Organ, None);
+    (None, reason) when the run's settings file (data, read) names an organ but no
+    usable file is found; (None, None) when it names none.
+
+    Files that are not JSON or have no section for the organ are passed over. When two
+    files give different values, neither is used: the reason names both."""
+    organ = data.get('organ') if isinstance(data,dict) else None
+    if not isinstance(organ,str) or not organ.strip():
+        return None,None
+    organ = organ.strip()
+    files = organ_files(folders)
+    if not files:
+        return None,f'no organ settings file ({", ".join(names(ORGAN_FILES))}) beside it or in mapping'
+    usable = []
+    for path in files:
+        try:
+            section = organ_section(load(path),organ)
+        except ValueError:
+            continue
+        if section is not None:
+            usable.append((path,{key:section.get(key) for key in keys}))
+    if not usable:
+        shown = ' and '.join(path.name for path in files)
+        return None,f'{shown} {"has" if len(files) == 1 else "have"} no {organ!r}'
+    first_path,first = usable[0]
+    for path,values in usable[1:]:
+        if values != first:
+            return None,f'{first_path} and {path} give different {organ} settings, so neither is used'
+    return Organ(organ,first,tuple(path for path,_ in usable)),None
+
+
+def run_config(path,folders=None):
+    """(Analysis, Organ or None) from a run's settings file: its magnification and
+    stride, or, for one it leaves out, its organ settings file's (looked for in folders;
+    None: not looked for). ValueError with the reason when they cannot be used."""
+    data = load(path)
     if not isinstance(data,dict):
         raise ValueError('it does not hold the run settings')
-    if data.get('magnification') is None or data.get('stride') is None:
-        # Runs that keep them in a separate organ config list neither here.
+    magnification,stride = data.get('magnification'),data.get('stride')
+    size = data.get('model_input_sizes',data.get('model_input_size'))
+    organ = None
+    if (magnification is None or stride is None) and folders is not None:
+        organ,why = organ_settings(data,folders,('magnification','stride','model_input_sizes'))
+        if organ is not None:
+            magnification = organ.values['magnification'] if magnification is None else magnification
+            stride = organ.values['stride'] if stride is None else stride
+            size = organ.values['model_input_sizes'] if size is None else size
+            if magnification is None or stride is None:
+                why = f'nor does {organ.describe()}'
+                organ = None
+        if organ is None and why:
+            raise ValueError(f'it does not list the magnification and stride, {why}')
+    if magnification is None or stride is None:
+        # Runs that keep them in a separate organ settings file list neither here.
         raise ValueError('it does not list the magnification and stride')
-    magnification = last(data['magnification'])
-    size = last(data.get('model_input_sizes',data.get('model_input_size')))
+    magnification,size = highest(magnification),last(size)
     if size is not None and size != PATCH_SIZE:
         raise ValueError(f'its patch size is {size!r}; the viewer reads {PATCH_SIZE} only')
     mask = data.get('mask_available_at')
     if mask is not None and (not number(mask) or not math.isclose(mask,MASK_MAGNIFICATION)):
         raise ValueError(f'its masks are at {mask!r}x; the viewer reads {MASK_MAGNIFICATION:g}x masks only')
-    reason = problem(magnification,data.get('stride'))
+    reason = problem(magnification,stride)
     if reason:
-        raise ValueError(reason)
-    return checked(magnification,data['stride'])
+        raise ValueError(reason+(f' (from {organ.describe()})' if organ else ''))
+    return checked(magnification,stride),organ
+
+
+def read_config(path):
+    """The magnification and stride in a config_knn.json, or ValueError with the reason."""
+    return run_config(path)[0]
+
+
+def run_settings(csv_path):
+    """(analysis, config path, Organ or None, reason) for a mapping CSV's run, as
+    for_csv gives them, with the organ settings file the values came from, if any."""
+    path = config_path(csv_path)
+    if path is None:
+        return None,None,None,None
+    try:
+        analysis,organ = run_config(path,search_folders(path,csv_path))
+        return analysis,str(path),organ,None
+    except ValueError as exc:
+        return None,str(path),None,str(exc)
 
 
 def for_csv(csv_path):
     """What the run of a mapping CSV says: (analysis, config path, None) from a usable
-    config_knn.json; (None, config path, reason) when it cannot be used; (None, None,
-    None) when there is none."""
-    path = config_path(csv_path)
-    if path is None:
-        return None,None,None
-    try:
-        return read_config(path),str(path),None
-    except ValueError as exc:
-        return None,str(path),str(exc)
+    config_knn.json (with its organ settings file for what it leaves out); (None, config
+    path, reason) when it cannot be used; (None, None, None) when there is none."""
+    analysis,path,organ,reason = run_settings(csv_path)
+    return analysis,path,reason
 
 
 def settings_for(csv_path,fallback):
     """(analysis, source, note) for a slide given csv_path: its run's config_knn.json
-    when usable (source is its path), else fallback with source None; note says why a
-    config_knn.json that was found is not used. Reads one small file."""
-    found,path,reason = for_csv(csv_path)
+    when usable (source is its path; note names the organ settings file when the values
+    came from it), else fallback with source None; note says why a config_knn.json that
+    was found is not used. Reads one small file (two with an organ settings file)."""
+    found,path,organ,reason = run_settings(csv_path)
     if found is not None:
-        return found,path,None
+        return found,path,(f'From {organ.describe()}: {organ.paths[0]}' if organ else None)
     return fallback,None,(f'{Path(path).name} not used ({reason}): {path}' if reason else None)
+
+
+def organ_thresholds(organ):
+    """(lower, upper) from an Organ's thresholds ([500, 650]), or ValueError."""
+    value = organ.values['thresholds']
+    if value is None:
+        raise ValueError(f'{organ.describe()} lists no thresholds')
+    if (not isinstance(value,list) or len(value) != 2 or not all(number(entry) for entry in value)
+            or value[0] < 0 or value[1] < value[0]):
+        raise ValueError(f'the thresholds in {organ.describe()} are not two thresholds, lower first')
+    return float(value[0]),float(value[1])
+
+
+def run_thresholds(path,folders=None):
+    """((lower, upper), Organ or None) from a run's settings file: its th_lower and
+    th_upper when it says custom_th: true (threshold_in_percentile false: percentiles
+    are not distances); else its organ settings file's thresholds (looked for in folders;
+    None: not looked for). ValueError with the reason otherwise."""
+    data = load(path)
+    if not isinstance(data,dict):
+        raise ValueError('custom_th is not true')
+    if data.get('custom_th') is True:
+        if data.get('threshold_in_percentile') is True:
+            raise ValueError('its thresholds are percentiles')
+        lower,upper = data.get('th_lower'),data.get('th_upper')
+        if not number(lower) or not number(upper) or lower < 0 or upper < lower:
+            raise ValueError('th_lower and th_upper are not two thresholds, lower first')
+        return (float(lower),float(upper)),None
+    organ,why = organ_settings(data,folders,('thresholds',)) if folders is not None else (None,None)
+    if organ is not None:
+        return organ_thresholds(organ),organ
+    raise ValueError('custom_th is not true'+(f', and {why}' if why else ''))
 
 
 def read_thresholds(path):
     """(lower, upper) from a run's settings file, only when it says custom_th: true
     (threshold_in_percentile false: percentiles are not distances), else ValueError
     with the reason."""
-    try:
-        with open(path,encoding='utf-8-sig') as handle:
-            data = json.load(handle)
-    except (OSError,UnicodeDecodeError,json.JSONDecodeError) as exc:
-        raise ValueError('it could not be read') from exc
-    if not isinstance(data,dict) or data.get('custom_th') is not True:
-        raise ValueError('custom_th is not true')
-    if data.get('threshold_in_percentile') is True:
-        raise ValueError('its thresholds are percentiles')
-    lower,upper = data.get('th_lower'),data.get('th_upper')
-    if not number(lower) or not number(upper) or lower < 0 or upper < lower:
-        raise ValueError('th_lower and th_upper are not two thresholds, lower first')
-    return float(lower),float(upper)
+    return run_thresholds(path)[0]
 
 
 def thresholds_for(csv_path):
-    """What the run of a mapping CSV gives as thresholds: ((lower, upper), config path,
-    None), or (None, config path or None, reason)."""
+    """What the run of a mapping CSV gives as thresholds: ((lower, upper), source,
+    None), or (None, config path or None, reason). The source is the config path, or
+    the organ settings file's ('…\\organ_config_ivfpq.json (liver)') when they came from it."""
     path = config_path(csv_path)
     if path is None:
         return None,None,f'no {CONFIG_NAME}'
     try:
-        return read_thresholds(path),str(path),None
+        thresholds,organ = run_thresholds(path,search_folders(path,csv_path))
     except ValueError as exc:
         return None,str(path),str(exc)
+    return thresholds,(f'{organ.paths[0]} ({organ.name})' if organ else str(path)),None

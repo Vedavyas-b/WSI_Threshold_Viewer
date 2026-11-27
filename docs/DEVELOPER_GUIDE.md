@@ -68,7 +68,7 @@ write `wsi_viewer-dev.log` and also print the log lines in the launcher window.
 | [wsi_source.py](../src/wsi_source.py) | OpenSlide analysis-level selection and source identity for SVS/NDPI (no Qt) |
 | [wsi_tiles.py](../src/wsi_tiles.py) | Background detail-tile reads, shared slide handles and the bounded tile cache |
 | [run_folder.py](../src/run_folder.py) | Finding a run folder's slide list, mapping folder and heatmap folder (no Qt) |
-| [run_names.py](../src/run_names.py) | The names a run's settings file, heatmap and mapping folders are found by: built in, plus the user's (no Qt) |
+| [run_names.py](../src/run_names.py) | The names a run's settings file, organ settings file, heatmap and mapping folders are found by: built in, plus the user's (no Qt) |
 | [run_names_dialog.py](../src/run_names_dialog.py) | Run Folder Names: editing the added names, and offering a run's own folders or files when one is missing |
 | [analysis_settings.py](../src/analysis_settings.py) | Magnification and stride of a mapping run, read from its `config_knn*.json` (no Qt) |
 | [slide_library.py](../src/slide_library.py) | WSI path-list parsing, CSV filename index and search ranking (no Qt) |
@@ -204,9 +204,15 @@ the `e.g. 500` / `e.g. 580` threshold examples in `src/wsi_tab.py`.
 The magnification and stride belong to each mapping run, so each `Slide` keeps its own
 (`Slide.analysis`, an `analysis_settings.Analysis`; `DEFAULT` is 40x and 112).
 `analysis_settings.settings_for` reads them from the run's `config_knn.json` (beside the
-CSV, else one folder up), using the last entry of a list as the pipeline stitches its
-maps with it; `Slide.analysis_source` is that file, `FROM_VIEW` for a view's, or None
-when set by hand. With a config, `WsiTab.show_analysis` greys out the other
+CSV, else one folder up), using the highest magnification of a list (`highest`);
+`Slide.analysis_source` is that file, `FROM_VIEW` for a view's, or None
+when set by hand. A config that leaves them out but names its `organ` takes them from
+its organ settings file (`run_config` → `organ_settings`): a `run_names.ORGAN_FILES`
+name (`*_ivfpq*.json`) beside the config or in the CSV's folder (`search_folders`;
+paths written in the config are never opened), the organ's own top-level keys only.
+Unreadable files and ones without the organ are passed over; two that disagree give
+nothing, with a reason naming both. `settings_for` then puts the file in the note
+(`Slide.analysis_note`), which `analysis_tip` and the load log show. With a config, `WsiTab.show_analysis` greys out the other
 magnifications and turns Stride off. Without one, a slide starts with the window's
 last chosen values (`Window.run_settings`). `WsiTab.set_analysis` changes one side
 only: `own_slide` splits a slide shared by both sides, the window's starting point is
@@ -219,7 +225,9 @@ and pass the values to `load_supplied_study`; manual loads read it with the CSV 
 `start_build` passes `parameters(slide.analysis)` to `engine.reconstruct`. View files
 and the settings CSV record each image's values, and a view with other fixed values
 is refused when opened. `analysis_settings.thresholds_for` reads the run's thresholds
-(`read_thresholds`: only with `custom_th` true and `threshold_in_percentile` not true);
+(`run_thresholds`: `th_lower`/`th_upper` with `custom_th` true and `threshold_in_percentile`
+not true; with `custom_th` not true, the organ settings file's `thresholds`, and the
+source names that file and organ);
 `WsiTab.fill_config_thresholds` puts them in the empty fields of the sides showing a
 slide, on collection loads (read in the worker), reloads with a new CSV and manual
 CSV loads, and `hint_run_settings` gives one notice for what the config lacks.
@@ -316,15 +324,17 @@ work unchanged; `run_error` says why a folder could not be used, `clear()` forge
 #### Run folder names
 
 `run_names.BUILT_IN` holds the built-in names per kind (`settings_files`:
-`config_knn*.json`; `heatmap_folders`: `Heatmap_AiraDesk`, `AiraDesk_ann`;
-`mapping_folders`: `mapping`). A user's added names are kept in
+`config_knn*.json`; `organ_files`: `*_ivfpq*.json`; `heatmap_folders`:
+`Heatmap_AiraDesk`, `AiraDesk_ann`; `mapping_folders`: `mapping`). A user's added names are kept in
 `%APPDATA%\WSIAnomalyHeatmapVisualizer\run_names.json` (`names_file`); `added()` reads
 it again when its size or time changes, checks each entry (`problem`: a name, not a
-path; `.json` for settings files, which may use `*`/`?`; exact folder names) and
+path; `.json` for the file kinds (`FILE_KINDS`), which may use `*`/`?`; exact folder
+names; a names file without `organ_files` adds none) and
 drops the rest, and a broken file is logged and adds nothing. `names(kind)` is built
 in first, then added; `rank(kind, name)` gives the order, so a built-in name always
 wins. Added names never replace built-in ones. `analysis_settings.configs_in`,
-`slide_collection.heatmap_folder` and `run_folder.named_child` all read them.
+`analysis_settings.organ_files`, `slide_collection.heatmap_folder` and
+`run_folder.named_child` all read them.
 
 `resolve_run_folder` raises `MissingRunPart` (a `ValueError`) for a missing heatmap or
 mapping folder, with `kind`, `place` and `choices` (that run's other subfolders). A
@@ -398,6 +408,36 @@ side shows is found by name (`SideRun.find`) and opened with
 `start_pane_library_load(..., side=SideRun)`: mapping folder and SSIM blur from the
 side's run, and no collection stamp, so Reload Collection does not follow it. The
 card is part of the right pane, so in Dual it is in the second window too.
+
+Each `SideRun` read with slides is kept by `WsiTab.remember_run` in
+`run_folder._recent_runs` (`remember_side_run`: newest first, one per run by
+`same_run` on the mapping folder, `RECENT_LIMIT` 5; module state, so for every tab and
+window until the app closes, never saved). Never the main collection
+(`main_collection_folder`: the library's applied mapping folder). Every card
+(`PaneSlideCard.cards`, a `WeakSet`) lists them in its **Opened Before** section, an
+`OpenedRunsPicker` (an `OpenTabsPicker`: names elided in the middle by the list, the
+name alone as the tooltip, only when shortened; `set_runs` leaves an open list alone
+when nothing changed), shown only with runs (`refresh_recent`, on `refresh`,
+`showEvent` and `refresh_all_recent`; the page re-centres the card). A side chip's
+menu lists, under Choose Run Folder…, the main collection while the side shows
+another run (`main_collection_side`: the library's `applied_run` and the snapshot
+already read), then the runs opened before (`fill_source_menu`, as it opens, with
+`slide_picker.run_menu_actions`: names elided to the menu's width; the menu's own
+tooltips stay off, as Qt would show every item's text, and `show_name_tip` shows the
+whole name only for a shortened one, kept as the action's data). An
+`OpenTabsPicker` row's hover colour clears when the pointer leaves the list. A chosen one is
+passed as `known` to `choose_pane_run` / `switch_pane_run`, which then skip
+`resolve_run_folder` and `index_run`. `choose_pane_run` refuses the main collection's
+folder and `switch_pane_run` the side's own run (`same_run`), each with a notice;
+notices shorten long names (`short_name`). `SourceChip` lives in `native_controls`.
+
+The card's search title is one line elided in the middle (`set_collection_title`,
+again on resize), so a long run name never widens the card. The card's search lists
+every slide (`listing()`) when its field is clicked or tabbed into with nothing typed
+(`listing_wanted`: never when focus lands there by itself, as when the second window
+opens), as the main search does; a click outside it, Esc, or its window moving or
+losing focus closes the list. The list's scroll bar is off while it animates
+(`animate_list`) and back as needed once it has its height (`finish_animation`).
 
 Over a side's image, `pane_caption` shows one `SourceChip`, a small Menu-style button
 (`#sourceChip` rule; a grey Run / Files prefix and the name drawn in `paintEvent`,

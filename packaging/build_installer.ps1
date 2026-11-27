@@ -43,12 +43,22 @@ if (-not $compiler) {
     throw 'Inno Setup 6 was not found. Install it, then run this script again.'
 }
 
-# Installers go to the shared tools folder, one subfolder per tool. It sits beside
-# the project on the same share, so it is found from the project's own location,
-# whichever drive letter that share is mapped to.
-$toolsFolder = Join-Path (Split-Path -Parent $projectRoot) '__AiraTox_Tools'
-if (-not (Test-Path -LiteralPath $toolsFolder -PathType Container)) {
-    throw "The installer folder $toolsFolder is not reachable. Check that the project's network drive is connected."
+# Installers go to the shared tools folder, one subfolder per tool. It is the nearest
+# __AiraTox_Tools above the project on the same share (beside it, or beside a folder
+# that holds it), so it is found from the project's own location, whichever drive
+# letter that share is mapped to.
+$toolsFolder = $null
+$above = Split-Path -Parent $projectRoot
+while ($above) {
+    $candidate = Join-Path $above '__AiraTox_Tools'
+    if (Test-Path -LiteralPath $candidate -PathType Container) {
+        $toolsFolder = $candidate
+        break
+    }
+    $above = Split-Path -Parent $above
+}
+if (-not $toolsFolder) {
+    throw "No __AiraTox_Tools folder was found above $projectRoot. Check that the project's network drive is connected."
 }
 $output = Join-Path $toolsFolder 'WSI_Threshold_Viewer'
 & $python -c "import PyInstaller; print('PyInstaller', PyInstaller.__version__)"
