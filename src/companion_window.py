@@ -99,6 +99,10 @@ class CompanionSidebar(W.QWidget):
         self.overlay.toggled.connect(self.set_overlay)
         form.addWidget(self.overlay)
         self.link = self.copy_toggle(form,tab.link_views)
+        self.difference = self.copy_toggle(form,tab.difference)   # drawn on this window's image
+        # Its Show panel, as under the main window's switch (opened and closed on its own).
+        self.difference_picker = tab.new_difference_picker(lambda:tab.view_b.setFocus(C.Qt.OtherFocusReason))
+        form.addWidget(self.difference_picker)
         # The right image's zoom, as the main sidebar's (MagnificationBar).
         self.zoom = MagnificationBar()
         self.zoom.chosen.connect(self.zoom_right)
@@ -264,13 +268,17 @@ class CompanionSidebar(W.QWidget):
     def refresh(self,*_):
         """Show the tab's current settings, without sending anything back."""
         tab = self.tab
-        controls = (self.same,self.compare,self.link,self.overlay,self.opacity,self.opacity_slider)
+        controls = (self.same,self.compare,self.link,self.difference,self.overlay,self.opacity,self.opacity_slider)
         blockers = [C.QSignalBlocker(control) for control in controls]
         try:
-            for copy in (self.same,self.compare,self.link):
+            for copy in (self.same,self.compare,self.link,self.difference):
                 copy.setChecked(copy.source.isChecked())
                 copy.setVisible(not copy.source.isHidden())
                 copy.setEnabled(copy.source.isEnabled())
+            # Its tooltip says what it needs while it cannot be used.
+            self.difference.setToolTip(tab.difference.toolTip())
+            self.difference_picker.setVisible(not tab.difference_picker.isHidden())
+            tab.sync_difference_picker(self.difference_picker)
             # Compare is always on for a tab shown here; it is turned off in the main
             # window (which would also take the image out of this one).
             self.compare.setEnabled(False)

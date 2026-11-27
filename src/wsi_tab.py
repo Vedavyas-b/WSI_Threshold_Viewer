@@ -26,17 +26,18 @@ from analysis_settings import (CONFIG_NAME, DEFAULT as DEFAULT_ANALYSIS, MAGNIFI
                                describe as describe_analysis, magnification_text, parameters, settings_for,
                                thresholds_for)
 from app_logging import NOTE
-from engine import blend, coarse_inputs, reconstruct, render_layer
+from engine import (AGREEMENT_COLOURS, ALL_GROUPS, BOTH, LEFT_ONLY, RIGHT_ONLY, agreement_codes, agreement_colours,
+                    agreement_layer, blend, coarse_inputs, reconstruct, render_layer)
 from mask_pixels import read_blur_mask
 from file_tasks import Job, plain_message
 from collection_controls import CollectionControls as LibraryControls, open_picker
 from slide_picker import PanePlaceholder, PaneSlideCard, run_menu_actions
-from heatmap_export import (VIEW_SIDE_LIMIT, ZOOM_SIDE_LIMIT, anomaly_percentage, anomaly_score, matched_height,
+from heatmap_export import (ANOMALY_CUTOFF, VIEW_SIDE_LIMIT, ZOOM_SIDE_LIMIT, anomaly_percentage, anomaly_score, matched_height,
                             save_visualization, saved_name, shrunk, unique_path, zoomed_region)
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
 from pane_info import PaneInfoBar, clean_title
-from native_controls import AdvancedInputs, ChoiceField, DropdownArrow, MagnificationBar, MonitorsButton, SourceChip, ToolbarMenu, OpacitySlider, PercentField, ResetButton, StrideField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
+from native_controls import AdvancedInputs, ChoiceField, DifferenceChoices, DropdownArrow, MagnificationBar, MonitorsButton, SourceChip, ToolbarMenu, OpacitySlider, PercentField, ResetButton, StrideField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
 from native_dialogs import ErrorDialog, ask
 from run_folder import (MissingRunPart, SideRun, index_run, recent_side_runs, remember_side_run,
                         resolve_run_folder, same_run)
@@ -62,6 +63,10 @@ IMPORT_LOG = logging.getLogger('app.import')
 
 PANE_NAMES = ('left','right')
 COMPARE_JOIN = ' vs '   # between the two WSI names of a Compare tab
+DIFFERENCE_TIP = 'Show where the two heatmaps agree, on the right image'
+DIFFERENCE_NEEDS = 'The difference is available when both sides show the same WSI.'
+# What each Show choice (native_controls.DifferenceChoices) draws.
+DIFFERENCE_SHOWN = {'all':ALL_GROUPS,'both':(BOTH,),'left':(LEFT_ONLY,),'right':(RIGHT_ONLY,)}
 INPUT_TITLES = {'base':'Load Base Image / WSI','mask':'Load Tissue Mask','csv':'Load Mapping CSV'}
 SLIDE_SERIALS = itertools.count(1)
 # Narrow enough to leave the images most of the window, wide enough for the threshold rows.
@@ -273,6 +278,14 @@ class WsiTab(W.QWidget):
         self.build_queue = []
         self.overlay_b = None
         self.cache_key_a = self.cache_key_b = None
+        # Show Difference: each pixel's group and the pixel counts (engine.agreement_codes),
+        # the (left, right) heatmap keys they were made from, the layer drawn on the
+        # right image and the Show choice it was coloured for, coarse counts while a
+        # threshold handle is dragged, and the Show choice itself.
+        self.diff_codes = self.diff_counts = self.cache_key_diff = None
+        self.overlay_diff = self.diff_layer_choice = None
+        self.diff_preview_counts = None
+        self.difference_choice = 'all'
         self.view_b_source = None
         self.syncing_views = False
         self.sidebar_transition = False
@@ -529,7 +542,7 @@ class WsiTab(W.QWidget):
         # left outlined and the letter shortcuts keep working. It still takes
         # focus first, so a typed threshold or opacity is applied before the click.
         for control in (self.build_button,self.fit_button,self.show_overlay,self.compare,
-                        self.same_thresholds,self.link_views):
+                        self.same_thresholds,self.link_views,self.difference):
             control.clicked.connect(self.focus_image)
         # Any settings change marks an imported view as changed since import.
         for field in (self.lower,self.upper,self.lower_b,self.upper_b,self.opacity):
@@ -564,11 +577,11 @@ class WsiTab(W.QWidget):
             if slide is not None and id(slide) not in copies:
                 copies[id(slide)] = slide.copy_loaded()
             self.slides.append(copies[id(slide)] if slide is not None else None)
-        controls = (self.compare,self.same_thresholds,self.link_views,self.show_overlay,
+        controls = (self.compare,self.same_thresholds,self.link_views,self.difference,self.show_overlay,
                     self.lower,self.upper,self.lower_b,self.upper_b,*views)
         blockers = [C.QSignalBlocker(control) for control in controls]
         try:
-            for name in ('compare','same_thresholds','link_views','show_overlay'):
+            for name in ('compare','same_thresholds','link_views','difference','show_overlay'):
                 getattr(self,name).setChecked(getattr(source,name).isChecked())
             # The copy keeps the source's link choice instead of turning it on by default.
             self.link_was_available = source.link_was_available
@@ -584,6 +597,13 @@ class WsiTab(W.QWidget):
                 key = getattr(source,name)
                 slide = self.slides[pane]
                 setattr(self,name,(slide.serial,*key[1:]) if key is not None and slide is not None else None)
+            self.difference_choice = source.difference_choice
+            self.difference_picker.set_choice(self.difference_choice)
+            if source.difference_shown():
+                # The same pixels: the copy's heatmap keys stand for the same heatmaps.
+                self.diff_codes,self.diff_counts = source.diff_codes,source.diff_counts
+                self.overlay_diff,self.diff_layer_choice = source.overlay_diff,source.diff_layer_choice
+                self.cache_key_diff = (self.cache_key_a,self.cache_key_b)
             drawer = self.sidebar_drawer
             drawer.expanded = source.sidebar_drawer.expanded
             drawer.setFixedWidth(drawer.expanded_width if drawer.expanded else drawer.HANDLE_WIDTH)
@@ -595,7 +615,7 @@ class WsiTab(W.QWidget):
                 if slide is not None and slide.base is not None:
                     pixmap = original.item.pixmap()
                     view.display(slide.base,False,pixmap if not pixmap.isNull() else None)
-                    overlay = self.overlay_composite if pane == 0 else self.overlay_b
+                    overlay = self.overlay_composite if pane == 0 else self.right_layer()
                     if overlay is not None:
                         pixmap = original.overlay_item.pixmap()
                         # A copy of a heatmap already shown: it appears at once, without a fade.
@@ -1045,6 +1065,21 @@ class WsiTab(W.QWidget):
                                   'Linked navigation is available when comparing the same WSI.')
         if not can_link:
             self.link_views.setChecked(False)
+        # Show Difference needs one WSI on both sides. It turns off only once the sides
+        # show different WSIs: an emptied side, or another run of the WSI still loading,
+        # keeps the choice, and so does Compare off (as for Link Zoom and Pan).
+        can_differ = self.same_wsi_on_both_sides()
+        left,right = self.slides
+        other_wsi = (not can_differ and right is not None and left.paths.get('base') is not None
+                     and right.paths.get('base') is not None)
+        if other_wsi and self.difference.isChecked():
+            blocker = C.QSignalBlocker(self.difference)
+            self.difference.setChecked(False)
+            del blocker
+            self.show_right_overlay()
+        self.difference.setEnabled(self.comparing() and can_differ)
+        self.difference.setToolTip(DIFFERENCE_TIP if can_differ else DIFFERENCE_NEEDS)
+        self.sync_difference_picker(self.difference_picker)
         # Thresholds need their image's distance map; overlay controls need a rendered heatmap.
         for control in (self.lower,self.upper):
             control.setEnabled(self.distance is not None)
@@ -1191,6 +1226,8 @@ class WsiTab(W.QWidget):
         on = self.comparing()
         self.update_sidebar_panes()
         self.link_views.setVisible(on)
+        self.difference.setVisible(on)
+        self.difference_picker.setVisible(on)
         self.image_frames[1].setVisible(on)
         self.comparison_divider.setVisible(on and not self.right_detached)
         self.update_monitors_button()
@@ -1351,6 +1388,15 @@ class WsiTab(W.QWidget):
         self.link_views.hide()   # shown in Compare; on only when the right side shows the same WSI
         self.link_views.toggled.connect(self.set_link_views)
         self.form.addWidget(self.link_views)
+        self.difference = ToggleSwitch('Show Difference')
+        self.difference.setToolTip(DIFFERENCE_TIP)
+        self.difference.hide()   # shown in Compare; usable when both sides show the same WSI
+        self.difference.toggled.connect(self.set_difference)
+        self.form.addWidget(self.difference)
+        # What it draws: opened in place under it, as Manual Inputs; usable while it is on.
+        self.difference_picker = self.new_difference_picker(self.focus_image)
+        self.difference_picker.hide()   # shown in Compare, with the switch
+        self.form.addWidget(self.difference_picker)
         # Zoom as magnification: the one shown, then Fit (also F) and 2.5x to 40x.
         self.zoom_bar = MagnificationBar()
         self.zoom_bar.chosen.connect(self.zoom_views)
@@ -1531,9 +1577,105 @@ class WsiTab(W.QWidget):
 
     def show_overlay_b(self):
         # When B's heatmap is the same image as A's, share A's pixmap.
-        same = self.overlay_b is self.overlay_composite
-        self.view_b.cache_overlay(self.overlay_b,self.pane_overlays[1],
+        layer = self.right_layer()
+        same = layer is self.overlay_composite
+        self.view_b.cache_overlay(layer,self.pane_overlays[1],
                                   self.view.overlay_item.pixmap() if same else None)
+
+    def show_right_overlay(self):
+        """Draw the right image's layer again after Show Difference changed (a short
+        cross-fade between the heatmap and the difference map)."""
+        if self.right_layer() is not None:
+            self.show_overlay_b()
+
+    # ----- Show Difference
+
+    def right_layer(self):
+        """What the right image shows over it: the difference map while it is shown,
+        otherwise its heatmap."""
+        return self.overlay_diff if self.difference_shown() else self.overlay_b
+
+    def difference_wanted(self):
+        """Show Difference is on and can be used (Compare, one WSI on both sides)."""
+        return (self.comparing() and self.difference.isChecked() and self.slides[1] is not None
+                and self.same_wsi_on_both_sides())
+
+    def difference_current(self):
+        """The groups (diff_codes) are wanted and made from the two heatmaps shown now."""
+        return (self.difference_wanted() and self.diff_codes is not None
+                and self.cache_key_diff == (self.cache_key_a,self.cache_key_b))
+
+    def difference_shown(self):
+        """The difference map is current and coloured for the Show choice."""
+        return (self.difference_current() and self.overlay_diff is not None
+                and self.diff_layer_choice == self.difference_choice)
+
+    def difference_counts(self):
+        """The pixel counts the Show choices give shares of: coarse while a handle is
+        dragged, else the current map's; None without one."""
+        return self.diff_preview_counts or (self.diff_counts if self.difference_current() else None)
+
+    def new_difference_picker(self,after_choice):
+        """A Show panel for Show Difference (this sidebar's, or the second window's):
+        a choice draws that part of the map; after_choice hands focus back to the image."""
+        picker = DifferenceChoices(AGREEMENT_COLOURS)
+        picker.chosen.connect(self.set_difference_choice)
+        for button in picker.buttons.values():
+            button.clicked.connect(after_choice)
+        return picker
+
+    def sync_difference_picker(self,picker):
+        """Show the tab's choice, its shares, and whether it can be used now."""
+        picker.set_choice(self.difference_choice)
+        picker.set_shares(self.difference_counts())
+        picker.set_available(self.comparing() and self.difference.isChecked() and self.difference.isEnabled())
+
+    def set_difference_choice(self,choice):
+        """Draw only that part of the map (a recolour: the groups are kept)."""
+        if choice == self.difference_choice:
+            return
+        self.difference_choice = choice
+        self.sync_difference_picker(self.difference_picker)
+        if self.difference_wanted():
+            self.apply_thresholds()
+        self.controls_updated.emit()   # the second window's panel follows
+
+    def difference_problem(self):
+        """Why the wanted difference map cannot be made, or None."""
+        if not self.difference_wanted():
+            return None
+        left,right = self.slides
+        if left.distance is None or right.distance is None:
+            return 'Build both heatmaps to see the difference.'
+        if left.distance.shape != right.distance.shape:
+            return ('The two runs\' tissue masks differ in size, so the difference cannot be '
+                    'shown pixel by pixel.')
+        return None
+
+    def forget_difference(self):
+        """Drop the difference map (a heatmap it was made from changed or went). Were it
+        still drawn on the right image, that image's own heatmap takes its place."""
+        drawn = self.overlay_diff is not None and self.view_b.overlay_source is self.overlay_diff
+        self.diff_codes = self.diff_counts = self.cache_key_diff = None
+        self.overlay_diff = self.diff_layer_choice = None
+        self.diff_preview_counts = None
+        if drawn:
+            if self.overlay_b is not None:
+                self.show_overlay_b()
+            else:
+                self.view_b.clear_overlay()
+
+    def set_difference(self,checked):
+        if not checked and self.difference_choice != 'all':
+            # Off goes back to All: turned on again, it shows the whole map.
+            self.difference_choice = 'all'
+        if checked and not self.difference_shown():
+            # The heatmaps are cached: only the difference map is made.
+            self.apply_thresholds()
+        else:
+            self.show_right_overlay()
+        self.update_results_if_ready()
+        self.update_controls()
 
     def set_comparison(self,enabled):
         # The sidebar changes in several places at once (Link Zoom and Pan, the inputs,
@@ -1578,6 +1720,7 @@ class WsiTab(W.QWidget):
         self.slides[1] = slide
         self.overlay_b = None
         self.cache_key_b = None
+        self.forget_difference()
         self.view_b.clear_overlay()
         if slide is not None and slide is self.slides[0]:
             # The same WSI again: its own thresholds, entered fresh, and linked views.
@@ -1665,6 +1808,7 @@ class WsiTab(W.QWidget):
         self.composite = None
         self.overlay_composite = None
         self.cache_key_a = None
+        self.forget_difference()
         self.overlay_revision = -1
         self.revision += 1
         self.view.clear()
@@ -2096,15 +2240,42 @@ class WsiTab(W.QWidget):
             if slide.distance is None or slide.mask is None or slide.blur is None:
                 continue
             if id(slide) not in layers:
-                cached = getattr(slide,'coarse',None)
-                if cached is None or cached[0] is not slide.distance or cached[1] is not slide.mask:
-                    cached = slide.coarse = (slide.distance,slide.mask,coarse_inputs(slide.mask,slide.distance,slide.blur))
-                layers[id(slide)] = render_layer(*cached[2],low,high)
+                layers[id(slide)] = render_layer(*self.coarse(slide),low,high)
             view = self.view if pane == 0 else self.view_b
             view.show_drag_preview(layers[id(slide)],(slide.mask.shape[1],slide.mask.shape[0]),
                                    self.pane_overlays[pane])
+        self.render_difference_preview()
         if self.has_heatmap():
             self.update_results()   # the anomaly percentage follows the handles too
+
+    @staticmethod
+    def coarse(slide):
+        """slide's mask, distance map and blur, coarse (engine.coarse_inputs), kept with
+        the slide until its distance map or mask changes."""
+        cached = getattr(slide,'coarse_cache',None)
+        if cached is None or cached[0] is not slide.distance or cached[1] is not slide.mask:
+            cached = slide.coarse_cache = (slide.distance,slide.mask,coarse_inputs(slide.mask,slide.distance,slide.blur))
+        return cached[2]
+
+    def render_difference_preview(self):
+        """While a handle is dragged with the difference map shown: a coarse difference
+        map (the Show choice) on the right image, and coarse counts for its shares."""
+        if not self.difference_wanted() or self.difference_problem() is not None:
+            return
+        sides = []
+        for slide,fields in zip(self.slides,(self.threshold_fields(0),self.threshold_fields(1))):
+            lower,upper = (field.value() for field in fields)
+            if lower is None or upper is None or upper < lower:
+                return
+            mask,distance,blur = self.coarse(slide)
+            sides.append((mask,distance,blur,lower,upper))
+        if sides[0][1].shape != sides[1][1].shape:
+            return
+        layer,self.diff_preview_counts = agreement_layer(*sides,ANOMALY_CUTOFF,
+                                                         groups=DIFFERENCE_SHOWN[self.difference_choice])
+        right = self.slides[1]
+        self.view_b.show_drag_preview(layer,(right.mask.shape[1],right.mask.shape[0]),self.pane_overlays[1])
+        self.difference_picker.set_shares(self.diff_preview_counts)   # the second window's: controls_updated
 
     # ----- reset an opened shared view
 
@@ -2231,6 +2402,7 @@ class WsiTab(W.QWidget):
             self.overlay_b = None
             self.cache_key_b = None
             self.view_b.clear_overlay()
+        self.forget_difference()   # made from slide's heatmap
         self.overlay_revision = -1
 
     def invalidate(self,slide=None):
@@ -3675,14 +3847,35 @@ class WsiTab(W.QWidget):
         def reuses_left(pane,key):
             return pane == 1 and work[0][0] == 0 and key == work[0][1]
         renders = sum(1 for pane,key,inputs,_ in work if inputs is not None and not reuses_left(pane,key))
-        if not renders:
+        # Show Difference: the agreement of both heatmaps, compared again only when either
+        # changed; another Show choice only colours the kept groups again.
+        # difference: (codes, counts, key, layer, choice), as rendered() keeps them, or
+        # None. make_difference: what the worker still does, 'compare' (then colour) or
+        # 'colour', from diff_inputs (left, right).
+        difference = None
+        make_difference = None
+        diff_inputs = None
+        if len(work) == 2 and self.difference_wanted() and self.difference_problem() is None:
+            key = (work[0][1],work[1][1])
+            choice = self.difference_choice
+            if key == self.cache_key_diff and self.diff_codes is not None:
+                difference = (self.diff_codes,self.diff_counts,key,self.overlay_diff,choice)
+                if self.overlay_diff is None or self.diff_layer_choice != choice:
+                    make_difference = 'colour'
+            else:
+                make_difference = 'compare'
+                difference = (None,None,key,None,choice)
+                diff_inputs = tuple((slide.mask,slide.distance,slide.blur,lower,upper)
+                                    for _,slide,lower,upper in panes)
+        if not renders and not make_difference:
             # Compare toggling often changes only layout; cached heatmaps need
             # neither another worker nor progress-widget layout changes.
             images = {}
             for pane,key,_,array in work:
                 images[pane] = (images[0][0] if reuses_left(pane,key) else array,key)
-            self.rendered((rev,images))
+            self.rendered((rev,images,difference))
             return
+        steps = renders+(make_difference is not None)
         def render_settings(progress):
             images = {}
             done = 0
@@ -3694,12 +3887,25 @@ class WsiTab(W.QWidget):
                         mask,distance,blur,lower,upper = inputs
                         # Progress across all heatmaps being rendered.
                         array = render_layer(mask,distance,blur,lower,upper,
-                                             progress=lambda fraction,done=done:progress((done+fraction)/renders))
+                                             progress=lambda fraction,done=done:progress((done+fraction)/steps))
                         done += 1
                 images[pane] = (array,key)
-            return rev,images
-        stage = 'Rendering comparison heatmaps' if renders == 2 else 'Rendering heatmap'
+            result = difference
+            if make_difference:
+                codes,counts,key,_,choice = difference
+                if make_difference == 'compare':
+                    codes,counts = agreement_codes(*diff_inputs,ANOMALY_CUTOFF,
+                                                   progress=lambda fraction:progress((done+.8*fraction)/steps))
+                result = (codes,counts,key,agreement_colours(codes,DIFFERENCE_SHOWN[choice]),choice)
+                progress((done+1)/steps)
+            return rev,images,result
+        if renders:
+            stage = 'Rendering comparison heatmaps' if renders == 2 else 'Rendering heatmap'
+        else:
+            stage = 'Rendering difference map' if make_difference == 'compare' else 'Showing difference'
         changed_panes = [pane for pane,key,inputs,_ in work if inputs is not None and not reuses_left(pane,key)]
+        if make_difference and 1 not in changed_panes:
+            changed_panes.append(1)   # the difference map is drawn on the right image
         self.run(render_settings,self.rendered,stage,RENDER_LOG,progress=True,
                  show_loading=False,
                  pane=changed_panes[0] if len(changed_panes) == 1 and self.comparing() else None)
@@ -3754,6 +3960,8 @@ class WsiTab(W.QWidget):
         lines.append('Anomaly percentage and anomaly score use all label-0 CSV patches for each setting. '
                      'A patch scores 0 at the lower threshold and 1 at the upper one; '
                      'the percentage counts patches scoring above 0.25, and the score is their mean.')
+        if self.difference_wanted():
+            lines.append('Difference: share of the tissue (pixels) scoring above 0.25.')
         return '\n'.join(lines)
 
     def update_results(self):
@@ -3828,7 +4036,15 @@ class WsiTab(W.QWidget):
                 # Only with a run's SSIM blur: the share of the tissue shown grey.
                 + (row('Blur %',4) if any(self.blur_percentage(self.slides[pane]) is not None for pane in panes)
                    else '')
-                + '</table>')
+                + '</table>'
+                # Under the right image's results: why Show Difference draws nothing.
+                + (self.difference_html() if 1 in panes else ''))
+
+    def difference_html(self):
+        """Why the wanted difference map cannot be made, or nothing (its shares are in
+        the Show panel under the switch)."""
+        problem = self.difference_problem()
+        return '<p>'+escape(problem)+'</p>' if problem else ''
 
     def update_results_if_ready(self):
         if self.overlay_composite is not None or self.overlay_b is not None:
@@ -3837,7 +4053,7 @@ class WsiTab(W.QWidget):
     def rendered(self,result):
         self.busy = False
         self.finish_processing()
-        rev,images = result
+        rev,images,difference = result
         if rev != self.revision:
             if self.immediate_preview_pending:
                 self.preview()
@@ -3857,6 +4073,11 @@ class WsiTab(W.QWidget):
             key = images[chosen][1]
             self.window.last_search_defaults = dict(lower=key[-2],upper=key[-1],opacity=self.opacity_fraction(),
                                                    overlay=self.show_overlay.isChecked())
+        self.diff_preview_counts = None
+        if difference is not None:
+            # Before the right image is drawn: it shows this map while Show Difference is on.
+            (self.diff_codes,self.diff_counts,self.cache_key_diff,
+             self.overlay_diff,self.diff_layer_choice) = difference
         if 1 in images:
             self.overlay_b,self.cache_key_b = images[1]
             self.show_overlay_b()

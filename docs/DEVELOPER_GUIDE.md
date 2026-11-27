@@ -117,6 +117,23 @@ images in Compare). Copy View puts it on the clipboard as a `QImage`.
 The opacity field shows percent; views, saved view files and the settings CSV
 keep it from 0 to 1.
 
+**Show Difference** (Compare, the same WSI on both sides) draws another RGBA layer
+on the right view. `engine.agreement_codes` gives each pixel a group as one byte:
+anomalous on a side when its score at that side's thresholds is above
+`ANOMALY_CUTOFF` (0.25), so both, left only, right only, blurred on either side, or
+none; it returns the pixel counts too. `engine.agreement_colours` colours the groups
+the Show choice names (`DIFFERENCE_SHOWN`; blur always grey), so another choice is a
+recolour, not a new comparison. The choices are `native_controls.DifferenceChoices`,
+an `AdvancedInputs` (the Manual Inputs reveal) with one button per choice and its
+share; the second window builds its own with `WsiTab.new_difference_picker` and
+follows the tab through `sync_difference_picker`. `WsiTab.preview` does the work in
+the same worker after any heatmap that changed, keyed by both heatmaps' cache keys
+(`cache_key_diff`) and the choice (`diff_layer_choice`), so toggling the switch
+reuses it and only new thresholds or inputs compare again; `right_layer` picks what the right view shows, and
+`forget_difference` drops it with either heatmap. While a handle is dragged,
+`render_difference_preview` draws a coarse one from the same coarse inputs as the
+heatmap preview. Saving a picture still uses the heatmaps.
+
 ## Messages
 
 | Message | Where |

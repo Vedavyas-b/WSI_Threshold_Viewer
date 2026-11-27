@@ -725,6 +725,31 @@ slide is independent: changing either tab does not change the other.
   they are linked, and skips an empty side. The L / U shortcuts act on the
   selected image's thresholds, and Enter in a threshold field returns focus to
   its image.
+- **Show Difference.** With the same WSI on both sides (for example two runs of
+  it, or one run at two threshold settings), **Show Difference** draws on the
+  right image where the two heatmaps agree, in place of its heatmap. The left image
+  keeps its heatmap as the reference. Each side is judged with its own thresholds,
+  and tissue counts as anomalous where its score is above 0.25, the same cutoff as
+  the anomaly percentage:
+  - **orange**: anomalous on both sides;
+  - **blue**: anomalous on the left only;
+  - **yellow**: anomalous on the right only;
+  - clear: anomalous on neither side; grey: blurred on either side (not compared).
+
+  Only tissue in both runs' masks is compared. Under the switch, **Show: All**
+  opens in place (like Manual Inputs) with a button for each part of the map:
+  **All**, **Both**, **Left only** and **Right only**, each with its colour and
+  its share of that tissue. Click one to draw only that part; grey blur stays
+  shown. The chosen button is marked as a loaded input button is. It is usable
+  while Show Difference is on, and turning the switch off goes back to All. The
+  second window of a Dual tab has the same row. These shares count heatmap
+  pixels, not CSV patches, so they are not the gap between the two anomaly
+  percentages. Dragging a threshold handle updates a quick version of the map, and
+  zoom, pan, Link Zoom and Pan, opacity and Show Overlay work as for a heatmap.
+  The switch is disabled for different WSIs and turns off when the right side
+  shows another WSI; with Compare off it keeps its setting. If the two runs' tissue
+  masks differ in size, Results says the map cannot be shown. Saved and copied
+  pictures still show the heatmaps.
 - **Keeping work.** The right image keeps its WSI and thresholds when Compare is
   turned off and on. Each WSI builds its own distance map; the same WSI reuses
   one, and identical settings share one render.
@@ -761,7 +786,7 @@ the same header (with **Menu** and **Help**), the Dual tabs where the tab bar wo
 be (each the same as its main tab, but without the copy and close buttons; clicking
 one, or Ctrl+Tab there, picks it in both windows, and they keep the main window's
 order), and a sidebar in the main sidebar's order: Slide Collection; View (Compare,
-Show Overlay, Link Zoom and Pan, and Zoom with Fit and 2.5x to 40x); Heatmap (the right image's
+Show Overlay, Link Zoom and Pan, Show Difference, and Zoom with Fit and 2.5x to 40x); Heatmap (the right image's
 thresholds, Same Thresholds for Both, Overlay Opacity and Build Heatmap); and
 Results. Each window's controls act on its own image: in the second window, Show
 Overlay, Zoom, Fit, **Magnification**, **Stride**, **Overlay Opacity** and **Build

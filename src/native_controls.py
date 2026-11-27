@@ -1424,8 +1424,8 @@ class DisclosureButton(W.QToolButton):
         painter = W.QStylePainter(self)
         painter.drawComplexControl(W.QStyle.CC_ToolButton,option)   # background and border from the style sheet
         painter.setRenderHint(G.QPainter.Antialiasing)
-        active = self.underMouse() or self.hasFocus()
-        color = G.QColor('#0f7e87' if active else '#475569')
+        active = self.isEnabled() and (self.underMouse() or self.hasFocus())
+        color = G.QColor('#0f7e87' if active else '#475569' if self.isEnabled() else '#94a3b8')
         pen = G.QPen(color,1.6)
         pen.setCapStyle(C.Qt.RoundCap)
         pen.setJoinStyle(C.Qt.RoundJoin)
@@ -1496,12 +1496,12 @@ def crossfade(widget,duration_ms=None):
 
 class AdvancedInputs(W.QWidget):
     """Clip fixed-size content while animating its visible height."""
-    def __init__(self,parent=None):
+    def __init__(self,parent=None,title='Manual Inputs'):
         super().__init__(parent)
         layout = W.QVBoxLayout(self)
         layout.setContentsMargins(0,0,0,0)
         layout.setSpacing(0)
-        self.button = DisclosureButton('Manual Inputs')
+        self.button = DisclosureButton(title)
         layout.addWidget(self.button)
         self.clip = W.QWidget()
         self.clip.setFixedHeight(0)
@@ -1541,6 +1541,85 @@ class AdvancedInputs(W.QWidget):
         self.animation.setStartValue(self.clip.height())
         self.animation.setEndValue(height if on else 0)
         self.animation.start()
+
+
+class DifferenceChoices(AdvancedInputs):
+    """What Show Difference draws, opened in place under its switch as Manual Inputs
+    is: All, Both, Left only and Right only, each a full-width button with its colour
+    and its share of the compared tissue. The chosen one is marked as a loaded input
+    button is. chosen(key) is sent when another one is clicked."""
+    chosen = C.Signal(str)
+    # (key, label, index into the colours; None for All, which shows all three)
+    CHOICES = (('all','All',None),('both','Both',0),('left','Left only',1),('right','Right only',2))
+    SWATCH = 10
+
+    def __init__(self,colours,parent=None):
+        super().__init__(parent,'Show: All')
+        self.current = 'all'
+        self.buttons,self.shares = {},{}
+        for key,label,index in self.CHOICES:
+            button = W.QPushButton()
+            button.setProperty('loaded',False)
+            button.setAccessibleName(label)
+            row = W.QHBoxLayout(button)
+            row.setContentsMargins(12,0,12,0)
+            row.setSpacing(5)
+            for colour in (colours if index is None else (colours[index],)):
+                swatch = W.QLabel()
+                swatch.setFixedSize(self.SWATCH,self.SWATCH)
+                swatch.setStyleSheet('background: #%02x%02x%02x; border-radius: 2px;' % tuple(colour))
+                row.addWidget(swatch,0,C.Qt.AlignVCenter)
+            row.addSpacing(3)
+            name = W.QLabel(label)
+            share = W.QLabel()
+            for text in (name,share):
+                text.setAttribute(C.Qt.WA_TransparentForMouseEvents)
+            row.addWidget(name,0,C.Qt.AlignVCenter)
+            row.addStretch()
+            row.addWidget(share,0,C.Qt.AlignVCenter)
+            button.clicked.connect(lambda checked=False,k=key:self.choose(k))
+            self.form.addWidget(button)
+            self.buttons[key],self.shares[key] = button,share
+            button.texts = (name,share)
+        self.set_choice('all')
+
+    def label(self,key):
+        return next(label for choice,label,_ in self.CHOICES if choice == key)
+
+    def set_choice(self,key):
+        """Show key as chosen, without sending chosen."""
+        if key == getattr(self,'shown',None):
+            return   # the tab sets it on every update
+        self.current = self.shown = key
+        self.button.setText('Show: '+self.label(key))
+        self.button.update()
+        for choice,button in self.buttons.items():
+            button.setProperty('loaded',choice == key)
+            button.style().unpolish(button)
+            button.style().polish(button)
+            # The text as a loaded input button's (the theme's [loaded="true"] colour).
+            for text in button.texts:
+                text.setStyleSheet('background: transparent;'+(' color: #0b5f66;' if choice == key else ''))
+
+    def set_shares(self,counts):
+        """Each choice's share of the compared tissue from counts (compared, both, left
+        only, right only; All is any of them), or nothing while there are none."""
+        compared,*groups = counts if counts else (0,0,0,0)
+        values = dict(zip(('both','left','right'),groups),all=sum(groups))
+        for key,share in self.shares.items():
+            share.setText(f'{100*values[key]/compared:.2f}%' if compared else '')
+            self.buttons[key].setAccessibleName(f'{self.label(key)} {share.text()}'.strip())
+
+    def set_available(self,on):
+        """Usable only while the difference is shown; closed while it is not."""
+        if not on and self.button.isChecked():
+            self.button.setChecked(False)
+        self.setEnabled(on)
+
+    def choose(self,key):
+        if key != self.current:
+            self.set_choice(key)
+            self.chosen.emit(key)
 
 
 class ThresholdField(W.QLineEdit):

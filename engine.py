@@ -213,6 +213,84 @@ def _layer_rows(layer, mask, distance, blur, lower, upper):
     layer[:,:,3] = (mask != 0).astype(np.uint8)*255
 
 
+# The difference map's colours (RGB): anomalous on both sides, on the left only, on
+# the right only. None is in the heatmap's own colour scale, and each pair stays apart
+# for the common kinds of colour blindness. Tissue anomalous on neither side is clear.
+AGREEMENT_COLOURS = ((213, 94, 0), (0, 114, 178), (240, 228, 66))
+BLUR_COLOUR = (127, 127, 127)   # as the heatmap shows blur
+
+
+def anomalous(distance, lower, upper, cutoff):
+    """Where a pixel's score (see scores) is above cutoff (0 <= cutoff < 1), without
+    computing the scores: above lower + cutoff*(upper-lower)."""
+    if upper == lower:
+        return distance >= upper
+    return distance > lower + cutoff*(upper-lower)
+
+
+# Each pixel's group in agreement_codes: not compared or anomalous on neither side (0),
+# both (1), left only (2), right only (3), blurred on either side (4).
+BOTH, LEFT_ONLY, RIGHT_ONLY, BLURRED = 1, 2, 3, 4
+ALL_GROUPS = (BOTH, LEFT_ONLY, RIGHT_ONLY)
+
+
+def agreement_codes(left, right, cutoff, progress=None):
+    """Where two heatmaps of one WSI agree: each pixel's group (BOTH, LEFT_ONLY,
+    RIGHT_ONLY, BLURRED or 0) as uint8, and the pixel counts (compared, both, left
+    only, right only).
+
+    left and right are (mask, distance, blur, lower, upper), each side with its own
+    thresholds. A pixel is compared where both masks have tissue and neither side
+    shows it blurred. It is anomalous on a side when its score there is above cutoff,
+    as the anomaly percentage counts patches. One byte a pixel, so showing another
+    group (agreement_colours) needs no new comparison.
+    """
+    if left[1].shape != right[1].shape:
+        raise ValueError('Both distance maps must have the same size.')
+    for _, _, _, lower, upper in (left, right):
+        if upper < lower:
+            raise ValueError('Upper threshold must be at least the lower threshold.')
+    height = left[1].shape[0]
+    codes = np.zeros(left[1].shape, np.uint8)
+    counts = np.zeros(4, np.int64)
+    for rows in _bands(height):
+        counts += _agreement_rows(codes[rows], left, right, rows, cutoff)
+        if progress is not None:
+            progress(rows.stop/height)
+    return codes, tuple(int(count) for count in counts)
+
+
+def _agreement_rows(codes, left, right, rows, cutoff):
+    mask_a, distance_a, blur_a, lower_a, upper_a = left
+    mask_b, distance_b, blur_b, lower_b, upper_b = right
+    tissue = (mask_a[rows] != 0) & (mask_b[rows] != 0)
+    blurred = tissue & (blur_a[rows] | blur_b[rows])
+    compared = tissue & ~blurred
+    on_a = anomalous(distance_a[rows], lower_a, upper_a, cutoff) & compared
+    on_b = anomalous(distance_b[rows], lower_b, upper_b, cutoff) & compared
+    groups = (on_a & on_b, on_a & ~on_b, on_b & ~on_a)
+    for group, code in zip(groups, ALL_GROUPS):
+        codes[group] = code
+    codes[blurred] = BLURRED
+    return (np.count_nonzero(compared), *(np.count_nonzero(group) for group in groups))
+
+
+def agreement_colours(codes, groups=ALL_GROUPS):
+    """agreement_codes as an RGBA layer like render_layer's: the groups shown in their
+    AGREEMENT_COLOURS, blur grey (always shown: it was not compared), the rest clear."""
+    table = np.zeros((BLURRED+1, 4), np.uint8)
+    for code in groups:
+        table[code] = (*AGREEMENT_COLOURS[code-1], 255)
+    table[BLURRED] = (*BLUR_COLOUR, 255)
+    return table[codes]
+
+
+def agreement_layer(left, right, cutoff, progress=None, groups=ALL_GROUPS):
+    """agreement_codes coloured at once (agreement_colours): (RGBA layer, counts)."""
+    codes, counts = agreement_codes(left, right, cutoff, progress)
+    return agreement_colours(codes, groups), counts
+
+
 def coarse_inputs(mask, distance, blur, pixels=1_500_000):
     """Every n-th row and column of the mask, distance map and blur map, so that
     about pixels remain: a quick heatmap while a threshold handle is dragged."""
