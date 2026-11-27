@@ -89,7 +89,7 @@ installer version.
 
 | Output | Location |
 | --- | --- |
-| Distributable installer | `__AiraTox_Tools\WSI_Threshold_Viewer\WSI_Anomaly_Heatmap_Visualizer_Setup_<version>.exe`, in the folder that holds the project (for example `Z:\users\Vedavyas\`) |
+| Distributable installer | `__AiraTox_Tools\WSI_Threshold_Viewer\WSI_Anomaly_Heatmap_Visualizer_Setup_<version>.exe`, in the nearest folder above the project that has `__AiraTox_Tools` (for example `Z:\users\Vedavyas\`) |
 | PyInstaller staging files | `build\` in the project folder (gitignored) |
 | Default installed application | `%LOCALAPPDATA%\Programs\WSI_Anomaly_Heatmap_Visualizer` |
 
