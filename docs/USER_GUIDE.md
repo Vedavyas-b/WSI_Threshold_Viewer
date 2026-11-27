@@ -190,7 +190,8 @@ Then click **Load Collection**. A loading card covers the box (within its size, 
 sidebar does not move) while the app reads
 the slide list, the heatmaps and the mappings in order. Its text names the current
 step. First the folders are listed: the bar stays at 0% while the card counts the
-files found. Then the bar moves with the work done, and its percentage always
+files found, except for a run's heatmaps, where it moves as each WSI's heatmap is
+looked up (**N/M WSI folders checked**). Then the bar moves with the work done, and its percentage always
 matches how far it is filled. When it finishes, a notice reports how many views
 are ready. While it loads, the button reads **Cancel Loading**: it stops once the
 files being read are done, and the collection, your selection and its mark stay as

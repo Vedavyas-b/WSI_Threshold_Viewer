@@ -8,7 +8,8 @@ from PySide6 import QtCore as C, QtWidgets as W
 from file_tasks import Job
 from run_folder import blur_mask_path, resolve_run_folder
 from slide_collection import (WATCHED, CollectionSnapshot, changed_since, combine_collection, disk_changes,
-                              failed_input, file_digest, files_to_open, heatmap_folder, index_input, list_input)
+                              failed_input, file_digest, files_to_open, heatmap_folder, heatmap_wsi_folders,
+                              index_input, list_input)
 from slide_library import path_identity
 
 INPUTS = ('image_folder','list_file','mask_folder','mapping_folder')
@@ -19,6 +20,9 @@ READING = {'image_folder':'Reading base images…','list_file':'Reading WSI path
 # The loading bar's weights: one image file opened counts 1; a WSI list line is
 # read far faster. Matching in memory takes the bar's last part.
 LINE_WORK = .02
+# Looking up a run's heatmap in its WSI folder: one or two file lookups on the share,
+# about half the time of opening an image file.
+HEATMAP_WORK = .5
 MATCH_SHARE = .02
 CHECK_EVERY_MS = 5*60_000   # light on the shared drive; returning to the app also checks
 CHECK_AT_MOST_EVERY = 5   # seconds: switching windows back and forth checks once
@@ -286,30 +290,55 @@ class CollectionController(C.QObject):
         else:
             names = {name for name in INPUTS if selected[name]}
         listings,failed = {},set()
-        for name in INPUTS:
+        listed = [name for name in INPUTS if selected[name] and (reloading or name in names)]
+        # A run's heatmaps (the masks) are listed last: their WSI folders are counted
+        # first, and looking up each WSI's heatmap is weighed work, like a file opened.
+        heatmaps = [name for name in listed if name == 'mask_folder' and heatmap_folder(selected[name])]
+        def list_one(name,**heatmap):
             value = selected[name]
-            if not value or not (reloading or name in names):
-                continue
-            tell(stage_text(LISTING,name,value),now=True)
             try:
-                listings[name] = list_input(name,value,lambda count,name=name:tell(
-                    f'{stage_text(LISTING,name,value)}\n{count:,} files found'))
+                listings[name] = list_input(name,value,lambda count:tell(
+                    f'{stage_text(LISTING,name,value)}\n{count:,} files found'),**heatmap)
             except (OSError,ValueError,UnicodeError) as exc:
                 indexes[name] = failed_input(name,value,exc)
                 failed.add(name)
                 names.add(name)
-                continue
+                return
             if changed_since(name,previous.files.get(name),listings[name].state):
                 names.add(name)
-        if not names:
-            progress(1.)
-            return indexes,previous,()
+        for name in listed:
+            if name not in heatmaps:
+                tell(stage_text(LISTING,name,selected[name]),now=True)
+                list_one(name)
+        folders = {}
+        for name in heatmaps:
+            tell(stage_text(LISTING,name,selected[name]),now=True)
+            try:
+                folders[name] = heatmap_wsi_folders(selected[name])
+            except (OSError,ValueError) as exc:
+                indexes[name] = failed_input(name,selected[name],exc)
+                failed.add(name)
+                names.add(name)
+        # The bar's work: each heatmap looked up, then (below) the changed inputs'
+        # files opened and list lines read. Only the heatmaps can change names now,
+        # and indexing them opens nothing, so the indexing work is already known.
         work = {name:(listings[name].lines*LINE_WORK if name == 'list_file' else
                       files_to_open(name,listings[name],known,selected[name])) for name in names if name in listings}
-        total = sum(work.values())
+        lookups = HEATMAP_WORK*sum(len(found) for found in folders.values())
+        total = lookups+sum(work.values())
         done = 0.
         def share(amount):
             return (1.-MATCH_SHARE)*(amount/total if total else 1.)
+        for name,found in folders.items():
+            label = stage_text(LISTING,name,selected[name])
+            def looked(count,of,label=label,start=done):
+                tell(f'{label}\n{count:,}/{of:,} WSI folders checked',share(start+HEATMAP_WORK*count),
+                     now=count == of)
+            list_one(name,folders=found,checked=looked)
+            done += HEATMAP_WORK*len(found)
+        if not names:
+            progress(1.)
+            return indexes,previous,()
         for name in INPUTS:
             if name not in names or name in failed:
                 continue

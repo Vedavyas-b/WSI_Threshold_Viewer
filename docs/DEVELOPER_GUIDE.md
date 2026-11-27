@@ -492,7 +492,11 @@ status rather than failing their folder. `CollectionController._build` first
 lists every input (`list_input`: names, sizes and times; the WSI list's hash and
 lines), then indexes with that listing, so nothing is listed twice. Its progress
 is weighted by real work: each file still to open counts 1 (`files_to_open`), a
-list line `LINE_WORK`, and matching takes the last `MATCH_SHARE`. Both loading
+list line `LINE_WORK`, and matching takes the last `MATCH_SHARE`. A run's heatmap
+folder is listed last: its WSI folders are read first (`heatmap_wsi_folders`), and
+looking up each one's heatmap counts `HEATMAP_WORK` (`scan_heatmaps`' `checked`),
+since for a run folder that lookup is most of the load and nothing is opened
+afterwards. Other folder listings only count the files found. Both loading
 cards use `workspace_loading.GlidingBar`, which glides to each value; the
 percentages beside it read its fill (`percent()`), never the latest report.
 Later **Reload Collection** lists the loaded inputs, compares them with the

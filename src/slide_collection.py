@@ -96,24 +96,34 @@ def wsi_heatmap(path,name):
     return None
 
 
-def scan_heatmaps(folder,progress=None):
-    """(sorted paths, {path inside: (size, modified)}) of each WSI's heatmap in a
-    heatmap folder (wsi_heatmap). A WSI folder without one is left out.
-    progress(found, None) follows as they are found."""
+def heatmap_wsi_folders(folder):
+    """[(path, name)] of a heatmap folder's WSI folders: one listing of the folder,
+    before each WSI's heatmap is looked up (scan_heatmaps)."""
     with os.scandir(folder) as entries:
         folders = [(entry.path,entry.name) for entry in entries if entry.is_dir()]
     if len(folders) > MAX_FILES:
         raise ValueError('Folder exceeds the 100,000-file indexing limit.')
+    return folders
+
+
+def scan_heatmaps(folder,progress=None,folders=None,checked=None):
+    """(sorted paths, {path inside: (size, modified)}) of each WSI's heatmap in a
+    heatmap folder (wsi_heatmap). A WSI folder without one is left out.
+    progress(found, None) follows as they are found, and checked(done, total) after
+    each WSI folder looked at: on a shared drive each look is a round trip, so most
+    of the time goes here. folders: heatmap_wsi_folders already read."""
+    folders = heatmap_wsi_folders(folder) if folders is None else folders
     paths,state = [],{}
-    for path,name in folders:
+    for done,(path,name) in enumerate(folders,1):
         found = wsi_heatmap(path,name)
-        if found is None:
-            continue
-        mask,info = found
-        paths.append(mask)
-        state[file_key(folder,mask)] = (info.st_size,info.st_mtime_ns)
-        if progress is not None:
-            progress(len(paths),None)
+        if found is not None:
+            mask,info = found
+            paths.append(mask)
+            state[file_key(folder,mask)] = (info.st_size,info.st_mtime_ns)
+            if progress is not None:
+                progress(len(paths),None)
+        if checked is not None:
+            checked(done,len(folders))
     return tuple(sorted(paths,key=lambda p:(p.casefold(),p))),state
 
 
@@ -186,9 +196,14 @@ class Listing:
     lines: int = 0
 
 
-def list_input(name,value,found=None):
+def list_input(name,value,found=None,folders=None,checked=None):
     """List one input (see Listing). found(count) follows as a folder's files are
-    found. Raises OSError, ValueError or UnicodeError, as index_input reports them."""
+    found. A run's heatmap folder (the masks) takes its WSI folders already read
+    and checked(done, total) as in scan_heatmaps. Raises OSError, ValueError or
+    UnicodeError, as index_input reports them."""
+    if name == 'mask_folder' and heatmap_folder(value) and (folders is not None or checked is not None):
+        listed = (lambda count,total:found(count)) if found else None
+        return Listing(*scan_heatmaps(value,listed,folders,checked))
     if name == 'list_file':
         info = os.stat(value)
         with open(value,'rb') as stream:
