@@ -61,8 +61,8 @@ write `wsi_viewer-dev.log` and also print the log lines in the launcher window.
 | [app.py](../app.py) | Entry point: main window, top bar (search, Menu, Help), shortcuts, library opening, startup, `APP_VERSION`; the two windows minimize and restore together (`companion_window.follow_minimize`) |
 | [engine.py](../engine.py) | CSV reconstruction, scoring and rendering (no Qt) |
 | [wsi_tab.py](../src/wsi_tab.py) | One WSI tab: inputs, WSI and library loading, thresholds, building, Compare, results, saving; the tab bar |
-| [slide_view.py](../src/slide_view.py) | Slide image view: layers, WSI detail tiles, zoom, fit, pan, notice card |
-| [native_controls.py](../src/native_controls.py) | Toolbar menus, sidebar card and drawer, toggle switch, number, zoom and threshold fields, Manual Inputs disclosure, bottom notice |
+| [slide_view.py](../src/slide_view.py) | Slide image view: layers, WSI detail tiles, zoom, fit, pan, notice card; `zoom_to` and `fit(animate=True)` glide (one `glide`, landing exactly) |
+| [native_controls.py](../src/native_controls.py) | Toolbar menus, sidebar card and drawer, toggle switch, number and threshold fields, the Zoom bar (`MagnificationBar`: magnification readout, Fit and 2.5x–40x), Manual Inputs disclosure, bottom notice |
 | [native_dialogs.py](../src/native_dialogs.py) | Message (info, warning, error, with optional buttons), name, mapping issues, Keyboard Help and About dialogs |
 | [wsi_data.py](../src/wsi_data.py) | Image reading, WSI name matching, CSV checks (no Qt) |
 | [wsi_source.py](../src/wsi_source.py) | OpenSlide analysis-level selection and source identity for SVS/NDPI (no Qt) |
@@ -302,9 +302,13 @@ named like its folder (`<list>\\<list>.txt`; else the only `.txt`, with a `note`
 beside it the mapping and heatmap folders found by name (`run_names`, below). Only
 those names are used, so a run's threshold-analysis folders (`mapping_470_718`,
 `Airadesk_470_718`) are never read. A list not named
-like its folder that names none of the mapping CSVs' WSIs gives way to the config's
-`test_wsi_list_txt` when that one does (`run_slide_list`; a Linux path is read through
-`share_paths`), else the folder is refused. `CollectionController.choose_run` turns that into the existing
+like its folder that names none of the mapping CSVs' WSIs gives way to the run settings
+file's `test_wsi_list_txt` when that one does (`run_slide_list`; a Linux path is read through
+`share_paths`). The settings file is looked for as the run's settings are: in the mapping
+folder, then beside the list (`config_slide_list((mapping, place))`), and the note and
+messages name it. Without one the folder is refused; when only a `.json` with run
+settings under another name could correct the list, `MissingRunPart(SETTINGS_FILES, ...)`
+offers it in Run Folder Names, as a missing folder is. `CollectionController.choose_run` turns that into the existing
 inputs (`list_file`, `mask_folder` = the heatmap folder, `mapping_folder`;
 `image_folder` stays empty), so indexing, reload, cancelling and disk checks below
 work unchanged; `run_error` says why a folder could not be used, `clear()` forgets it.
@@ -362,17 +366,26 @@ Collection** confirms with a notice.
 
 ### SSIM blur
 
-`RunFolder.blur_folder` is `ssim_blur\<organ>\Blur_Mask` beside the slide list, when a
-deployment run has one (`run_folder.ssim_blur_folder`). `CollectionController.applied_run`
-is the run of the last successful load; `blur_mask(slide)` names a slide's
-`<wsi>.png` there (checked in the load worker). `load_supplied_study(blur_path=...)`
+`RunFolder.blur_folders` are every organ's `ssim_blur\<organ>\Blur_Mask` beside the slide
+list, by organ name, when a deployment run has them (`run_folder.ssim_blur_folders`;
+`blur_folder` is the first). `CollectionController.applied_run` is the run of the last
+successful load; `blur_mask(slide)` names a slide's `<wsi>.png` in the first of them that
+has it (`run_folder.blur_mask_path`, checked in the load worker). `load_supplied_study(blur_path=...)`
 reads it (`mask_pixels.read_blur_mask`: not black and not transparent, cut or padded
 to the tissue mask) and `supplied_loading.qc_blur` makes the grey area: the CSV's
 blur closed as before, plus the SSIM blur, inside the tissue. `Slide.ssim_blur` keeps
-it, so every rebuild (`start_build`) adds it again. `WsiTab.blur_percentage` (cached
+it, so every rebuild (`start_build`) adds it again, and `Slide.ssim_path` the file it was
+read from. `WsiTab.blur_percentage` (cached
 per blur and mask) is the grey share of the tissue, shown as **Blur %** in Results,
 `blur_percent` in the settings CSV and in shared views' results, only for slides with
 SSIM blur.
+
+A shared view records each side's SSIM blur mask as an optional pane entry
+`ssim_blur` (a file entry, as the inputs; older versions ignore it, the format version
+is unchanged). Opening reads it again in the import worker
+(`WsiTab.shared_ssim_blur`, `view_file.locate_ssim_blur`); when it is not found or not
+readable the view opens without it and the warnings say so. `finish_import` also
+compares the shared `blur_percent` with the rebuilt one.
 
 ### A run folder per Compare side
 

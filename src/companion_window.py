@@ -17,8 +17,9 @@ from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
 from collection_controls import CollectionLabel
 from collection_controls import CollectionControls
-from native_controls import (CopyNotice, DropdownToolButton, MonitorsButton, OpacitySlider, PercentField,
-                             SidebarCard, SidebarDrawer, ToggleSwitch, ZoomField, crossfade)
+from analysis_settings import MASK_MAGNIFICATION
+from native_controls import (CopyNotice, DropdownToolButton, MagnificationBar, MonitorsButton, OpacitySlider,
+                             PercentField, SidebarCard, SidebarDrawer, ToggleSwitch, crossfade)
 from title_bar import PaintedTitleBar
 from slide_view import NOTICE_SHADE, paint_notice_card
 from workspace_loading import WorkspaceLoading
@@ -98,26 +99,13 @@ class CompanionSidebar(W.QWidget):
         self.overlay.toggled.connect(self.set_overlay)
         form.addWidget(self.overlay)
         self.link = self.copy_toggle(form,tab.link_views)
-        row = W.QHBoxLayout()
-        row.setSpacing(10)
-        row.addWidget(W.QLabel('Zoom'))
-        self.zoom = ZoomField()
-        self.zoom.setRange(.1,10000)
-        self.zoom.setDecimals(1)
-        self.zoom.setSuffix('%')
-        self.zoom.setFixedWidth(tab.zoom_field.width())
-        self.zoom.setAlignment(C.Qt.AlignRight)
-        self.zoom.setKeyboardTracking(False)
-        self.zoom.setAccessibleName('Zoom percentage of the right image')
-        self.zoom.focus_after_enter = tab.view_b
-        self.zoom.editingFinished.connect(self.apply_zoom)
-        row.addWidget(self.zoom)
-        row.addStretch()
-        self.fit = W.QPushButton(tab.fit_button.text())
+        # The right image's zoom, as the main sidebar's (MagnificationBar).
+        self.zoom = MagnificationBar()
+        self.zoom.chosen.connect(self.zoom_right)
+        self.zoom.fit_chosen.connect(self.fit_right)
+        self.fit = self.zoom.fit_button
         self.fit.setToolTip(tab.fit_button.toolTip())
-        self.fit.clicked.connect(self.fit_right)
-        row.addWidget(self.fit)
-        form.addLayout(row)
+        form.addWidget(self.zoom)
 
         form = self.section('Heatmap')
         # The right image's run settings and thresholds: the tab's own rows, moved here and back. Every
@@ -262,11 +250,10 @@ class CompanionSidebar(W.QWidget):
         if tab.show_overlay.isChecked() != checked:
             tab.show_overlay.setChecked(checked)
 
-    def apply_zoom(self):
+    def zoom_right(self,magnification):
         tab = self.tab
         tab.set_active_view(tab.view_b)
-        tab.zoom_field.setValue(self.zoom.value())
-        tab.apply_zoom_field()
+        tab.zoom_views(magnification)
 
     def fit_right(self):
         self.tab.set_active_view(self.tab.view_b)
@@ -277,7 +264,7 @@ class CompanionSidebar(W.QWidget):
     def refresh(self,*_):
         """Show the tab's current settings, without sending anything back."""
         tab = self.tab
-        controls = (self.same,self.compare,self.link,self.overlay,self.opacity,self.opacity_slider,self.zoom)
+        controls = (self.same,self.compare,self.link,self.overlay,self.opacity,self.opacity_slider)
         blockers = [C.QSignalBlocker(control) for control in controls]
         try:
             for copy in (self.same,self.compare,self.link):
@@ -303,9 +290,8 @@ class CompanionSidebar(W.QWidget):
             self.status.setTextFormat(C.Qt.RichText if rich else C.Qt.PlainText)
             self.status.setText(text)
             self.status.setToolTip(tab.status.toolTip())
-            if not self.zoom.hasFocus():
-                self.zoom.setValue(tab.view_b.transform().m11()*100)
-            self.zoom.setEnabled(tab.view_b.zoom_enabled)
+            view = tab.view_b
+            self.zoom.show_zoom(view.transform().m11()*MASK_MAGNIFICATION,view.zoom_enabled,not view.zoomed_in())
             # Fit as in the main window: off while the right image is already at Fit.
             needed = tab.fit_needed(tab.view_b)
             if needed != self.fit.isEnabled():

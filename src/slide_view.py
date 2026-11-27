@@ -14,6 +14,9 @@ RECOLOUR_MS = 120
 # Fit chosen by the user (the button or F) glides back from a zoom over this long,
 # as briefly as the cards fade; fits that follow layout changes stay instant.
 FIT_MS = 180
+# A magnification chosen by the user (2.5x … 40x) glides there a little longer, as
+# it can travel much further than a Fit usually does.
+ZOOM_MS = 280
 
 
 # The light shade under a notice card: the slide stays clearly visible.
@@ -132,6 +135,8 @@ class SlideView(W.QGraphicsView):
         self.fit_motion.valueChanged.connect(self.step_fit)
         self.fit_motion.finished.connect(self.finish_fit_motion)
         self.fit_path = None   # ((scale, centre) from, (scale, centre) to)
+        # The zoom percentage a glide lands on (zoom_to), or None while it glides to Fit.
+        self.glide_percentage = None
         self.wsi_source = None
         self.tile_items = {}
         self.tile_requests = {}
@@ -367,17 +372,26 @@ class SlideView(W.QGraphicsView):
         self.zoom_changed.emit(now*100)
 
     def finish_fit_motion(self):
-        """Land exactly where an instant Fit puts the image."""
+        """Land exactly where an instant Fit (or zoom) puts the image."""
         if self.fit_path is None:
             return
         self.fit_path = None
-        self.fit_to_viewport()
+        self.land_glide()
+
+    def land_glide(self):
+        """After a glide: exactly at Fit, or at its zoom on its place."""
+        percentage,self.glide_percentage = self.glide_percentage,None
+        if percentage is None:
+            self.fit_to_viewport()
+        else:
+            self.set_zoom_percentage(percentage)
 
     def stop_fit_motion(self):
         """The user zooms or drags mid-glide: stay where it is and hand over."""
         if self.fit_path is None:
             return
         self.fit_path = None
+        self.glide_percentage = None
         self.fit_motion.stop()
         self.auto_fit = False
         self.follow_fit()
@@ -387,6 +401,9 @@ class SlideView(W.QGraphicsView):
             # A layout change or a second F mid-glide: finish it at once, exactly.
             self.fit_path = None
             self.fit_motion.stop()
+            if self.glide_percentage is not None:
+                self.land_glide()
+                return
         if self.frozen or not self.auto_fit or self.item.pixmap().isNull():
             return
         self.fitInView(self.item,C.Qt.KeepAspectRatio)
@@ -759,22 +776,48 @@ class SlideView(W.QGraphicsView):
         """Show the whole image. animate: glide there from the current zoom (a Fit the
         user chose); otherwise at once, as layout changes and new images do."""
         self.zoom_point = None
+        self.glide_percentage = None   # a zoom glide under way lands on Fit instead
         if (animate and self.zoomed_in() and self.isVisible() and not self.frozen
                 and self.fit_scale() is not None):
             start = (self.transform().m11(),self.mapToScene(self.viewport().rect().center()))
             end = (self.fit_scale(),self.item.sceneBoundingRect().center())
             self.auto_fit = True
             self.follow_fit()          # the Fit button and the image card follow at once
-            self.fit_timer.stop()
-            self.fit_path = (start,end)
-            self.fit_motion.stop()
-            self.fit_motion.start()
+            self.glide(start,end,None,FIT_MS)
             return
         self.auto_fit = True
         self.follow_fit()
         self.fit_to_viewport()
         # Refit after pending layout and scrollbar changes have settled.
         self.fit_timer.start(0)
+
+    def glide(self,start,end,percentage,duration):
+        """Move from start to end ((scale, centre) each) over duration ms; land on Fit
+        (percentage None) or on that zoom."""
+        self.fit_timer.stop()
+        self.fit_motion.stop()
+        self.fit_path = (start,end)
+        self.glide_percentage = percentage
+        self.fit_motion.setDuration(duration)
+        self.fit_motion.start()
+
+    def zoom_to(self,percentage,animate=True):
+        """Zoom to percentage on the place the user clicked (zoom_point), else on the
+        centre, as set_zoom_percentage; animate: glide there, as Fit does."""
+        if self.item.pixmap().isNull() or not np.isfinite(percentage) or not .1 <= percentage <= 10000:
+            return
+        if self.below_fit(percentage/100):
+            self.fit(animate=animate)   # never smaller than the whole image
+            return
+        self.stop_fit_motion()
+        if not animate or not self.isVisible() or self.frozen:
+            self.set_zoom_percentage(percentage)
+            return
+        here = self.mapToScene(self.viewport().rect().center())
+        place = self.zoom_point if self.zoom_point is not None else here
+        self.auto_fit = False
+        self.follow_fit()
+        self.glide((self.transform().m11(),here),(percentage/100,place),percentage,ZOOM_MS)
 
     def set_zoom_percentage(self,percentage):
         if self.item.pixmap().isNull() or not np.isfinite(percentage) or not .1 <= percentage <= 10000:

@@ -21,7 +21,8 @@ import cv2
 import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
-from analysis_settings import (CONFIG_NAME, DEFAULT as DEFAULT_ANALYSIS, MAGNIFICATIONS, PATCH_SIZE, Analysis,
+from analysis_settings import (CONFIG_NAME, DEFAULT as DEFAULT_ANALYSIS, MAGNIFICATIONS, MASK_MAGNIFICATION,
+                               PATCH_SIZE, Analysis,
                                describe as describe_analysis, magnification_text, parameters, settings_for,
                                thresholds_for)
 from app_logging import NOTE
@@ -35,12 +36,12 @@ from heatmap_export import (VIEW_SIDE_LIMIT, ZOOM_SIDE_LIMIT, anomaly_percentage
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
 from pane_info import PaneInfoBar, clean_title
-from native_controls import AdvancedInputs, ChoiceField, DropdownArrow, MonitorsButton, ToolbarMenu, ZoomField, OpacitySlider, PercentField, ResetButton, StrideField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
+from native_controls import AdvancedInputs, ChoiceField, DropdownArrow, MagnificationBar, MonitorsButton, ToolbarMenu, OpacitySlider, PercentField, ResetButton, StrideField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
 from native_dialogs import ErrorDialog, ask
 from run_folder import MissingRunPart, SideRun, index_run, resolve_run_folder
 from run_names_dialog import offer_missing_part, offer_settings_file, settings_offer_due
 from supplied_loading import load_manual_base as load_base, load_supplied_study, qc_blur
-from view_file import history_lines, history_of, pane_analysis, verify_generated_mask
+from view_file import history_lines, history_of, locate_ssim_blur, pane_analysis, verify_generated_mask
 from slide_collection import file_digest
 from slide_library import path_identity
 from slide_view import SlideView
@@ -144,8 +145,9 @@ class Slide:
         self.analysis = DEFAULT_ANALYSIS
         self.analysis_source = self.analysis_note = None
         # A deployment run's SSIM blur for this WSI (bool array, the tissue mask's size),
-        # drawn grey with the CSV's blur on every build; None without one.
-        self.ssim_blur = None
+        # drawn grey with the CSV's blur on every build; None without one. ssim_path: the
+        # file it was read from, saved with a shared view so it is read again on opening.
+        self.ssim_blur = self.ssim_path = None
         # The run folder its files come from (its name), shown on its chip in Compare;
         # None: loaded by hand or from a shared view.
         self.run_name = None
@@ -186,7 +188,7 @@ class Slide:
         copy.collection_digests = dict(self.collection_digests)
         copy.mapping_folder = self.mapping_folder
         copy.analysis,copy.analysis_source,copy.analysis_note = self.run_settings()
-        copy.ssim_blur = self.ssim_blur
+        copy.ssim_blur,copy.ssim_path = self.ssim_blur,self.ssim_path
         copy.run_name = self.run_name
         return copy
 
@@ -900,7 +902,6 @@ class WsiTab(W.QWidget):
             view.zoom_enabled = self.pane_has_image(pane) and (pane == 0 or self.comparing())
             if not view.zoom_enabled:
                 view.zoom_press_position = None
-        self.zoom_field.setEnabled(self.active_view.zoom_enabled)
         self.update_fit_button()
 
     def fit_needed(self,view):
@@ -921,6 +922,7 @@ class WsiTab(W.QWidget):
             crossfade(self.fit_button)
             self.fit_button.setEnabled(needed)
         self.fit_button.setToolTip(self.fit_tooltip())
+        self.show_zoom()
         if self.right_detached:
             self.controls_updated.emit()   # the second window's Fit follows the right image
 
@@ -1336,39 +1338,21 @@ class WsiTab(W.QWidget):
         self.link_views.hide()   # shown in Compare; on only when the right side shows the same WSI
         self.link_views.toggled.connect(self.set_link_views)
         self.form.addWidget(self.link_views)
-        # The percentage sits right beside its label; Fit is a separate button at the end.
-        zoom_row = W.QHBoxLayout()
-        zoom_row.setSpacing(10)
-        zoom_row.addWidget(W.QLabel('Zoom'))
-        self.zoom_field = ZoomField()
-        self.zoom_field.focus_after_enter = self.view
-        self.zoom_field.setRange(.1,10000)
-        self.zoom_field.setDecimals(1)
-        self.zoom_field.setSuffix('%')
-        self.zoom_field.setValue(100)
-        self.zoom_field.setFixedWidth(86)
-        self.zoom_field.setAlignment(C.Qt.AlignRight)
-        self.zoom_field.setKeyboardTracking(False)
-        self.zoom_field.setEnabled(False)
-        self.zoom_field.setAccessibleName('Zoom percentage')
-        self.zoom_field.setToolTip('Click an image location, then type a percentage and press Enter to zoom there. 100% is the base image’s native pixel scale, not microscope magnification.')
-        self.zoom_field.editingFinished.connect(self.apply_zoom_field)
+        # Zoom as magnification: the one shown, then Fit (also F) and 2.5x to 40x.
+        self.zoom_bar = MagnificationBar()
+        self.zoom_bar.chosen.connect(self.zoom_views)
+        self.zoom_bar.fit_chosen.connect(self.fit_views)
+        self.fit_button = self.zoom_bar.fit_button
+        self.fit_button.setToolTip('Fit image to workspace (F)')
         for view in (self.view,self.view_b):
             view.fit_state_changed.connect(self.update_fit_button)
         self.view.zoom_changed.connect(lambda value:self.sync_zoom_percentage(value) if self.active_view is self.view else None)
         self.view_b.zoom_changed.connect(lambda value:self.sync_zoom_percentage(value) if self.active_view is self.view_b else None)
-        zoom_row.addWidget(self.zoom_field)
-        zoom_row.addStretch()
-        self.fit_button = W.QPushButton('Fit (F)')
-        self.fit_button.setToolTip('Fit image to workspace (F)')
-        self.fit_button.setAccessibleName('Fit image to workspace')
-        self.fit_button.clicked.connect(self.fit_views)
-        zoom_row.addWidget(self.fit_button)
-        self.form.addLayout(zoom_row)
+        self.form.addWidget(self.zoom_bar)
+        self.show_zoom()
 
     def set_active_view(self,view):
         self.active_view = view
-        self.zoom_field.focus_after_enter = view
         self.opacity.focus_after_enter = view
         self.sync_zoom_percentage(view.transform().m11()*100)
         self.update_zoom_availability()
@@ -1399,16 +1383,27 @@ class WsiTab(W.QWidget):
             self.sync_views(self.active_view)
         C.QTimer.singleShot(0,self,settled)
 
-    def apply_zoom_field(self):
-        if not self.active_view.zoom_enabled:
-            self.sync_zoom_percentage(self.active_view.transform().m11()*100)
+    def zoom_views(self,magnification):
+        """A magnification chosen (2.5x … 40x): the selected image glides there, on the
+        place clicked (else its centre); linked images glide together to the same
+        place of the slide."""
+        self.update_zoom_availability()
+        view = self.active_view
+        if not view.zoom_enabled:
             return
-        # Qt reports every focus loss as finished editing. Apply only a value that
-        # differs from the shown zoom, so clicking in and out keeps Fit active.
-        current = self.active_view.transform().m11()*100
-        if abs(self.zoom_field.value()-current) <= .05+1e-9:
-            return
-        self.active_view.set_zoom_percentage(self.zoom_field.value())
+        percentage = magnification/MASK_MAGNIFICATION*100   # the image is the slide's 2.5x level
+        other = self.view_b if view is self.view else self.view
+        if (self.comparing() and self.link_views.isChecked() and self.navigation_link_available()
+                and other.zoom_enabled and not other.item.pixmap().isNull()):
+            # The other image may be saved at another size: the same part of the slide.
+            rect,other_rect = view.item.boundingRect(),other.item.boundingRect()
+            if rect.width() and rect.height():
+                place = view.zoom_point if view.zoom_point is not None else view.mapToScene(
+                    view.viewport().rect().center())
+                other.zoom_point = C.QPointF(place.x()/rect.width()*other_rect.width(),
+                                             place.y()/rect.height()*other_rect.height())
+                other.zoom_to(percentage*other_rect.width()/rect.width())
+        view.zoom_to(percentage)
 
     def fit_tooltip(self):
         if self.active_view.zoom_enabled and not self.fit_needed(self.active_view):
@@ -1689,12 +1684,17 @@ class WsiTab(W.QWidget):
         self.update_controls()
 
     def sync_zoom_percentage(self,value):
+        """The selected image's zoom changed (value: its percentage): the readout and
+        the marked button follow."""
         self.update_zoom_availability()
-        # Deferred Fit/resize signals must not replace a number being typed.
-        if self.zoom_field.hasFocus() and self.zoom_field.lineEdit().isModified():
-            return
-        blocker = C.QSignalBlocker(self.zoom_field)
-        self.zoom_field.setValue(value)
+
+    def show_zoom(self):
+        """The Zoom readout and buttons for the selected image."""
+        view = getattr(self,'active_view',None)
+        if not hasattr(self,'zoom_bar') or view is None:
+            return   # still being built
+        self.zoom_bar.show_zoom(view.transform().m11()*MASK_MAGNIFICATION,view.zoom_enabled,
+                                not view.zoomed_in())
 
     def section(self,title,scope=None,trailing=None):
         """A titled group of rows; trailing is a small widget at the right of the title."""
@@ -2359,6 +2359,8 @@ class WsiTab(W.QWidget):
                                         if self.blur_percentage(slide) is not None else {})}})
             if self.pane_titles[pane]:
                 panes[-1]['title'] = self.pane_titles[pane]
+            if slide.ssim_blur is not None and slide.ssim_path:
+                panes[-1]['ssim_blur'] = slide.ssim_path   # read again when the view is opened
         state = {'mode':'compare' if compare else 'single',
                  'active_pane':'right' if compare and self.active_view is self.view_b else 'left',
                  'display':{'opacity':round(self.opacity_fraction(),4),
@@ -2414,6 +2416,7 @@ class WsiTab(W.QWidget):
         self.import_changed = False
         same = (len(paths) == 2 and all(same_file(paths[0][key],paths[1][key]) for key in INPUT_NAMES)
                 and data['panes'][0].get('mask_provenance') == data['panes'][1].get('mask_provenance')
+                and data['panes'][0].get('ssim_blur') == data['panes'][1].get('ssim_blur')
                 and pane_analysis(data,0) == pane_analysis(data,1))
         unique = paths[:1] if same else paths
         infos = [pane.get('mask_provenance') for pane in data['panes']][:len(unique)]
@@ -2423,26 +2426,47 @@ class WsiTab(W.QWidget):
                         '\n'.join(f'{INPUT_NAMES[key]}: {files[key]}' for files in unique for key in INPUT_NAMES))
         def read_inputs():
             images = []
-            for files,info in zip(unique,infos):
+            for files,info,shared in zip(unique,infos,data['panes']):
                 validate_slide_names({k:v for k,v in files.items() if k != 'mask' or info is None})
                 validate_mapping_csv(files['csv'])
                 base,mask = read_study_images(files)
                 if info is not None:
                     verify_generated_mask(mask,info)
                     mask = np.frombuffer(mask.tobytes(),dtype=np.uint8).reshape(mask.shape)
-                images.append((base,mask))
+                images.append((base,mask,*self.shared_ssim_blur(shared,mask.shape)))
             return images
         self.update_tab_name()
         self.run(read_inputs,self.import_loaded,'Opening shared view',IMPORT_LOG,pool=self.window.analysis_pool)
+
+    @staticmethod
+    def shared_ssim_blur(shared,shape):
+        """(ssim_blur, ssim_path, warning) for a shared view's pane: its run's SSIM blur
+        mask read again, or None with a warning when it is not found or not readable.
+        Reads the disk: call it in a worker."""
+        path,warning = locate_ssim_blur(shared)
+        if path is None:
+            return None,None,warning
+        try:
+            return read_blur_mask(path,shape),path,warning
+        except (OSError,ValueError) as exc:
+            return None,None,f'SSIM blur mask could not be read, shown without it: {shown_path(path)} ({exc})'
 
     def import_loaded(self,images):
         self.finish_processing()
         self.busy = False
         importing = self.importing
         data,unique = importing['data'],importing['unique']
+        side_names = len(data['panes']) == 2 and not importing['same']
+        importing['no_ssim'] = set()   # sides whose SSIM blur mask was not found (already said)
+        for pane,(_,_,ssim,_,warning) in enumerate(images):
+            if ssim is None and data['panes'][pane].get('ssim_blur') is not None:
+                importing['no_ssim'].update((0,1) if importing['same'] else (pane,))
+            if warning:
+                importing['warnings'].append((PANE_NAMES[pane].capitalize() + ' image: ' if side_names else '')
+                                             + warning)
         left = self.slides[0]
         left.paths = dict(unique[0])
-        left.base,left.mask = images[0]
+        left.base,left.mask,left.ssim_blur,left.ssim_path,_ = images[0]
         left.mask_provenance = deepcopy(importing['infos'][0])
         left.analysis,left.analysis_source,left.analysis_note = pane_analysis(data,0),FROM_VIEW,None
         compare = data['mode'] == 'compare'
@@ -2453,7 +2477,7 @@ class WsiTab(W.QWidget):
             else:
                 right = Slide()
                 right.paths = dict(unique[1])
-                right.base,right.mask = images[1]
+                right.base,right.mask,right.ssim_blur,right.ssim_path,_ = images[1]
                 right.mask_provenance = deepcopy(importing['infos'][1])
                 right.analysis,right.analysis_source = pane_analysis(data,1),FROM_VIEW
                 self.set_right(right)
@@ -2499,9 +2523,16 @@ class WsiTab(W.QWidget):
             recorded = (shared.get('results') or {}).get('anomaly_percent')
             lower,upper = (field.value() for field in self.threshold_fields(pane))
             now = self.anomaly_percentage(lower,upper,self.slides[pane])
+            side = PANE_NAMES[pane].capitalize() + ' image: ' if len(data['panes']) == 2 else ''
             if isinstance(recorded,(int,float)) and now is not None and abs(recorded-now) >= .005:
-                side = PANE_NAMES[pane].capitalize() + ' image: ' if len(data['panes']) == 2 else ''
                 warnings.append(f'{side}shared {recorded:.2f}%, now {now:.2f}%. A file may have changed.')
+            # Blur %: the grey share, which the SSIM blur mask adds to.
+            recorded = (shared.get('results') or {}).get('blur_percent')
+            now = self.blur_percentage(self.slides[pane])
+            if (isinstance(recorded,(int,float)) and pane not in importing.get('no_ssim',())
+                    and (now is None or abs(recorded-now) >= .005)):
+                warnings.append(f'{side}shared blur {recorded:.2f}%, now '
+                                + ('not shown' if now is None else f'{now:.2f}%') + '.')
         def restore():
             # Restore each side by itself: linked navigation would let one overwrite the other.
             self.syncing_views = True
@@ -2808,7 +2839,7 @@ class WsiTab(W.QWidget):
             ssim = read_blur_mask(blur_path,mask.shape) if blur_path else None
             distance,raw_blur,distances,labels,skipped,patches = reconstruct(
                 record.csv_path,mask.shape,*parameters(settings[0]))
-            return side,record,(paths,mask,settings,limits,ssim,
+            return side,record,(paths,mask,settings,limits,(ssim,blur_path if ssim is not None else None),
                                 (distance,qc_blur(raw_blur,mask,ssim),distances,labels,skipped,patches))
         def done(result):
             self.finish_processing()
@@ -2823,10 +2854,11 @@ class WsiTab(W.QWidget):
                 self.window.copy_notice.notify(f'{name} {why} {run.name}. This side stays as it was.',4500)
                 self.update_controls()
                 return
-            paths,mask,settings,limits,ssim,maps = loaded
+            paths,mask,settings,limits,(ssim,ssim_path),maps = loaded
             target = self.own_slide(pane)   # a side shared with the other one gets its own copy
             target.paths = dict(paths)
-            target.mask,target.mask_provenance,target.ssim_blur = mask,None,ssim
+            target.mask,target.mask_provenance = mask,None
+            target.ssim_blur,target.ssim_path = ssim,ssim_path
             target.mapping_folder,target.run_name,target.collection_stamp = side.mapping_folder,run.name,None
             target.collection_digests = {}
             self.adopt_run_settings(target,settings,self.where(pane))
@@ -2953,7 +2985,7 @@ class WsiTab(W.QWidget):
             candidate = Slide()
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
-            candidate.ssim_blur = result.ssim
+            candidate.ssim_blur,candidate.ssim_path = result.ssim,result.ssim_path
             candidate.run_name = run_name
             if stamp is not None:
                 self.adopt_collection_files(candidate,stamp,digests)
@@ -3046,7 +3078,7 @@ class WsiTab(W.QWidget):
             candidate = Slide()
             candidate.paths = dict(result.paths)
             candidate.base,candidate.mask = result.base,result.mask
-            candidate.ssim_blur = result.ssim
+            candidate.ssim_blur,candidate.ssim_path = result.ssim,result.ssim_path
             candidate.run_name = library.applied_run.name if library.applied_run else None
             self.adopt_collection_files(candidate,stamp,digests)
             candidate.mapping_folder = mapping_folder

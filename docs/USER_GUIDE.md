@@ -138,8 +138,9 @@ Only names can be added: a heatmap is still `<wsi>\heatmap\<wsi>\Anomaly.png` or
   The box's second line names the list in use. Without a list named like its folder,
   a run's only `.txt` is used, with a note in amber. If that list names none of
   the run's WSIs (it was left from another run), the list that the run's
-  `config_knn.json` names (`test_wsi_list_txt`) is used instead, when it names
-  them; the note says so. A list holds one
+  settings file names (`test_wsi_list_txt`) is used instead, when it names
+  them; the note says so. If the run's settings file has a name the viewer does
+  not know yet, Run Folder Names opens so you can add it. A list holds one
   SVS/NDPI path per line; quotes, comments and relative paths are supported.
   On Windows, a list written on Linux also works: a path such as
   `/mnt/cl006/Kidney/slide.svs` is read from the drive mapped to the `cl006`
@@ -159,8 +160,11 @@ Only names can be added: a heatmap is still `<wsi>\heatmap\<wsi>\Anomaly.png` or
   CSV, so without this they would show as tissue without a heatmap. When the run has
   them, each slide's SSIM blur is drawn grey on the heatmap like the CSV's blur, and
   Results adds **Blur %**: the share of the tissue shown grey. Anomaly % and the
-  score are as the run computed them, from the CSV's patches. A run without an
-  `ssim_blur` folder (such as a development run) shows no Blur %.
+  score are as the run computed them, from the CSV's patches. A run with several
+  organs under `ssim_blur` finds each WSI's mask in whichever organ has it. A run
+  without an `ssim_blur` folder (such as a development run) shows no Blur %. A
+  shared view keeps the SSIM blur: it is read again from the run when the view is
+  opened, and if it can no longer be found the view opens without it and says so.
 - **Settings.** Magnification, stride and, when `custom_th` is true, the thresholds
   come from the run's `config_knn*.json` (see [Magnification and stride](#magnification-and-stride)
   and [Thresholds from the run](#thresholds-from-the-run)).
@@ -404,8 +408,8 @@ requests higher-resolution regions of the WSI in the background; the overview
 stays visible while they load. Panning reuses cached regions and requests newly
 visible ones without rebuilding the heatmap. Display scaling is included when
 choosing a resolution level, and between stored levels the finer level is
-reduced to about one pixel per screen pixel. The zoom percentage still describes
-zoom relative to the analysis image, not microscope magnification.
+reduced to about one pixel per screen pixel. Zoom is shown as magnification
+(2.5x is the analysis image's own scale); 40x is about a typical scan's own detail.
 
 Anomaly colours are a separate transparent layer above the WSI detail. They keep
 the analysis resolution: zooming does not create finer anomaly predictions.
@@ -506,8 +510,8 @@ Controls are available only when they can be used:
 | Threshold fields | The distance map |
 | **Show Overlay**, **Overlay Opacity** | A heatmap |
 | **Build Heatmap** | All three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing) |
-| Typed zoom, wheel zoom and click-to-zoom | An image shown on that side (a WSI or base image is enough; no mask, CSV or thresholds needed) |
-| **Fit (F)** | An image shown on the selected side that is not already at Fit (with **Link Zoom and Pan**, either side). At Fit it is greyed out: **Already fitted (F)** |
+| Zoom buttons (2.5x to 40x), wheel zoom and click-to-zoom | An image shown on that side (a WSI or base image is enough; no mask, CSV or thresholds needed) |
+| **Fit** (**F**) | An image shown on the selected side that is not already at Fit (with **Link Zoom and Pan**, either side). At Fit it is marked as the current zoom and cannot be clicked: **Already fitted (F)** |
 
 Keyboard shortcuts follow the same rules.
 
@@ -545,23 +549,26 @@ space: Fit follows the viewport, while manual zoom and the image centre are
 preserved where the image bounds allow. Each tab keeps its own drawer state.
 
 The **View** section holds **Compare (C)**, **Show Overlay (H)**, **Link Zoom and
-Pan** (in Compare), then the zoom percentage and **Fit (F)**.
+Pan** (in Compare), then **Zoom**: the magnification shown (such as **12.4x**) and
+one row of buttons, **Fit**, **2.5x**, **5x**, **10x**, **20x** and **40x**.
 
+- Zoom is shown as microscope magnification. 2.5x is the analysis image's own
+  scale (the scale of the tissue mask and heatmap); 40x is about the detail a
+  typical scan holds. The readout follows the wheel, Fit and the buttons, and the
+  button of the magnification shown is marked.
 - New images open fitted to the workspace. Fit follows window and tab size
-  changes until you zoom; **Fit (F)** restores it, gliding back over a fraction
-  of a second rather than jumping. Zooming or dragging during that glide stops it
-  where it is. Fit is greyed out while the image is already at Fit.
-- Fit is as far out as the view goes: the mouse wheel stops there, and a typed
-  percentage below it shows the image fitted instead.
-- To zoom to a place, click it in the image, then type a zoom percentage and
-  press Enter or leave the field. That place is centred where the image bounds
-  allow. Without a selected place, the current view centre is kept. Dragging to
-  pan does not select a place, and Fit clears the selection.
-- The zoom field shows a plain number while you edit it and adds **%** again
-  after Enter or when you leave it. Leaving it without changing the value keeps
-  Fit active. Scrolling over the field changes neither zoom nor the sidebar.
-- The percentage also updates on wheel zoom and on Fit. 100% is the base
-  image's native pixel scale, not the slide's microscope magnification.
+  changes until you zoom; **Fit** (or **F**) restores it, gliding back over a
+  fraction of a second rather than jumping. Zooming or dragging during that glide
+  stops it where it is. While the image is at Fit, **Fit** is marked and cannot be
+  clicked.
+- To zoom to a place, click it in the image, then click a magnification: the
+  image glides there, with that place centred where the image bounds allow.
+  Without a selected place, the current view centre is kept. Dragging to pan does
+  not select a place, and Fit clears the selection.
+- Fit is as far out as the view goes: the mouse wheel stops there, and a
+  magnification below it (on a small image) shows the image fitted instead.
+- The buttons never keep the keyboard focus, so the letter shortcuts work right
+  after clicking one.
 
 ## Compare
 
@@ -649,7 +656,7 @@ slide is independent: changing either tab does not change the other.
   thresholds. Each side is evaluated separately: a side with valid thresholds
   renders while the other still waits, and the Results message names the side
   that needs thresholds.
-- **Selected side.** Click an image to select it. The zoom field, **Show
+- **Selected side.** Click an image to select it. The zoom buttons, **Show
   Overlay** and **H** then apply to that image; each side keeps its own overlay
   visibility, which shared views, Duplicate Tab and saved PNGs keep. Opacity is
   shared.
@@ -660,7 +667,8 @@ slide is independent: changing either tab does not change the other.
   are saved at different sizes, linking matches the same part of the slide. For
   different WSIs or an empty side, it is off and disabled, including when opening a
   shared view. Click a place in either image before
-  typing a zoom percentage; **Fit (F)** fits the active image, or both when
+  clicking a magnification; linked images glide there together, on the same
+  place of the slide. **Fit** (**F**) fits the active image, or both when
   they are linked, and skips an empty side. The L / U shortcuts act on the
   selected image's thresholds, and Enter in a threshold field returns focus to
   its image.
@@ -700,7 +708,7 @@ the same header (with **Menu** and **Help**), the Dual tabs where the tab bar wo
 be (each the same as its main tab, but without the copy and close buttons; clicking
 one, or Ctrl+Tab there, picks it in both windows, and they keep the main window's
 order), and a sidebar in the main sidebar's order: Slide Collection; View (Compare,
-Show Overlay, Link Zoom and Pan, Zoom and Fit); Heatmap (the right image's
+Show Overlay, Link Zoom and Pan, and Zoom with Fit and 2.5x to 40x); Heatmap (the right image's
 thresholds, Same Thresholds for Both, Overlay Opacity and Build Heatmap); and
 Results. Each window's controls act on its own image: in the second window, Show
 Overlay, Zoom, Fit, **Magnification**, **Stride**, **Overlay Opacity** and **Build

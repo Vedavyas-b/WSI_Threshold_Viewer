@@ -24,7 +24,8 @@ that could be (RunFolder.settings_choices).
 
 Only the chosen folder and its own subfolders are looked at, never deeper; except
 that a slide list naming none of the run's WSIs (left from another run) gives way to
-the list its config_knn.json names (test_wsi_list_txt), when that one names them.
+the list its run settings file names (test_wsi_list_txt), when that one names them.
+A run with several organs' SSIM blur has each WSI's mask looked up in all of them.
 Folders with a threshold-analysis suffix (mapping_470_718) are never used.
 """
 from dataclasses import dataclass
@@ -35,7 +36,7 @@ from pathlib import Path
 import sys
 
 from analysis_settings import configs_in, settings_candidates
-from run_names import HEATMAP_FOLDERS, MAPPING_FOLDERS, TITLES, names, rank
+from run_names import HEATMAP_FOLDERS, MAPPING_FOLDERS, SETTINGS_FILES, TITLES, names, rank
 from share_paths import aliased, linux_path_on_windows
 from slide_library import slide_stem
 
@@ -45,9 +46,10 @@ NO_SETTINGS = 'No run settings file: magnification and stride are set in the win
 
 
 class MissingRunPart(ValueError):
-    """A run folder without a heatmap or mapping folder by any known name. kind: the
+    """A run folder without a heatmap or mapping folder by any known name, or whose
+    slide list only a settings file under another name could correct. kind: the
     run_names kind missing; place: where it was looked for; choices: the subfolders
-    there that no name finds (one could be added)."""
+    (or settings files) there that no name finds (one could be added)."""
     def __init__(self,message,kind,place,choices):
         super().__init__(message)
         self.kind,self.place,self.choices = kind,place,tuple(choices)
@@ -63,9 +65,15 @@ class RunFolder:
     mapping_folder: str
     heatmap_folder: str
     note: str = ''
-    blur_folder: str = ''   # ssim_blur\\<organ>\\Blur_Mask, or '' without SSIM
+    blur_folder: str = ''   # ssim_blur\\<organ>\\Blur_Mask (the first organ's), or '' without SSIM
     settings_file: str = ''
     settings_choices: tuple = ()
+    blur_folders: tuple = ()   # every organ's Blur_Mask, by organ name
+
+    @property
+    def blur_masks(self):
+        """The Blur_Mask folders to look in for a WSI's SSIM blur mask."""
+        return self.blur_folders or ((self.blur_folder,) if self.blur_folder else ())
 
     @property
     def name(self):
@@ -154,11 +162,12 @@ def resolve_run_folder(folder):
             raise MissingRunPart(f'No {what} ({", ".join(names(kind))}) beside {ntpath.basename(chosen)}.',
                                  kind,place,choices)
     mapping,heatmap = found[MAPPING_FOLDERS],found[HEATMAP_FOLDERS]
-    if not matches_folder(chosen):
-        chosen,note = run_slide_list(chosen,note,place,mapping)
     settings = (configs_in(Path(mapping)) or configs_in(Path(place)) or [''])[0]
     choices = () if settings else tuple(path.name for path in settings_candidates((mapping,place)))
-    return RunFolder(folder,chosen,mapping,heatmap,note,ssim_blur_folder(place),str(settings),choices)
+    if not matches_folder(chosen):
+        chosen,note = run_slide_list(chosen,note,place,mapping,str(settings),choices)
+    blur = ssim_blur_folders(place)
+    return RunFolder(folder,chosen,mapping,heatmap,note,(blur or ('',))[0],str(settings),choices,blur)
 
 
 def listed_names(path):
@@ -191,9 +200,12 @@ def local_path(path):
     return path
 
 
-def config_slide_list(place):
-    """The slide list a run's config_knn*.json names (test_wsi_list_txt), or ''."""
-    for config in configs_in(Path(place)):
+def config_slide_list(folders):
+    """(settings file, slide list) for the first run settings file in folders (in
+    order, as the run's settings are found: mapping, then beside the slide list) that
+    names a slide list there is (test_wsi_list_txt); ('', '') when none does."""
+    folders = (folders,) if isinstance(folders,(str,os.PathLike)) else folders
+    for config in (config for folder in folders for config in configs_in(Path(folder))):
         try:
             with open(config,encoding='utf-8-sig') as handle:
                 named = json.load(handle).get('test_wsi_list_txt')
@@ -201,53 +213,66 @@ def config_slide_list(place):
             continue
         path = local_path(named) if isinstance(named,str) and named.strip() else ''
         if path and os.path.isfile(path):
-            return path
-    return ''
+            return str(config),path
+    return '',''
 
 
-def run_slide_list(chosen,note,place,mapping):
+def run_slide_list(chosen,note,place,mapping,settings='',choices=()):
     """(slide list, note) for a run whose slide list is not named like its folder: that
-    list while it names any of the run's WSIs (mapping CSVs), else the one its config
-    names. Raises ValueError when neither does."""
+    list while it names any of the run's WSIs (mapping CSVs), else the one its run
+    settings file names. settings: the run's settings file ('' without one); choices:
+    then, the .json files with run settings that no name finds. Raises MissingRunPart
+    when only such a file could name the list, else ValueError when none does."""
     wanted = mapping_names(mapping)
     if not wanted or listed_names(chosen) & wanted:
         return chosen,note
-    named = config_slide_list(place)
+    config,named = config_slide_list((mapping,place))
     if named and listed_names(named) & wanted:
         return named,(f'{ntpath.basename(chosen)} lists none of the run\'s WSIs; the slide list '
-                      f'from config_knn.json is used: {named}')
-    raise ValueError(f'{ntpath.basename(chosen)} lists none of the run\'s {len(wanted):,} WSIs '
-                     f'(mapping CSVs), and config_knn.json names no slide list that does.')
+                      f'from {ntpath.basename(config)} is used: {named}')
+    stale = f'{ntpath.basename(chosen)} lists none of the run\'s {len(wanted):,} WSIs (mapping CSVs)'
+    if settings:
+        raise ValueError(f'{stale}, and {ntpath.basename(settings)} names no slide list that does.')
+    if choices:
+        raise MissingRunPart(f'{stale}, and it has no run settings file the viewer knows to name the right one.',
+                             SETTINGS_FILES,place,choices)
+    raise ValueError(f'{stale}, and it has no run settings file to name the right one.')
 
 
-def ssim_blur_folder(place):
-    """The SSIM blur masks beside a run's slide list (ssim_blur\\<organ>\\Blur_Mask), or ''."""
+def ssim_blur_folders(place):
+    """Every organ's SSIM blur masks beside a run's slide list
+    (ssim_blur\\<organ>\\Blur_Mask), by organ name; empty without SSIM."""
     ssim = child(place,SSIM_FOLDER)
     if not ssim:
-        return ''
+        return ()
     try:
         with os.scandir(ssim) as entries:
             organs = sorted((entry.path for entry in entries if entry.is_dir()),key=lambda p:(p.casefold(),p))
     except OSError:
-        return ''
-    for organ in organs:
-        found = child(organ,BLUR_MASK_FOLDER)
-        if found:
-            return found
-    return ''
+        return ()
+    return tuple(found for found in (child(organ,BLUR_MASK_FOLDER) for organ in organs) if found)
+
+
+def ssim_blur_folder(place):
+    """The first organ's SSIM blur masks (ssim_blur\\<organ>\\Blur_Mask), or ''."""
+    return (ssim_blur_folders(place) or ('',))[0]
 
 
 def blur_mask_path(run,slide_path):
-    """A run's SSIM blur mask for the WSI at slide_path (Blur_Mask\\<wsi>.png), or None
-    when the run has none for it. Checks the disk: call it in a worker."""
-    folder = run.blur_folder if run is not None else ''
-    if not folder:
+    """A run's SSIM blur mask for the WSI at slide_path (<wsi>.png in any organ's
+    Blur_Mask, the first organ by name that has one), or None when the run has none
+    for it. Checks the disk: call it in a worker."""
+    folders = run.blur_masks if run is not None else ()
+    if not folders:
         return None
     name = ntpath.splitext(ntpath.basename(str(slide_path)))[0]
     if ntpath.splitext(name)[1].casefold() in ('.svs','.ndpi'):
         name = ntpath.splitext(name)[0]
-    path = os.path.join(folder,name+'.png')
-    return path if os.path.isfile(path) else None
+    for folder in folders:
+        path = os.path.join(folder,name+'.png')
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 @dataclass(frozen=True)
