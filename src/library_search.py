@@ -474,7 +474,11 @@ class SearchBox(W.QLineEdit):
     def focusInEvent(self, event):
         super().focusInEvent(event)
         W.QApplication.instance().installEventFilter(self)
-        if not self.text().strip():
+        # Reparenting the Compare pane and activating a window can focus this field
+        # automatically. Open suggestions only when the user enters the search.
+        if (event.reason() in (C.Qt.MouseFocusReason,C.Qt.TabFocusReason,
+                               C.Qt.BacktabFocusReason,C.Qt.ShortcutFocusReason)
+                and not self.text().strip()):
             self.show_all()
 
     def focusOutEvent(self, event):
