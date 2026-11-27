@@ -71,7 +71,8 @@ variable cleared, `set "WSI_TEST_HIDE="` (in cmd it stays set for that window).
 
 | Module | Covers |
 | --- | --- |
-| `test_zoom_fit` | Default window size, Fit, typed zoom, heatmap navigation and Compare navigation (`HeatmapNavigation`, `CompareNavigation`) |
+| `test_zoom_fit` | Default window size, Fit, typed zoom, heatmap navigation and Compare navigation (`HeatmapNavigation`, `CompareNavigation`). Its typed-zoom tests use the zoom percentage field, which the Zoom bar replaced |
+| `test_zoom_magnification` | The Zoom bar: the magnification readout, Fit and 2.5x to 40x (never taking focus), a magnification gliding to the place clicked or keeping the centre, Fit and F gliding back, F mid-glide landing on Fit, dragging stopping a glide, linked images gliding together |
 | `test_threshold_sliders_and_reset` | The threshold slider (steps that suit the track, normalized distances, examples inside the track), wheel rules, the different-scales note, the anomaly score in Results, Esc in fields, Reset for shared views |
 | `test_pane_titles` | The title row over each image (Enter and Esc, never widening the window), titles in Results, saved PNG captions, shared views and the modified state |
 | `test_zoomed_png` | Save Visualization PNG following the view: the whole slide at Fit, the visible region when zoomed (cropped, enlarged, `_zoom` name) |

@@ -61,8 +61,8 @@ write `wsi_viewer-dev.log` and also print the log lines in the launcher window.
 | [app.py](../app.py) | Entry point: main window, top bar (search, Menu, Help), shortcuts, library opening, startup, `APP_VERSION`; the two windows minimize and restore together (`companion_window.follow_minimize`) |
 | [engine.py](../engine.py) | CSV reconstruction, scoring and rendering (no Qt) |
 | [wsi_tab.py](../src/wsi_tab.py) | One WSI tab: inputs, WSI and library loading, thresholds, building, Compare, results, saving; the tab bar |
-| [slide_view.py](../src/slide_view.py) | Slide image view: layers, WSI detail tiles, zoom, fit, pan, notice card |
-| [native_controls.py](../src/native_controls.py) | Toolbar menus, sidebar card and drawer, toggle switch, number, zoom and threshold fields, Manual Inputs disclosure, bottom notice |
+| [slide_view.py](../src/slide_view.py) | Slide image view: layers, WSI detail tiles, zoom, fit, pan, notice card; `zoom_to` and `fit(animate=True)` glide (one `glide`, landing exactly) |
+| [native_controls.py](../src/native_controls.py) | Toolbar menus, sidebar card and drawer, toggle switch, number and threshold fields, the Zoom bar (`MagnificationBar`: magnification readout, Fit and 2.5x–40x), Manual Inputs disclosure, bottom notice |
 | [native_dialogs.py](../src/native_dialogs.py) | Message (info, warning, error, with optional buttons), name, mapping issues, Keyboard Help and About dialogs |
 | [wsi_data.py](../src/wsi_data.py) | Image reading, WSI name matching, CSV checks (no Qt) |
 | [wsi_source.py](../src/wsi_source.py) | OpenSlide analysis-level selection and source identity for SVS/NDPI (no Qt) |

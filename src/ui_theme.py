@@ -223,6 +223,14 @@ QSlider#opacitySlider::handle:horizontal:disabled { background: #f8fafc; border-
 QPushButton#resetViewButton, QPushButton#resetViewButton:disabled { background: #ffffff; color: #334155; border: 1px solid #cbd5e1; border-radius: 11px; padding: 2px 10px; font-size: 12px; min-height: 16px; }
 QPushButton#resetViewButton:hover { background: #eef6f7; border-color: #b4d8dc; }
 QPushButton#resetViewButton:pressed { background: #dceff0; }
+QLabel#zoomReadout { color: #1d2939; font-weight: 600; }
+QLabel#zoomReadout:disabled { color: #94a3b8; font-weight: 400; }
+QFrame#zoomPresets { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; }
+QPushButton#zoomPreset { background: transparent; border: none; border-radius: 5px; padding: 4px 0; min-height: 18px; min-width: 0; color: #334155; font-size: 12px; }
+QPushButton#zoomPreset:hover { background: #eef6f7; }
+QPushButton#zoomPreset:pressed { background: #dceff0; }
+QPushButton#zoomPreset:disabled { background: transparent; color: #94a3b8; }
+QPushButton#zoomPreset[current="true"], QPushButton#zoomPreset[current="true"]:disabled { background: #dceff0; color: #0b5f66; font-weight: 600; }
 QPushButton#resetViewButton[keyboardFocus="true"]:focus { border-color: #0f7e87; }
 QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 9px; selection-background-color: #0f7e87; selection-color: #ffffff; }
 QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { min-height: 22px; }

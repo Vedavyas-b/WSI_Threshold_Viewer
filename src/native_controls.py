@@ -938,11 +938,87 @@ class PercentField(NumberField):
         super().focusInEvent(event)
 
 
-class ZoomField(PercentField):
-    def __init__(self):
-        super().__init__()
-        # The wheel never changes the zoom here; it scrolls the sidebar instead.
-        self.allow_wheel_changes = False
+def zoom_text(value):
+    """A magnification as the readout shows it: 0.52x, 2.5x, 12.4x, 40x."""
+    if value < 1:
+        text = f'{value:.2f}'
+    else:
+        text = f'{value:.1f}'
+    if '.' in text:
+        text = text.rstrip('0').rstrip('.')
+    return text + 'x'
+
+
+class MagnificationBar(W.QWidget):
+    """Zoom as microscope magnification: the shown one (Zoom … 12.4x), and one row of
+    Fit and the magnifications users work at (2.5x … 40x, the scan's own detail). The
+    buttons never take focus, so the image keeps it and the letter shortcuts work.
+    fit_button is off (drawn as the current choice) while the image is at Fit."""
+    PRESETS = (2.5,5,10,20,40)
+    chosen = C.Signal(float)   # a magnification
+    fit_chosen = C.Signal()
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setObjectName('magnificationBar')
+        layout = W.QVBoxLayout(self)
+        layout.setContentsMargins(0,0,0,0)
+        layout.setSpacing(6)
+        top = W.QHBoxLayout()
+        top.setContentsMargins(0,0,0,0)
+        top.addWidget(W.QLabel('Zoom'))
+        top.addStretch()
+        self.readout = W.QLabel('–')
+        self.readout.setObjectName('zoomReadout')
+        self.readout.setAlignment(C.Qt.AlignRight | C.Qt.AlignVCenter)
+        self.readout.setToolTip('Magnification shown, as on a microscope (2.5x is the heatmap’s own scale)')
+        top.addWidget(self.readout)
+        layout.addLayout(top)
+        self.row = W.QFrame()
+        self.row.setObjectName('zoomPresets')
+        buttons = W.QHBoxLayout(self.row)
+        buttons.setContentsMargins(1,1,1,1)
+        buttons.setSpacing(0)
+        self.fit_button = self.add_button(buttons,'Fit')
+        self.fit_button.setAccessibleName('Fit image to workspace')
+        self.fit_button.clicked.connect(self.fit_chosen)
+        self.preset_buttons = {}
+        for value in self.PRESETS:
+            button = self.add_button(buttons,zoom_text(value))
+            button.setAccessibleName(f'Zoom to {zoom_text(value)}')
+            button.setToolTip(f'Zoom to {zoom_text(value)}: on the place you clicked, else on the centre')
+            button.clicked.connect(lambda _=False,value=value:self.chosen.emit(value))
+            self.preset_buttons[value] = button
+        layout.addWidget(self.row)
+        self.show_zoom(None,False,False)   # no image yet
+
+    def add_button(self,layout,text):
+        button = W.QPushButton(text)
+        button.setObjectName('zoomPreset')
+        button.setFocusPolicy(C.Qt.NoFocus)
+        button.setCursor(C.Qt.PointingHandCursor)
+        button.setSizePolicy(W.QSizePolicy.Expanding,W.QSizePolicy.Fixed)
+        button.setProperty('current',False)
+        layout.addWidget(button,1)
+        return button
+
+    @staticmethod
+    def mark(button,current):
+        if bool(button.property('current')) != current:
+            button.setProperty('current',current)
+            button.style().unpolish(button)
+            button.style().polish(button)
+
+    def show_zoom(self,magnification,enabled,fitted):
+        """magnification: the one shown (None without an image); enabled: the image can
+        zoom; fitted: it is at Fit. The matching button is marked as the current one."""
+        self.readout.setText(zoom_text(magnification) if enabled and magnification else '–')
+        self.readout.setEnabled(enabled)
+        self.mark(self.fit_button,enabled and fitted)
+        for value,button in self.preset_buttons.items():
+            button.setEnabled(enabled)
+            self.mark(button,bool(enabled and not fitted and magnification
+                                  and abs(magnification-value) <= value*.005))
 
 
 class OpacitySlider(W.QSlider):

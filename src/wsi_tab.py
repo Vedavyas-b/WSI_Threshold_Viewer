@@ -21,7 +21,8 @@ import cv2
 import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 
-from analysis_settings import (CONFIG_NAME, DEFAULT as DEFAULT_ANALYSIS, MAGNIFICATIONS, PATCH_SIZE, Analysis,
+from analysis_settings import (CONFIG_NAME, DEFAULT as DEFAULT_ANALYSIS, MAGNIFICATIONS, MASK_MAGNIFICATION,
+                               PATCH_SIZE, Analysis,
                                describe as describe_analysis, magnification_text, parameters, settings_for,
                                thresholds_for)
 from app_logging import NOTE
@@ -35,7 +36,7 @@ from heatmap_export import (VIEW_SIDE_LIMIT, ZOOM_SIDE_LIMIT, anomaly_percentage
 from icons import ring_icon, ring_pixmap
 from image_captions import captioned
 from pane_info import PaneInfoBar, clean_title
-from native_controls import AdvancedInputs, ChoiceField, DropdownArrow, MonitorsButton, ToolbarMenu, ZoomField, OpacitySlider, PercentField, ResetButton, StrideField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
+from native_controls import AdvancedInputs, ChoiceField, DropdownArrow, MagnificationBar, MonitorsButton, ToolbarMenu, OpacitySlider, PercentField, ResetButton, StrideField, ThresholdSlider, SidebarCard, SidebarDrawer, ThresholdField, ToggleSwitch, crossfade
 from native_dialogs import ErrorDialog, ask
 from run_folder import MissingRunPart, SideRun, index_run, resolve_run_folder
 from run_names_dialog import offer_missing_part, offer_settings_file, settings_offer_due
@@ -901,7 +902,6 @@ class WsiTab(W.QWidget):
             view.zoom_enabled = self.pane_has_image(pane) and (pane == 0 or self.comparing())
             if not view.zoom_enabled:
                 view.zoom_press_position = None
-        self.zoom_field.setEnabled(self.active_view.zoom_enabled)
         self.update_fit_button()
 
     def fit_needed(self,view):
@@ -922,6 +922,7 @@ class WsiTab(W.QWidget):
             crossfade(self.fit_button)
             self.fit_button.setEnabled(needed)
         self.fit_button.setToolTip(self.fit_tooltip())
+        self.show_zoom()
         if self.right_detached:
             self.controls_updated.emit()   # the second window's Fit follows the right image
 
@@ -1337,39 +1338,21 @@ class WsiTab(W.QWidget):
         self.link_views.hide()   # shown in Compare; on only when the right side shows the same WSI
         self.link_views.toggled.connect(self.set_link_views)
         self.form.addWidget(self.link_views)
-        # The percentage sits right beside its label; Fit is a separate button at the end.
-        zoom_row = W.QHBoxLayout()
-        zoom_row.setSpacing(10)
-        zoom_row.addWidget(W.QLabel('Zoom'))
-        self.zoom_field = ZoomField()
-        self.zoom_field.focus_after_enter = self.view
-        self.zoom_field.setRange(.1,10000)
-        self.zoom_field.setDecimals(1)
-        self.zoom_field.setSuffix('%')
-        self.zoom_field.setValue(100)
-        self.zoom_field.setFixedWidth(86)
-        self.zoom_field.setAlignment(C.Qt.AlignRight)
-        self.zoom_field.setKeyboardTracking(False)
-        self.zoom_field.setEnabled(False)
-        self.zoom_field.setAccessibleName('Zoom percentage')
-        self.zoom_field.setToolTip('Click an image location, then type a percentage and press Enter to zoom there. 100% is the base image’s native pixel scale, not microscope magnification.')
-        self.zoom_field.editingFinished.connect(self.apply_zoom_field)
+        # Zoom as magnification: the one shown, then Fit (also F) and 2.5x to 40x.
+        self.zoom_bar = MagnificationBar()
+        self.zoom_bar.chosen.connect(self.zoom_views)
+        self.zoom_bar.fit_chosen.connect(self.fit_views)
+        self.fit_button = self.zoom_bar.fit_button
+        self.fit_button.setToolTip('Fit image to workspace (F)')
         for view in (self.view,self.view_b):
             view.fit_state_changed.connect(self.update_fit_button)
         self.view.zoom_changed.connect(lambda value:self.sync_zoom_percentage(value) if self.active_view is self.view else None)
         self.view_b.zoom_changed.connect(lambda value:self.sync_zoom_percentage(value) if self.active_view is self.view_b else None)
-        zoom_row.addWidget(self.zoom_field)
-        zoom_row.addStretch()
-        self.fit_button = W.QPushButton('Fit (F)')
-        self.fit_button.setToolTip('Fit image to workspace (F)')
-        self.fit_button.setAccessibleName('Fit image to workspace')
-        self.fit_button.clicked.connect(self.fit_views)
-        zoom_row.addWidget(self.fit_button)
-        self.form.addLayout(zoom_row)
+        self.form.addWidget(self.zoom_bar)
+        self.show_zoom()
 
     def set_active_view(self,view):
         self.active_view = view
-        self.zoom_field.focus_after_enter = view
         self.opacity.focus_after_enter = view
         self.sync_zoom_percentage(view.transform().m11()*100)
         self.update_zoom_availability()
@@ -1400,16 +1383,27 @@ class WsiTab(W.QWidget):
             self.sync_views(self.active_view)
         C.QTimer.singleShot(0,self,settled)
 
-    def apply_zoom_field(self):
-        if not self.active_view.zoom_enabled:
-            self.sync_zoom_percentage(self.active_view.transform().m11()*100)
+    def zoom_views(self,magnification):
+        """A magnification chosen (2.5x … 40x): the selected image glides there, on the
+        place clicked (else its centre); linked images glide together to the same
+        place of the slide."""
+        self.update_zoom_availability()
+        view = self.active_view
+        if not view.zoom_enabled:
             return
-        # Qt reports every focus loss as finished editing. Apply only a value that
-        # differs from the shown zoom, so clicking in and out keeps Fit active.
-        current = self.active_view.transform().m11()*100
-        if abs(self.zoom_field.value()-current) <= .05+1e-9:
-            return
-        self.active_view.set_zoom_percentage(self.zoom_field.value())
+        percentage = magnification/MASK_MAGNIFICATION*100   # the image is the slide's 2.5x level
+        other = self.view_b if view is self.view else self.view
+        if (self.comparing() and self.link_views.isChecked() and self.navigation_link_available()
+                and other.zoom_enabled and not other.item.pixmap().isNull()):
+            # The other image may be saved at another size: the same part of the slide.
+            rect,other_rect = view.item.boundingRect(),other.item.boundingRect()
+            if rect.width() and rect.height():
+                place = view.zoom_point if view.zoom_point is not None else view.mapToScene(
+                    view.viewport().rect().center())
+                other.zoom_point = C.QPointF(place.x()/rect.width()*other_rect.width(),
+                                             place.y()/rect.height()*other_rect.height())
+                other.zoom_to(percentage*other_rect.width()/rect.width())
+        view.zoom_to(percentage)
 
     def fit_tooltip(self):
         if self.active_view.zoom_enabled and not self.fit_needed(self.active_view):
@@ -1690,12 +1684,17 @@ class WsiTab(W.QWidget):
         self.update_controls()
 
     def sync_zoom_percentage(self,value):
+        """The selected image's zoom changed (value: its percentage): the readout and
+        the marked button follow."""
         self.update_zoom_availability()
-        # Deferred Fit/resize signals must not replace a number being typed.
-        if self.zoom_field.hasFocus() and self.zoom_field.lineEdit().isModified():
-            return
-        blocker = C.QSignalBlocker(self.zoom_field)
-        self.zoom_field.setValue(value)
+
+    def show_zoom(self):
+        """The Zoom readout and buttons for the selected image."""
+        view = getattr(self,'active_view',None)
+        if not hasattr(self,'zoom_bar') or view is None:
+            return   # still being built
+        self.zoom_bar.show_zoom(view.transform().m11()*MASK_MAGNIFICATION,view.zoom_enabled,
+                                not view.zoomed_in())
 
     def section(self,title,scope=None,trailing=None):
         """A titled group of rows; trailing is a small widget at the right of the title."""
