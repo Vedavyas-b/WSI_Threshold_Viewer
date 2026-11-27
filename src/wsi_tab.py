@@ -1802,7 +1802,9 @@ class WsiTab(W.QWidget):
         if slide.analysis_source == FROM_VIEW:
             return 'Saved with the shared view. Change it here if it does not match the mapping run.'
         if slide.analysis_source:
-            return (f'Read from the mapping run’s {CONFIG_NAME}:\n{shown_path(slide.analysis_source)}\n'
+            # analysis_note: the organ settings file they came from, when the config lacks them.
+            organ = f'\n{slide.analysis_note}' if slide.analysis_note else ''
+            return (f'Read from the mapping run’s {CONFIG_NAME}:\n{shown_path(slide.analysis_source)}{organ}\n'
                     'The run used these, so the other values are off.')
         if slide.paths.get('csv'):
             tip = (f'No {CONFIG_NAME} next to the mapping CSV gives the magnification and stride, so they are set '
@@ -1818,8 +1820,9 @@ class WsiTab(W.QWidget):
         """Give slide the (analysis, source, note) of its mapping CSV's run, and log them."""
         slide.analysis,slide.analysis_source,slide.analysis_note = settings
         if slide.analysis_source:
-            LOAD_LOG.info('Magnification and stride%s from the mapping run: %s\n%s',where,
-                          describe_analysis(slide.analysis),slide.analysis_source)
+            LOAD_LOG.info('Magnification and stride%s from the mapping run: %s\n%s%s',where,
+                          describe_analysis(slide.analysis),slide.analysis_source,
+                          f'\n{slide.analysis_note}' if slide.analysis_note else '')
         else:
             LOAD_LOG.log(NOTE,'%s%s; using %s',slide.analysis_note or f'No {CONFIG_NAME} beside the mapping CSV',
                          where,describe_analysis(slide.analysis))

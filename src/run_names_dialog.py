@@ -1,5 +1,5 @@
-"""Run Folder Names: the names a run folder's settings file, heatmap folder and
-mapping folder are found by (run_names). Opened from Menu, or when a run folder lacks
+"""Run Folder Names: the names a run folder's settings file, organ settings file,
+heatmap folder and mapping folder are found by (run_names). Opened from Menu, or when a run folder lacks
 one of them: then the problem is shown at the top, with that run's own folders or
 files to add with one click."""
 import ntpath
@@ -170,7 +170,7 @@ class RunNamesDialog(PaintedTitleBar,W.QDialog):
             layout.addWidget(banner)
         intro = W.QLabel('A run folder\'s parts are found by these names, in any letter case. The built-in '
                          'names always apply; names you add here are kept on this computer and apply to '
-                         'every run folder. Settings file names may use * (custom_config*.json).')
+                         'every run folder. File names may use * (custom_config*.json).')
         intro.setObjectName('messageText')
         intro.setWordWrap(True)
         layout.addWidget(intro)

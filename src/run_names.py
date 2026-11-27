@@ -1,13 +1,16 @@
-"""The names a run folder's parts are found by: the run settings file, the heatmap
-folder and the mapping folder. No Qt.
+"""The names a run folder's parts are found by: the run settings file, the organ
+settings file, the heatmap folder and the mapping folder. No Qt.
 
 The built-in names cover the pipeline's usual layout and cannot be removed. Each
 user can add more (Menu > Run Folder Names…), kept on this computer in
 %APPDATA%\\WSIAnomalyHeatmapVisualizer\\run_names.json:
 
     {"settings_files": ["custom_config*.json"],
+     "organ_files": ["organ_settings*.json"],
      "heatmap_folders": ["Heatmap_v2"],
      "mapping_folders": []}
+
+(A names file written before organ files were added has no "organ_files": none added.)
 
 Added names only add to the built-in ones, so a wrong name never stops a run that
 already opens. Names, not layouts: a heatmap is still <wsi>\\heatmap\\<wsi>\\Anomaly.png
@@ -22,19 +25,25 @@ from pathlib import Path
 LOG = logging.getLogger('app')
 
 SETTINGS_FILES = 'settings_files'
+ORGAN_FILES = 'organ_files'
 HEATMAP_FOLDERS = 'heatmap_folders'
 MAPPING_FOLDERS = 'mapping_folders'
-KINDS = (SETTINGS_FILES,HEATMAP_FOLDERS,MAPPING_FOLDERS)
+KINDS = (SETTINGS_FILES,ORGAN_FILES,HEATMAP_FOLDERS,MAPPING_FOLDERS)
+FILE_KINDS = (SETTINGS_FILES,ORGAN_FILES)   # names ending in .json, which may use * and ?
 
 # Checked in this order; the first found is used. Folders named with a
 # threshold-analysis suffix (mapping_470_718, Airadesk_470_718) are not among them.
+# Organ settings files (organ_config_ivfpq.json) give, per organ, what a run's
+# settings file leaves out (analysis_settings.organ_settings).
 BUILT_IN = {SETTINGS_FILES:('config_knn*.json',),
+            ORGAN_FILES:('*_ivfpq*.json',),
             HEATMAP_FOLDERS:('Heatmap_AiraDesk','AiraDesk_ann'),
             MAPPING_FOLDERS:('mapping',)}
 # How each kind is named to the user.
-TITLES = {SETTINGS_FILES:'Run settings files',HEATMAP_FOLDERS:'Heatmap folders',MAPPING_FOLDERS:'Mapping folders'}
-EXAMPLES = {SETTINGS_FILES:'e.g. custom_config*.json',HEATMAP_FOLDERS:'e.g. Heatmap_v2',
-            MAPPING_FOLDERS:'e.g. mapping_csv'}
+TITLES = {SETTINGS_FILES:'Run settings files',ORGAN_FILES:'Organ settings files',
+          HEATMAP_FOLDERS:'Heatmap folders',MAPPING_FOLDERS:'Mapping folders'}
+EXAMPLES = {SETTINGS_FILES:'e.g. custom_config*.json',ORGAN_FILES:'e.g. organ_settings*.json',
+            HEATMAP_FOLDERS:'e.g. Heatmap_v2',MAPPING_FOLDERS:'e.g. mapping_csv'}
 FOLDER_NAME = 'WSIAnomalyHeatmapVisualizer'   # as the log folder
 FILE_NAME = 'run_names.json'
 MAX_NAME_LENGTH = 120
@@ -58,7 +67,7 @@ def problem(kind,name,taken=()):
         return f'Use at most {MAX_NAME_LENGTH} characters.'
     if any(char in name for char in '\\/:"<>|'):
         return 'Use a name only, not a path.'
-    if kind == SETTINGS_FILES:
+    if kind in FILE_KINDS:
         if not name.casefold().endswith('.json'):
             return 'A settings file name ends in .json.'
     elif any(char in name for char in '*?'):
@@ -130,8 +139,8 @@ def names(kind):
 
 
 def matches(kind,name):
-    """Whether a file or folder called name is one of kind (any letter case; settings
-    file names may use * and ?)."""
+    """Whether a file or folder called name is one of kind (any letter case; file
+    names may use * and ?)."""
     folded = name.casefold()
     return any(fnmatchcase(folded,pattern.casefold()) for pattern in names(kind))
 
