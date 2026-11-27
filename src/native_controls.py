@@ -968,7 +968,7 @@ class MagnificationBar(W.QWidget):
         top.setContentsMargins(0,0,0,0)
         top.addWidget(W.QLabel('Zoom'))
         top.addStretch()
-        self.readout = W.QLabel('–')
+        self.readout = W.QLabel('')
         self.readout.setObjectName('zoomReadout')
         self.readout.setAlignment(C.Qt.AlignRight | C.Qt.AlignVCenter)
         self.readout.setToolTip('Magnification shown, as on a microscope (2.5x is the heatmap’s own scale)')
@@ -1012,8 +1012,8 @@ class MagnificationBar(W.QWidget):
     def show_zoom(self,magnification,enabled,fitted):
         """magnification: the one shown (None without an image); enabled: the image can
         zoom; fitted: it is at Fit. The matching button is marked as the current one."""
-        self.readout.setText(zoom_text(magnification) if enabled and magnification else '–')
-        self.readout.setEnabled(enabled)
+        self.readout.setText(zoom_text(magnification) if enabled and magnification else '')
+        self.readout.setEnabled(bool(enabled and magnification))
         self.mark(self.fit_button,enabled and fitted)
         for value,button in self.preset_buttons.items():
             button.setEnabled(enabled)
