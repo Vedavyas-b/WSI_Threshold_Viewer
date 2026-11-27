@@ -1,6 +1,6 @@
 """Small reusable widgets: the toggle switch, number and threshold fields, and the bottom notice."""
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
-from ui_theme import shade, themed
+from ui_theme import is_dark, shade, themed
 import math
 import time
 
@@ -1905,3 +1905,67 @@ class CopyNotice(W.QLabel):
         self.fade_to(1.)
         self.timer.start(duration_ms)
 
+
+# Adapted from SCN Marker, src/native_controls.py: moon_path and MoonToggle (same author;
+# internal project, no third-party licence), drawn here in this app's header colours.
+def moon_path(centre,diameter):
+    """A crescent moon: a disc with a smaller offset disc taken out of its upper right,
+    moved so the crescent's own outline (not the full disc) is centred on centre."""
+    disc = G.QPainterPath()
+    disc.addEllipse(C.QRectF(0,0,diameter,diameter))
+    bite = G.QPainterPath()
+    bite.addEllipse(C.QRectF(diameter*.36,-diameter*.2,diameter*.86,diameter*.86))
+    crescent = disc.subtracted(bite)
+    crescent.translate(centre-crescent.boundingRect().center())
+    return crescent
+
+
+class MoonToggle(W.QToolButton):
+    """The header's dark mode button: a square with a moon, beside Menu and Help, as
+    tall as they are, with their corners and border. Off: their plain look. On: a teal
+    outline and moon on a light teal tint, so the state reads at a glance. Hover and
+    press as on the header buttons; after Tab (only) the border turns teal. A tool
+    button, so the app's pointer and Tab-only focus ring apply to it."""
+    RADIUS = 6   # QToolBar QToolButton in ui_theme
+    MOON = 15
+
+    def __init__(self,side,parent=None):
+        super().__init__(parent)
+        self.setObjectName('themeButton')
+        self.setCheckable(True)
+        self.setFixedSize(side,side)
+        self.setFocusPolicy(C.Qt.TabFocus)
+        self.setAttribute(C.Qt.WA_Hover)
+        self.setAccessibleName('Dark mode')
+        self.refresh_theme()
+
+    def refresh_theme(self):
+        """Follow the mode (another window's button may have changed it)."""
+        if self.isChecked() != is_dark():
+            blocker = C.QSignalBlocker(self)
+            self.setChecked(is_dark())
+            del blocker
+        self.setToolTip(f'Switch to {"light" if is_dark() else "dark"} mode. '
+                        'Slides, heatmaps and saved pictures stay the same.')
+        self.update()
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        box = C.QRectF(self.rect())
+        hovered,pressed = self.underMouse(),self.isDown()
+        if self.isChecked():
+            outline = moon = '#0f7e87'
+            background = '#dceff0' if pressed else '#eef8f8'
+        else:
+            outline,moon = ('#b4d8dc' if hovered else '#cbd5e1'),'#1d2939'
+            background = '#dceff0' if pressed else '#eef6f7' if hovered else '#ffffff'
+        if self.hasFocus() and self.property('keyboardFocus'):
+            outline = '#0f7e87'
+        painter.setPen(G.QPen(G.QColor(shade(outline)),1))
+        painter.setBrush(G.QColor(shade(background)))
+        painter.drawRoundedRect(box.adjusted(.5,.5,-.5,-.5),self.RADIUS,self.RADIUS)
+        painter.setPen(C.Qt.NoPen)
+        painter.setBrush(G.QColor(shade(moon)))
+        painter.drawPath(moon_path(box.center(),self.MOON))
+        painter.end()

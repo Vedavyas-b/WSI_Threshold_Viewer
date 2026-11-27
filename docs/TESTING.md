@@ -88,6 +88,7 @@ variable cleared, `set "WSI_TEST_HIDE="` (in cmd it stays set for that window).
 | `test_recent_side_runs` | Runs opened before for a Compare side: kept newest first, one per run, the last five, never the main collection; offered in the empty side's card (an Opened Before section like Open Tabs) and the side chip's menu (with the main collection to switch back to), long names shortened with the full name as tooltip; the card's long title shortened; a click in the card's search listing every slide, never focus landing by itself; used without reading the folder again; the main collection and a side's own run refused with a notice |
 | `test_difference_map` | Show Difference: the agreement map's colours (both, left only, right only, neither clear), the 0.25 cutoff matching the anomaly score, equal thresholds, blur grey and left out, only tissue of both masks, other sizes refused, bands matching one pass, one group coloured with blur kept; the switch drawing it on the right image with the shares in its Show panel, a Show choice drawing one group without comparing again, kept for new thresholds and back to All when off, the panel unusable until the switch is on, reused when turned on again, made again for new thresholds, turned off by another WSI, kept with Compare off, a missing distance map explained, and the coarse map while a handle is dragged |
 | `test_heatmap_listing_progress` | A run folder's load: the bar moving in even steps while each WSI's heatmap is looked up (N/M WSI folders checked), only forward, the lookups' share of the bar, the same collection as before, an unchanged reload still moving then ending, a missing heatmap folder an error rather than a crash, listing with and without counting finding the same heatmaps |
+| `test_dark_mode` | Light mode exactly as before (the style sheet and every colour unchanged), every style colour with a dark one, a colour with two jobs told apart, the moon beside Help starting light, every window switching and back with the choice remembered (never written to the real settings), the palette put back, painted parts following, saved pictures unchanged |
 | `test_rns_mapping` | Rare-normal-suppression CSVs with `laplacian_label` instead of `Labels`: same map, blur and labels as the `Labels` format, blurred patches left out of percentage and score, invalid values named by row |
 | `test_controls` | Build Heatmap availability, shortcuts, tabs, Compare sides, saving PNGs, captions, the sidebar and dialogs |
 | `test_logging_export` | Log files, crash logging, progress reporting and the settings CSV |
@@ -185,6 +186,15 @@ app.
 
 Run these on Windows with real data. Measure memory and shared-drive
 responsiveness separately before drawing performance conclusions.
+
+**Dark mode.** Click the moon beside Help: the whole window fades to dark, the
+title bar too (Windows 11). Look over every part in dark mode: the tab row, the
+sidebar (switches, fields, the Show panel, the drop zone, the loading card),
+Compare's pane cards and search lists, menus, dialogs, tooltips, the copy notice
+and a Dual tab's second window (it switches too, and its header still lines up
+with the main one). Slides, heatmaps and the difference map look the same as in
+light mode; a saved PNG is identical in both modes. Close and start the app: it
+opens in the mode you left. Light mode looks exactly as before.
 
 **Slide library.** Select a TXT with SVS and NDPI paths, a mask folder, and a
 mapping folder missing some CSVs. Click **Load Collection**. Check the coverage

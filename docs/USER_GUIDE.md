@@ -27,13 +27,19 @@ in **About**.
 
 ## The window
 
-The top bar holds the window's slide collection, the slide search field, **Menu ▾**
-and **Help ▾**:
+The top bar holds the window's slide collection, the slide search field, **Menu ▾**,
+**Help ▾** and the moon button for dark mode:
 
 | Menu | Items |
 | --- | --- |
 | **Menu ▾** | **New WSI Tab** (Ctrl+T), **Open Saved View…** (Ctrl+O), **New Window** (Ctrl+Shift+N), **Run Folder Names…**, **Export ▸** (**This View…** Ctrl+E, **All Tabs as CSV…**), **Save Visualization PNG…** (Ctrl+S), **Save Full-Resolution PNG…** (Ctrl+Shift+S), **Copy View** (Ctrl+Shift+C) |
 | **Help ▾** | **Keyboard Help** (F1), **About** |
+
+**Dark mode:** click the **moon** beside **Help ▾** (teal while dark mode is on). The
+app starts light; your choice is remembered for the next start. Every window,
+including the second window of a Dual tab, switches together with a short fade.
+Slides, heatmaps, the difference map and saved or copied pictures look the same in
+both modes. Windows' own file and folder pickers follow the Windows setting instead.
 
 A **+** at the end of the tab row also opens a new tab. Every menu item can
 be chosen at any time. **Save Visualization PNG…** and **Export** do not grey out

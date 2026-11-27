@@ -134,6 +134,24 @@ reuses it and only new thresholds or inputs compare again; `right_layer` picks w
 `render_difference_preview` draws a coarse one from the same coarse inputs as the
 heatmap preview. Saving a picture still uses the heatmaps.
 
+**Light and dark mode** (`ui_theme`) follow SCN Marker's approach. The app's style
+sheet (`STYLE`) and painted controls are written in the light colours, and light
+mode uses them unchanged. `SHADES` names every one of them with its dark
+counterpart; `themed(css)` translates a style sheet colour by colour (`STYLE_ROLES`
+names a colour that has another job in a rule, such as `#1d2939` as the tooltip
+background, or `#e2e8f0` as the grey around the slide), and painted controls call
+`shade(colour[, name])` while painting. `apply_theme(app, dark, animated=True)`
+restyles every window with the `themedStyle` property (the main windows and the
+second window), sets Qt's palette for dark mode (and puts the light one back exactly),
+calls `refresh_theme()` on widgets that keep colours ready-made (the slide view's
+background, the source dropdown, the Show panel, Results' HTML) and repaints the
+title bars (`title_bar`, with Windows' dark caption buttons in dark mode).
+`MoonToggle` beside Help (and in the second window's header) switches it through
+`app.set_dark_mode`, which saves `display/theme`; `main()` applies a saved dark mode
+before the first window. A new colour must be added to `SHADES` with its dark value.
+Slides, heatmaps, the difference map, icons and saved pictures (`image_captions`)
+never follow the mode.
+
 ## Messages
 
 | Message | Where |

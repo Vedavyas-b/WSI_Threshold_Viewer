@@ -19,7 +19,7 @@ from ui_theme import shade
 from collection_controls import CollectionLabel
 from collection_controls import CollectionControls
 from analysis_settings import MASK_MAGNIFICATION
-from native_controls import (CopyNotice, DropdownToolButton, MagnificationBar, MonitorsButton, OpacitySlider,
+from native_controls import (CopyNotice, DropdownToolButton, MagnificationBar, MonitorsButton, MoonToggle, OpacitySlider,
                              PercentField, SidebarCard, SidebarDrawer, ToggleSwitch, crossfade)
 from title_bar import PaintedTitleBar
 from slide_view import NOTICE_SHADE, paint_notice_card
@@ -714,6 +714,10 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
             button.setMenu(menu)
             button.setPopupMode(W.QToolButton.InstantPopup)
             row.addWidget(button)
+        # Dark mode, as beside the main window's Help: it switches the whole app.
+        self.theme_button = MoonToggle(40)
+        self.theme_button.toggled.connect(main.theme_button.setChecked)
+        row.addWidget(self.theme_button)
         bar.addWidget(commands)
 
     # ----- the Dual tabs
