@@ -14,6 +14,7 @@ right image's thresholds, moved from the main sidebar while the image is here, a
 copies of the shared controls kept in step with the tab.
 """
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from ui_theme import shade
 
 from collection_controls import CollectionLabel
 from collection_controls import CollectionControls
@@ -431,7 +432,7 @@ class CompanionTab(W.QTabBar):
             text_rect.setRight(text_rect.right()-bar.badge_space(found))
         painter.setClipRect(text_rect,C.Qt.IntersectClip)
         # As the main tab bar: the selected tab's name dark, the others grey.
-        painter.setPen(G.QColor('#1d2939' if index == self.currentIndex() else '#64748b'))
+        painter.setPen(G.QColor(shade('#1d2939' if index == self.currentIndex() else '#64748b')))
         painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,
                          elide_tab_name(self.fontMetrics(),self.tabText(index),max(0,text_rect.width())))
         painter.restore()
@@ -495,7 +496,8 @@ class PageVeil(W.QWidget):
     on the same timings as those cards. It takes the clicks, so the faded image
     cannot be zoomed or panned meanwhile."""
     SHADE = NOTICE_SHADE                # the image views' card shade: the tissue stays clear
-    SOLID = G.QColor(226,232,240)       # the image area's own colour, over an empty side
+    # The image area's own colour (#e2e8f0, the workspace's), over an empty side.
+    SOLID = property(lambda self:G.QColor(shade('#e2e8f0','canvas')))
 
     def __init__(self,frame,solid=None):
         super().__init__(frame)
@@ -638,6 +640,7 @@ class CompanionWindow(PaintedTitleBar,W.QMainWindow):
         # and minimizes it to a small bar. It takes the main window's style and
         # shortcuts, and goes when the main window goes.
         super().__init__(None,C.Qt.Window)
+        self.setProperty('themedStyle',True)   # ui_theme.apply_theme restyles it with the main one
         self.setStyleSheet(main.styleSheet())
         main.destroyed.connect(self.deleteLater)
         self.main = main

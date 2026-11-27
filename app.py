@@ -33,7 +33,7 @@ from preview_defaults import configured_study, find_study, local_setting
 from single_instance import SingleInstance, channel_name, send_to_running
 from title_bar import PaintedTitleBar
 from share_paths import shown_path
-from ui_theme import STYLE, use_button_pointer
+from ui_theme import stylesheet, use_button_pointer
 from analysis_settings import DEFAULT as DEFAULT_ANALYSIS, describe as describe_analysis
 from view_file import (EXTENSION, FILE_KEYS, FORMAT, SCHEMA_VERSION, SIDES, analysis_settings, check,
                        clean_name, describe_changes, described, file_entry, filename_part, history_lines,
@@ -130,7 +130,8 @@ class Window(PaintedTitleBar,W.QMainWindow):
         else:
             self.resize(*DEFAULT_WINDOW_SIZE)
         use_button_pointer()
-        self.setStyleSheet(STYLE)
+        self.setProperty('themedStyle',True)   # ui_theme.apply_theme restyles it
+        self.setStyleSheet(stylesheet())
         self.tabs = W.QTabWidget()
         self.tabs.setTabBar(WsiTabBar(self))
         self.tabs.setDocumentMode(True)

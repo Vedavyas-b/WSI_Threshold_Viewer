@@ -20,6 +20,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from ui_theme import shade
 
 from analysis_settings import (CONFIG_NAME, DEFAULT as DEFAULT_ANALYSIS, MAGNIFICATIONS, MASK_MAGNIFICATION,
                                PATCH_SIZE, Analysis,
@@ -4027,7 +4028,7 @@ class WsiTab(W.QWidget):
         def row(label,index,weight=400):
             cells = ''.join(f'<td align="right" style="font-weight:{weight}; padding-left:10px">'
                             f'{escape(column[index])}</td>' for column in columns)
-            return f'<tr><td style="color:#64748b">{label}</td>{cells}</tr>'
+            return f'<tr><td style="color:{shade("#64748b")}">{label}</td>{cells}</tr>'
         return ('<table width="100%" cellspacing="0" cellpadding="2">'
                 + (row('',0,600) if compare else '')
                 + row('Anomaly %',1)
@@ -4049,6 +4050,11 @@ class WsiTab(W.QWidget):
     def update_results_if_ready(self):
         if self.overlay_composite is not None or self.overlay_b is not None:
             self.update_results()
+
+    def refresh_theme(self):
+        """Light or dark mode changed (ui_theme.apply_theme): Results is HTML with
+        colours of its own, so it is made again."""
+        self.update_results_if_ready()
 
     def rendered(self,result):
         self.busy = False
@@ -4299,7 +4305,7 @@ def line_icon(draw):
     pixmap.fill(C.Qt.transparent)
     painter = G.QPainter(pixmap)
     painter.setRenderHint(G.QPainter.Antialiasing)
-    painter.setPen(G.QPen(G.QColor('#64748b'),1.5,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin))
+    painter.setPen(G.QPen(G.QColor(shade('#64748b')),1.5,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin))
     painter.setBrush(C.Qt.NoBrush)
     draw(painter)
     painter.end()
@@ -4313,7 +4319,7 @@ def draw_close(painter):
 
 def draw_compare(painter,left,middle):
     """Two side-by-side panels in teal: the tab is in Compare."""
-    painter.setPen(G.QPen(G.QColor('#0f7e87'),1.4))
+    painter.setPen(G.QPen(G.QColor(shade('#0f7e87')),1.4))
     painter.setBrush(C.Qt.NoBrush)
     for x in (left+.7,left+7.7):
         painter.drawRoundedRect(C.QRectF(x,middle-5,5.6,10),1.4,1.4)
@@ -4323,7 +4329,7 @@ def draw_dual(painter,left,middle):
     """The Dual badge's two monitors on one base, in the Compare icon's place, width,
     teal and pen: the tab's right image is in the second-monitor window."""
     painter.save()
-    painter.setPen(G.QPen(G.QColor('#0f7e87'),1.4,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin))
+    painter.setPen(G.QPen(G.QColor(shade('#0f7e87')),1.4,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin))
     painter.setBrush(C.Qt.NoBrush)
     width,height,gap,stand = 6.,5.6,1.6,1.6
     top = middle-(height+stand+.8)/2
@@ -4338,7 +4344,7 @@ def draw_dual(painter,left,middle):
 def draw_imported(painter,left,middle):
     """An arrow down into a tray, in teal: the tab shows a view opened from a file."""
     painter.save()
-    pen = G.QPen(G.QColor('#0f7e87'),1.4,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin)
+    pen = G.QPen(G.QColor(shade('#0f7e87')),1.4,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin)
     painter.setPen(pen)
     painter.setBrush(C.Qt.NoBrush)
     x = left + 6.5
@@ -4713,13 +4719,13 @@ class WsiTabBar(W.QTabBar):
         size = self.badge_size()
         rect = C.QRectF(left,middle-size.height()/2,size.width(),size.height())
         painter.save()
-        painter.setPen(G.QPen(G.QColor('#f2d78a'),1))
-        painter.setBrush(G.QColor('#fdf4dc'))
+        painter.setPen(G.QPen(G.QColor(shade('#f2d78a')),1))
+        painter.setBrush(G.QColor(shade('#fdf4dc')))
         painter.drawRoundedRect(rect.adjusted(.5,.5,-.5,-.5),4,4)
         font = self.badge_font()
         metrics = G.QFontMetricsF(font)
         painter.setFont(font)
-        painter.setPen(G.QColor('#9a6700'))
+        painter.setPen(G.QColor(shade('#9a6700')))
         # Centre the letter itself on the badge, not its font box.
         painter.drawText(C.QPointF(rect.center().x()-metrics.horizontalAdvance('M')/2,
                                    middle+metrics.capHeight()/2),'M')
@@ -4790,7 +4796,7 @@ class WsiTabBar(W.QTabBar):
             text_rect.setRight(text_rect.right()-self.badge_space(index))
             text = elide_tab_name(self.fontMetrics(),self.tabText(index),
                                   max(0,text_rect.width()))
-            color = G.QColor('#1d2939' if index == self.currentIndex() else '#64748b')
+            color = G.QColor(shade('#1d2939' if index == self.currentIndex() else '#64748b'))
             painter.setClipRect(text_rect,C.Qt.IntersectClip)
             painter.setPen(color)
             painter.drawText(text_rect,C.Qt.AlignLeft | C.Qt.AlignVCenter,text)

@@ -3,6 +3,7 @@ import logging
 
 import shiboken6
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
+from ui_theme import shade
 
 from icons import WARNING_COLOR, ring_pixmap
 from title_bar import PaintedTitleBar
@@ -233,7 +234,7 @@ class NameDialog(MessageDialog):
         field.setObjectName('nameField')
         field.setPlaceholderText('Your name')
         palette = field.palette()
-        palette.setColor(G.QPalette.PlaceholderText,G.QColor('#94a3b8'))
+        palette.setColor(G.QPalette.PlaceholderText,G.QColor(shade('#94a3b8')))
         field.setPalette(palette)
         field.setMaxLength(MAX_NAME_LENGTH)
         field.setAccessibleName('Your name')
