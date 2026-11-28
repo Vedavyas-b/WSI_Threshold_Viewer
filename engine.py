@@ -213,10 +213,11 @@ def _layer_rows(layer, mask, distance, blur, lower, upper):
     layer[:,:,3] = (mask != 0).astype(np.uint8)*255
 
 
-# The difference map's colours (RGB): anomalous on both sides, on the left only, on
-# the right only. None is in the heatmap's own colour scale, and each pair stays apart
-# for the common kinds of colour blindness. Tissue anomalous on neither side is clear.
-AGREEMENT_COLOURS = ((213, 94, 0), (0, 114, 178), (240, 228, 66))
+# The difference map's colours (RGB): anomalous on both sides (orange), on the left
+# (reference) only (blue), on the right only (green: it stands out on pink and purple
+# H&E tissue, where yellow faded). Each pair stays apart for the common kinds of colour
+# blindness. Tissue anomalous on neither side is clear.
+AGREEMENT_COLOURS = ((213, 94, 0), (0, 114, 178), (15, 157, 88))
 BLUR_COLOUR = (127, 127, 127)   # as the heatmap shows blur
 
 

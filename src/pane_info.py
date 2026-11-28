@@ -11,7 +11,7 @@ import time
 from PySide6 import QtCore as C, QtGui as G, QtWidgets as W
 from ui_theme import shade
 from icons import WARNING_COLOR, ring_pixmap
-from native_controls import leave_field
+from native_controls import OverlayEye, leave_field
 from workspace_loading import WorkspaceLoading
 
 TITLE_LENGTH = 100
@@ -323,9 +323,10 @@ class NoticeTag(W.QWidget):
 
 
 class PaneInfoBar(W.QFrame):
-    """The row over an image: just its title field. The WSI, thresholds and inputs
-    are shown elsewhere (the tab, the header chips in Compare, the sidebar); saved
-    PNGs list them under the title."""
+    """The row over an image: its title field, and at the right end the eye that
+    shows or hides its overlay. The WSI, thresholds and inputs are shown elsewhere
+    (the tab, the header chips in Compare, the sidebar); saved PNGs list them under
+    the title."""
     title_edited = C.Signal(str)
     notice_clicked = C.Signal()   # the title row's short card: go to the thresholds
 
@@ -347,6 +348,8 @@ class PaneInfoBar(W.QFrame):
         self.title.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Fixed)
         self.title.textChanged.connect(lambda text:self.title_edited.emit(clean_title(text)))
         layout.addWidget(self.title)
+        self.eye = OverlayEye()   # the tab follows it (WsiTab.set_pane_overlay)
+        layout.addWidget(self.eye,0,C.Qt.AlignVCenter)
         self.tag = NoticeTag(self)
         self.tag.clicked.connect(self.notice_clicked)
         self.title.installEventFilter(self)
