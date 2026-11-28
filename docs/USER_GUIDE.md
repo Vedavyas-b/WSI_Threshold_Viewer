@@ -456,7 +456,7 @@ reduced to about one pixel per screen pixel. Zoom is shown as magnification
 
 Anomaly colours are a separate transparent layer above the WSI detail. They keep
 the analysis resolution: zooming does not create finer anomaly predictions.
-Reduce opacity or switch off **Show Overlay** to inspect tissue clearly; opacity
+Reduce opacity or hide the overlay (the eye, or **H**) to inspect tissue clearly; opacity
 100% covers masked tissue with opaque anomaly colours. Scores and patch counts do not
 change. The slide reader's colours can differ slightly from an IFR PNG.
 
@@ -541,8 +541,9 @@ Invalid thresholds work the other way round: the warning card and its shade fade
 in while the heatmap fades out. Other threshold changes recolour the shown
 heatmap with a brief cross-fade (about a tenth of a second) instead of a jump.
 
-**Show Overlay (H)** switches the heatmap layer on and off immediately, without
-another render. Threshold changes refresh the cached heatmap in the background,
+The **eye** at the right end of an image's title row shows or hides its heatmap
+layer immediately, without another render; it is crossed out while hidden. **H**
+does the same for the selected image. Threshold changes refresh the cached heatmap in the background,
 even while the overlay is hidden; a newly requested heatmap must finish
 rendering before it can be shown.
 
@@ -551,7 +552,7 @@ Controls are available only when they can be used:
 | Control | Needs |
 | --- | --- |
 | Threshold fields | The distance map |
-| **Show Overlay**, **Overlay Opacity** | A heatmap |
+| The overlay eye, **Overlay Opacity** | A heatmap |
 | **Build Heatmap** | All three inputs and, once the distance map is ready, both thresholds (hover over it to see what is missing) |
 | Zoom buttons (2.5x to 40x), wheel zoom and click-to-zoom | An image shown on that side (a WSI or base image is enough; no mask, CSV or thresholds needed) |
 | **Fit** (**F**) | An image shown on the selected side that is not already at Fit (with **Link Zoom and Pan**, either side). At Fit it is marked as the current zoom and cannot be clicked: **Already fitted (F)** |
@@ -591,8 +592,9 @@ open. Its controls keep their sizes and values. The slide gains the released
 space: Fit follows the viewport, while manual zoom and the image centre are
 preserved where the image bounds allow. Each tab keeps its own drawer state.
 
-The **View** section holds **Compare (C)**, **Show Overlay (H)**, **Link Zoom and
-Pan** (in Compare), then **Zoom**: the magnification shown (such as **12.4x**) and
+The **View** section holds **Compare (C)**, then, in Compare only, a card with
+Compare's own options (**Link Zoom and Pan**, **Show Difference**),
+then **Zoom**: the magnification shown (such as **12.4x**) and
 one row of buttons, **Fit**, **2.5x**, **5x**, **10x**, **20x** and **40x**.
 
 - Zoom is shown as microscope magnification. 2.5x is the analysis image's own
@@ -716,8 +718,9 @@ slide is independent: changing either tab does not change the other.
   thresholds. Each side is evaluated separately: a side with valid thresholds
   renders while the other still waits, and the Results message names the side
   that needs thresholds.
-- **Selected side.** Click an image to select it. The zoom buttons, **Show
-  Overlay** and **H** then apply to that image; each side keeps its own overlay
+- **Selected side.** Click an image to select it. The zoom buttons and **H** then
+  apply to that image. Each image's eye, in its title row, shows or hides that
+  image's overlay whichever side is selected; each side keeps its own overlay
   visibility, which shared views, Duplicate Tab and saved PNGs keep. Opacity is
   shared.
 - **Navigation.** **Link Zoom and Pan** turns on by itself once both sides show
@@ -733,26 +736,31 @@ slide is independent: changing either tab does not change the other.
   selected image's thresholds, and Enter in a threshold field returns focus to
   its image.
 - **Show Difference.** With the same WSI on both sides (for example two runs of
-  it, or one run at two threshold settings), **Show Difference** draws on the
-  right image where the two heatmaps agree, in place of its heatmap. The left image
-  keeps its heatmap as the reference. Each side is judged with its own thresholds,
+  it, or one run at two threshold settings), switch on **Show Difference** (in
+  Compare's card) to draw on the right image where the two heatmaps agree, in place
+  of its heatmap. The left image keeps its heatmap as the reference: a short notice
+  says so (*Difference on the right image. The left image is the reference.*), and a
+  grey line under the switch keeps saying it (**Reference: left image (heatmap)**).
+  Nothing is subtracted: for each spot of tissue, each run answers on its own (with
+  its own thresholds) whether the spot is anomalous. Each side is judged with its own thresholds,
   and tissue counts as anomalous where its score is above 0.25, the same cutoff as
   the anomaly percentage:
-  - **orange**: anomalous on both sides;
-  - **blue**: anomalous on the left only;
-  - **yellow**: anomalous on the right only;
+  - **orange** (**Both**): anomalous on both sides;
+  - **blue** (**Only in reference**): only the left run marks it;
+  - **green** (**Only in this image**): only the right run marks it;
   - clear: anomalous on neither side; grey: blurred on either side (not compared).
 
-  Only tissue in both runs' masks is compared. Under the switch, **Show: All**
-  opens in place (like Manual Inputs) with a button for each part of the map:
-  **All**, **Both**, **Left only** and **Right only**, each with its colour and
-  its share of that tissue. Click one to draw only that part; grey blur stays
-  shown. The chosen button is marked as a loaded input button is. It is usable
-  while Show Difference is on, and turning the switch off goes back to All. The
-  second window of a Dual tab has the same row. These shares count heatmap
+  Only tissue in both runs' masks is compared. While the switch is on, four slim
+  buttons under it, **All**, **Both**, **Only in reference** and **Only in this
+  image**, each show their colour and their share of that tissue. One of the two
+  "only" shares is often 0: when one run marks everything the other does and more
+  (always so for one run at two thresholds). Click one to draw only that part;
+  grey blur stays shown. The chosen button is marked as a loaded input button is.
+  Switching off goes back to All. In a Dual tab the map shows in the second window,
+  which has the same card. These shares count heatmap
   pixels, not CSV patches, so they are not the gap between the two anomaly
   percentages. Dragging a threshold handle updates a quick version of the map, and
-  zoom, pan, Link Zoom and Pan, opacity and Show Overlay work as for a heatmap.
+  zoom, pan, Link Zoom and Pan, opacity and the eye work as for a heatmap.
   The switch is disabled for different WSIs and turns off when the right side
   shows another WSI; with Compare off it keeps its setting. If the two runs' tissue
   masks differ in size, Results says the map cannot be shown. Saved and copied
@@ -793,10 +801,10 @@ the same header (with **Menu** and **Help**), the Dual tabs where the tab bar wo
 be (each the same as its main tab, but without the copy and close buttons; clicking
 one, or Ctrl+Tab there, picks it in both windows, and they keep the main window's
 order), and a sidebar in the main sidebar's order: Slide Collection; View (Compare,
-Show Overlay, Link Zoom and Pan, Show Difference, and Zoom with Fit and 2.5x to 40x); Heatmap (the right image's
+Compare's card with Link Zoom and Pan and Show Difference, and Zoom with Fit and 2.5x to 40x); Heatmap (the right image's
 thresholds, Same Thresholds for Both, Overlay Opacity and Build Heatmap); and
-Results. Each window's controls act on its own image: in the second window, Show
-Overlay, Zoom, Fit, **Magnification**, **Stride**, **Overlay Opacity** and **Build
+Results. Each window's controls act on its own image: in the second window, the
+eye, Zoom, Fit, **Magnification**, **Stride**, **Overlay Opacity** and **Build
 Heatmap** act on the right image, and each window's **Results** shows only its own
 image, in the same form (what to do next, then the results table)
 (Compare is shown there but turned off only in the main window), and in the main

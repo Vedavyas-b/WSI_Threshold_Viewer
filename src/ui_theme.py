@@ -242,6 +242,9 @@ QPushButton#zoomPreset:pressed { background: #dceff0; }
 QPushButton#zoomPreset:disabled { background: transparent; color: #94a3b8; }
 QPushButton#zoomPreset[current="true"], QPushButton#zoomPreset[current="true"]:disabled { background: #dceff0; color: #0b5f66; font-weight: 600; }
 QPushButton#resetViewButton[keyboardFocus="true"]:focus { border-color: #0f7e87; }
+QFrame#compareOptions { background: #f8fafc; border: 1px solid #dce2ea; border-radius: 8px; }
+QPushButton#differenceChoice { padding: 3px 10px; min-height: 18px; }
+QLabel#differenceReference { color: #64748b; font-size: 12px; }
 QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { background: #ffffff; color: #1d2939; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 9px; selection-background-color: #0f7e87; selection-color: #ffffff; }
 QDoubleSpinBox, QLineEdit#thresholdField, QLineEdit#nameField { min-height: 22px; }
 QDoubleSpinBox:focus, QLineEdit#thresholdField:focus, QLineEdit#nameField:focus { border-color: #0f7e87; background: white; }

@@ -1561,33 +1561,47 @@ class AdvancedInputs(W.QWidget):
         self.animation.start()
 
 
-class DifferenceChoices(AdvancedInputs):
-    """What Show Difference draws, opened in place under its switch as Manual Inputs
-    is: All, Both, Left only and Right only, each a full-width button with its colour
-    and its share of the compared tissue. The chosen one is marked as a loaded input
-    button is. chosen(key) is sent when another one is clicked."""
+class DifferenceChoices(W.QWidget):
+    """What the difference map draws, under Show Difference while it is on: which image
+    is the reference, then All, Both, Only in reference and Only in this image, each a slim
+    full-width button with its colour and its share of the compared tissue. The
+    chosen one is marked as a loaded input button is. chosen(key) is sent when
+    another one is clicked."""
     chosen = C.Signal(str)
     # (key, label, index into the colours; None for All, which shows all three)
-    CHOICES = (('all','All',None),('both','Both',0),('left','Left only',1),('right','Right only',2))
-    SWATCH = 10
+    # The map is on the right image with the left as the reference: 'left' is tissue
+    # only the reference marks, 'right' tissue only the image under the map marks.
+    CHOICES = (('all','Either heatmap',None),('both','Both heatmaps',0),('left','Left heatmap only',1),
+               ('right','Right heatmap only',2))
+    SWATCH = 9
 
     def __init__(self,colours,parent=None):
-        super().__init__(parent,'Show: All')
-        self.current = 'all'
+        super().__init__(parent)
+        self.current = self.shown = None
         self.buttons,self.shares = {},{}
+        rows = W.QVBoxLayout(self)
+        rows.setContentsMargins(0,0,0,0)
+        rows.setSpacing(4)
+        # Which image keeps its heatmap as the reference (set_reference).
+        self.reference = W.QLabel()
+        self.reference.setObjectName('differenceReference')
+        rows.addWidget(self.reference)
+        rows.addSpacing(2)
         for key,label,index in self.CHOICES:
             button = W.QPushButton()
+            button.setObjectName('differenceChoice')
             button.setProperty('loaded',False)
+            button.setFocusPolicy(C.Qt.TabFocus)
             button.setAccessibleName(label)
             row = W.QHBoxLayout(button)
-            row.setContentsMargins(12,0,12,0)
-            row.setSpacing(5)
+            row.setContentsMargins(10,0,10,0)
+            row.setSpacing(4)
             for colour in (colours if index is None else (colours[index],)):
                 swatch = W.QLabel()
                 swatch.setFixedSize(self.SWATCH,self.SWATCH)
                 swatch.setStyleSheet('background: #%02x%02x%02x; border-radius: 2px;' % tuple(colour))
                 row.addWidget(swatch,0,C.Qt.AlignVCenter)
-            row.addSpacing(3)
+            row.addSpacing(4)
             name = W.QLabel(label)
             share = W.QLabel()
             for text in (name,share):
@@ -1596,7 +1610,7 @@ class DifferenceChoices(AdvancedInputs):
             row.addStretch()
             row.addWidget(share,0,C.Qt.AlignVCenter)
             button.clicked.connect(lambda checked=False,k=key:self.choose(k))
-            self.form.addWidget(button)
+            rows.addWidget(button)
             self.buttons[key],self.shares[key] = button,share
             button.texts = (name,share)
         self.set_choice('all')
@@ -1606,11 +1620,9 @@ class DifferenceChoices(AdvancedInputs):
 
     def set_choice(self,key):
         """Show key as chosen, without sending chosen."""
-        if key == getattr(self,'shown',None):
+        if key == self.shown:
             return   # the tab sets it on every update
         self.current = self.shown = key
-        self.button.setText('Show: '+self.label(key))
-        self.button.update()
         for choice,button in self.buttons.items():
             button.setProperty('loaded',choice == key)
             button.style().unpolish(button)
@@ -1634,15 +1646,70 @@ class DifferenceChoices(AdvancedInputs):
             self.buttons[key].setAccessibleName(f'{self.label(key)} {share.text()}'.strip())
 
     def set_available(self,on):
-        """Usable only while the difference is shown; closed while it is not."""
-        if not on and self.button.isChecked():
-            self.button.setChecked(False)
-        self.setEnabled(on)
+        """Shown only while the difference map is drawn."""
+        self.setVisible(on)
+
+    def set_reference(self,text):
+        self.reference.setText(text)
 
     def choose(self,key):
         if key != self.current:
             self.set_choice(key)
             self.chosen.emit(key)
+
+
+class OverlayEye(W.QToolButton):
+    """An eye at the right end of an image's title row: shows or hides that image's
+    heatmap (or difference map), as H does for the selected image. Crossed out
+    while hidden; greyed while the image has no heatmap yet. A tool button, so the
+    app's pointer and Tab-only focus ring apply to it."""
+    SIDE = 26
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setObjectName('overlayEye')
+        self.setCheckable(True)
+        self.setChecked(True)
+        self.setFixedSize(self.SIDE,self.SIDE)
+        self.setFocusPolicy(C.Qt.TabFocus)
+        self.setAttribute(C.Qt.WA_Hover)
+        self.toggled.connect(self.describe)
+        self.describe(True)
+
+    def describe(self,shown):
+        self.setToolTip('Hide this image\'s overlay (H)' if shown else 'Show this image\'s overlay (H)')
+        self.setAccessibleName('Hide overlay' if shown else 'Show overlay')
+        self.update()
+
+    def paintEvent(self,event):
+        painter = G.QPainter(self)
+        painter.setRenderHint(G.QPainter.Antialiasing)
+        box = C.QRectF(self.rect())
+        enabled = self.isEnabled()
+        if enabled and (self.underMouse() or self.isDown()):
+            painter.setPen(C.Qt.NoPen)
+            painter.setBrush(G.QColor(shade('#dceff0' if self.isDown() else '#eef6f7')))
+            painter.drawRoundedRect(box.adjusted(.5,.5,-.5,-.5),5,5)
+        if self.hasFocus() and self.property('keyboardFocus'):
+            painter.setPen(G.QPen(G.QColor(shade('#0f7e87')),1))
+            painter.setBrush(C.Qt.NoBrush)
+            painter.drawRoundedRect(box.adjusted(.5,.5,-.5,-.5),5,5)
+        colour = ('#0f7e87' if self.isChecked() and self.underMouse() else '#475569') if enabled else '#94a3b8'
+        pen = G.QPen(G.QColor(shade(colour)),1.5,C.Qt.SolidLine,C.Qt.RoundCap,C.Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(C.Qt.NoBrush)
+        centre = box.center()
+        # The eye: two arcs meeting at the corners, and the pupil.
+        width,height = 15.,9.
+        eye = G.QPainterPath()
+        eye.moveTo(centre.x()-width/2,centre.y())
+        eye.quadTo(centre.x(),centre.y()-height,centre.x()+width/2,centre.y())
+        eye.quadTo(centre.x(),centre.y()+height,centre.x()-width/2,centre.y())
+        painter.drawPath(eye)
+        painter.drawEllipse(centre,2.4,2.4)
+        if not self.isChecked():
+            painter.drawLine(C.QPointF(centre.x()-6.5,centre.y()+6.5),C.QPointF(centre.x()+6.5,centre.y()-6.5))
+        painter.end()
 
 
 class ThresholdField(W.QLineEdit):

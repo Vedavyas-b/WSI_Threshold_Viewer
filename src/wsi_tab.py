@@ -64,8 +64,11 @@ IMPORT_LOG = logging.getLogger('app.import')
 
 PANE_NAMES = ('left','right')
 COMPARE_JOIN = ' vs '   # between the two WSI names of a Compare tab
-DIFFERENCE_TIP = 'Show where the two heatmaps agree, on the right image'
-DIFFERENCE_NEEDS = 'The difference is available when both sides show the same WSI.'
+DIFFERENCE_TIP = ('Show shared and exclusive anomalous areas on the right image; '
+                  'the left keeps its original heatmap. '
+                  'Percentages show the share of compared tissue marked anomalous by each heatmap.')
+DIFFERENCE_SIDE = 1   # the map is drawn on the right image; the left is the reference
+DIFFERENCE_NEEDS = 'Heatmap agreement is available when both sides show the same WSI.'
 # What each Show choice (native_controls.DifferenceChoices) draws.
 DIFFERENCE_SHOWN = {'all':ALL_GROUPS,'both':(BOTH,),'left':(LEFT_ONLY,),'right':(RIGHT_ONLY,)}
 INPUT_TITLES = {'base':'Load Base Image / WSI','mask':'Load Tissue Mask','csv':'Load Mapping CSV'}
@@ -362,6 +365,8 @@ class WsiTab(W.QWidget):
             bar = PaneInfoBar(view)
             bar.title_edited.connect(lambda text,p=pane:self.set_pane_title(p,text))
             bar.notice_clicked.connect(lambda p=pane:self.go_to_thresholds(p))
+            bar.eye.toggled.connect(lambda shown,p=pane:self.set_pane_overlay(p,shown))
+            bar.eye.clicked.connect(lambda checked=False,v=view:v.setFocus(C.Qt.OtherFocusReason))
             column.addWidget(bar)
             self.info_bars.append(bar)
             # In Compare, a side shows its load buttons until it has an image.
@@ -582,8 +587,9 @@ class WsiTab(W.QWidget):
                     self.lower,self.upper,self.lower_b,self.upper_b,*views)
         blockers = [C.QSignalBlocker(control) for control in controls]
         try:
-            for name in ('compare','same_thresholds','link_views','difference','show_overlay'):
+            for name in ('compare','same_thresholds','link_views','show_overlay'):
                 getattr(self,name).setChecked(getattr(source,name).isChecked())
+            self.difference.setChecked(source.difference.isChecked())
             # The copy keeps the source's link choice instead of turning it on by default.
             self.link_was_available = source.link_was_available
             for name in ('lower','upper','lower_b','upper_b'):
@@ -616,7 +622,7 @@ class WsiTab(W.QWidget):
                 if slide is not None and slide.base is not None:
                     pixmap = original.item.pixmap()
                     view.display(slide.base,False,pixmap if not pixmap.isNull() else None)
-                    overlay = self.overlay_composite if pane == 0 else self.right_layer()
+                    overlay = self.pane_layer(pane)
                     if overlay is not None:
                         pixmap = original.overlay_item.pixmap()
                         # A copy of a heatmap already shown: it appears at once, without a fade.
@@ -1073,11 +1079,11 @@ class WsiTab(W.QWidget):
         left,right = self.slides
         other_wsi = (not can_differ and right is not None and left.paths.get('base') is not None
                      and right.paths.get('base') is not None)
-        if other_wsi and self.difference.isChecked():
+        if other_wsi and self.difference_side() is not None:
             blocker = C.QSignalBlocker(self.difference)
             self.difference.setChecked(False)
             del blocker
-            self.show_right_overlay()
+            self.show_difference_layers()
         self.difference.setEnabled(self.comparing() and can_differ)
         self.difference.setToolTip(DIFFERENCE_TIP if can_differ else DIFFERENCE_NEEDS)
         self.sync_difference_picker(self.difference_picker)
@@ -1094,6 +1100,7 @@ class WsiTab(W.QWidget):
         self.opacity.setEnabled(self.has_heatmap())
         self.opacity_slider.setEnabled(self.has_heatmap())
         self.show_overlay.setEnabled(self.active_overlay() is not None)
+        self.update_overlay_eyes()
         # Each side offers the other side's WSI only while there is one to use.
         self.same_wsi_button.setVisible(self.base is not None)
         self.same_wsi_as_right_button.setVisible(self.right_is_other_wsi() and self.right_has_image())
@@ -1228,7 +1235,7 @@ class WsiTab(W.QWidget):
         self.update_sidebar_panes()
         self.link_views.setVisible(on)
         self.difference.setVisible(on)
-        self.difference_picker.setVisible(on)
+        self.compare_options.setVisible(on)
         self.image_frames[1].setVisible(on)
         self.comparison_divider.setVisible(on and not self.right_detached)
         self.update_monitors_button()
@@ -1356,7 +1363,9 @@ class WsiTab(W.QWidget):
         self.controls_updated.emit()
 
     def add_view_section(self):
-        """The top of the sidebar: the Compare, overlay and link switches, then zoom and Fit."""
+        """The top of the sidebar: Compare, then (in Compare only) a card with its own
+        options, then zoom and Fit. Each image shows or hides its overlay with the eye
+        in its title row."""
         self.section('View')
         self.compare = ToggleSwitch('Compare (C)')
         self.compare.setToolTip('Make this a Compare tab: show a second WSI, or the same WSI at other '
@@ -1380,24 +1389,36 @@ class WsiTab(W.QWidget):
         compare_row.addWidget(self.monitors_button,0,C.Qt.AlignVCenter)
         self.update_monitors_button()   # after it has a parent: never shown as a window of its own
         self.form.addLayout(compare_row)
+        # H's switch for the selected image: kept, not shown. The eyes in the images'
+        # title rows show and hide each image's overlay.
         self.show_overlay = ToggleSwitch('Show Overlay (H)')
         self.show_overlay.setToolTip('Show or hide the overlay for the selected image (H)')
         self.show_overlay.setChecked(True)
+        self.show_overlay.hide()
         self.form.addWidget(self.show_overlay)
+        # Compare's own options, together in a card shown only while comparing.
+        self.compare_options = W.QFrame()
+        self.compare_options.setObjectName('compareOptions')
+        options = W.QVBoxLayout(self.compare_options)
+        options.setContentsMargins(10,8,10,10)
+        options.setSpacing(8)
         self.link_views = ToggleSwitch('Link Zoom and Pan')
         self.link_views.setToolTip('Zoom and pan both images together')
         self.link_views.hide()   # shown in Compare; on only when the right side shows the same WSI
         self.link_views.toggled.connect(self.set_link_views)
-        self.form.addWidget(self.link_views)
-        self.difference = ToggleSwitch('Show Difference')
+        options.addWidget(self.link_views)
+        # The difference map on the right image; the left keeps its heatmap as the reference.
+        self.difference = ToggleSwitch('Heatmap Agreement')
         self.difference.setToolTip(DIFFERENCE_TIP)
         self.difference.hide()   # shown in Compare; usable when both sides show the same WSI
         self.difference.toggled.connect(self.set_difference)
-        self.form.addWidget(self.difference)
-        # What it draws: opened in place under it, as Manual Inputs; usable while it is on.
+        options.addWidget(self.difference)
+        # Which image is the reference, and what the map draws: under it while it is on.
         self.difference_picker = self.new_difference_picker(self.focus_image)
-        self.difference_picker.hide()   # shown in Compare, with the switch
-        self.form.addWidget(self.difference_picker)
+        self.difference_picker.hide()
+        options.addWidget(self.difference_picker)
+        self.compare_options.hide()
+        self.form.addWidget(self.compare_options)
         # Zoom as magnification: the one shown, then Fit (also F) and 2.5x to 40x.
         self.zoom_bar = MagnificationBar()
         self.zoom_bar.chosen.connect(self.zoom_views)
@@ -1423,6 +1444,7 @@ class WsiTab(W.QWidget):
         finally:
             self.syncing_overlay_control = False
         self.show_overlay.setEnabled(self.active_overlay() is not None)
+        self.update_overlay_eyes()
         self.update_inputs()
 
     def begin_sidebar_transition(self):
@@ -1577,28 +1599,46 @@ class WsiTab(W.QWidget):
             self.view_b.fit()
 
     def show_overlay_b(self):
-        # When B's heatmap is the same image as A's, share A's pixmap.
-        layer = self.right_layer()
-        same = layer is self.overlay_composite
+        self.show_pane_layer(1)
+
+    def show_pane_layer(self,pane):
+        """Draw what pane shows over its image (pane_layer). The right one shares the
+        left view's pixmap when both show the same heatmap."""
+        layer = self.pane_layer(pane)
+        if layer is None:
+            return
+        if pane == 0:
+            self.view.cache_overlay(layer,self.pane_overlays[0])
+            return
+        share = layer is self.overlay_composite and self.view.overlay_source is layer
         self.view_b.cache_overlay(layer,self.pane_overlays[1],
-                                  self.view.overlay_item.pixmap() if same else None)
+                                  self.view.overlay_item.pixmap() if share else None)
 
-    def show_right_overlay(self):
-        """Draw the right image's layer again after Show Difference changed (a short
-        cross-fade between the heatmap and the difference map)."""
-        if self.right_layer() is not None:
-            self.show_overlay_b()
+    def show_difference_layers(self):
+        """Draw both images' layers again after the Difference choice changed: the map
+        on the chosen image, the heatmap on the other (a short cross-fade)."""
+        for pane in (0,1):
+            self.show_pane_layer(pane)
 
-    # ----- Show Difference
+    # ----- the difference map
+
+    def difference_side(self):
+        """The image (pane) the difference map is chosen for, or None while it is off."""
+        return DIFFERENCE_SIDE if self.difference.isChecked() else None
+
+    def pane_layer(self,pane):
+        """What pane shows over its image: the difference map on its chosen image while
+        it is shown, otherwise the image's own heatmap."""
+        if pane == self.difference_side() and self.difference_shown():
+            return self.overlay_diff
+        return self.overlay_composite if pane == 0 else self.overlay_b
 
     def right_layer(self):
-        """What the right image shows over it: the difference map while it is shown,
-        otherwise its heatmap."""
-        return self.overlay_diff if self.difference_shown() else self.overlay_b
+        return self.pane_layer(1)
 
     def difference_wanted(self):
-        """Show Difference is on and can be used (Compare, one WSI on both sides)."""
-        return (self.comparing() and self.difference.isChecked() and self.slides[1] is not None
+        """The difference map is chosen and can be used (Compare, one WSI on both sides)."""
+        return (self.comparing() and self.difference_side() is not None and self.slides[1] is not None
                 and self.same_wsi_on_both_sides())
 
     def difference_current(self):
@@ -1626,10 +1666,14 @@ class WsiTab(W.QWidget):
         return picker
 
     def sync_difference_picker(self,picker):
-        """Show the tab's choice, its shares, and whether it can be used now."""
+        """Show the tab's choice, its shares, the reference image, and whether it
+        can be used now."""
+        side = self.difference_side()
         picker.set_choice(self.difference_choice)
         picker.set_shares(self.difference_counts())
-        picker.set_available(self.comparing() and self.difference.isChecked() and self.difference.isEnabled())
+        if side is not None:
+            picker.set_reference(f'Original heatmap: {PANE_NAMES[1-side]}')
+        picker.set_available(self.comparing() and side is not None and self.difference.isEnabled())
 
     def set_difference_choice(self,choice):
         """Draw only that part of the map (a recolour: the groups are kept)."""
@@ -1647,34 +1691,40 @@ class WsiTab(W.QWidget):
             return None
         left,right = self.slides
         if left.distance is None or right.distance is None:
-            return 'Build both heatmaps to see the difference.'
+            return 'Build both heatmaps to see their agreement.'
         if left.distance.shape != right.distance.shape:
-            return ('The two runs\' tissue masks differ in size, so the difference cannot be '
+            return ('The two runs\' tissue masks differ in size, so heatmap agreement cannot be '
                     'shown pixel by pixel.')
         return None
 
     def forget_difference(self):
         """Drop the difference map (a heatmap it was made from changed or went). Were it
-        still drawn on the right image, that image's own heatmap takes its place."""
-        drawn = self.overlay_diff is not None and self.view_b.overlay_source is self.overlay_diff
+        still drawn on an image, that image's own heatmap takes its place."""
+        drawn = [pane for pane,view in enumerate((self.view,self.view_b))
+                 if self.overlay_diff is not None and view.overlay_source is self.overlay_diff]
         self.diff_codes = self.diff_counts = self.cache_key_diff = None
         self.overlay_diff = self.diff_layer_choice = None
         self.diff_preview_counts = None
-        if drawn:
-            if self.overlay_b is not None:
-                self.show_overlay_b()
+        for pane in drawn:
+            if self.pane_layer(pane) is not None:
+                self.show_pane_layer(pane)
             else:
-                self.view_b.clear_overlay()
+                (self.view,self.view_b)[pane].clear_overlay()
 
     def set_difference(self,checked):
-        if not checked and self.difference_choice != 'all':
+        """Show Difference on or off: the map on the right image (made first if
+        needed), the left image's heatmap as the reference, and a short notice saying so."""
+        side = DIFFERENCE_SIDE if checked else None
+        if side is None and self.difference_choice != 'all':
             # Off goes back to All: turned on again, it shows the whole map.
             self.difference_choice = 'all'
-        if checked and not self.difference_shown():
+        if side is not None and not self.difference_shown():
             # The heatmaps are cached: only the difference map is made.
             self.apply_thresholds()
-        else:
-            self.show_right_overlay()
+        self.show_difference_layers()
+        if side is not None and self.difference_wanted():
+            self.window.copy_notice.notify(f'Heatmap agreement on the {PANE_NAMES[side]} image. '
+                                           f'The {PANE_NAMES[1-side]} image shows its original heatmap.')
         self.update_results_if_ready()
         self.update_controls()
 
@@ -1696,10 +1746,11 @@ class WsiTab(W.QWidget):
             self.update_compare_layout()
             if enabled:
                 self.show_right()
-                if self.overlay_b is not None:
-                    self.show_overlay_b()
             else:
                 self.set_active_view(self.view)
+            # A difference map on the left image only shows in Compare: its heatmap
+            # comes back with Compare off, and the map with Compare on.
+            self.show_difference_layers()
             self.layout().activate()
         finally:
             for view in views:
@@ -2260,7 +2311,7 @@ class WsiTab(W.QWidget):
 
     def render_difference_preview(self):
         """While a handle is dragged with the difference map shown: a coarse difference
-        map (the Show choice) on the right image, and coarse counts for its shares."""
+        map (the Show choice) on its image, and coarse counts for its shares."""
         if not self.difference_wanted() or self.difference_problem() is not None:
             return
         sides = []
@@ -2274,8 +2325,9 @@ class WsiTab(W.QWidget):
             return
         layer,self.diff_preview_counts = agreement_layer(*sides,ANOMALY_CUTOFF,
                                                          groups=DIFFERENCE_SHOWN[self.difference_choice])
-        right = self.slides[1]
-        self.view_b.show_drag_preview(layer,(right.mask.shape[1],right.mask.shape[0]),self.pane_overlays[1])
+        side = self.difference_side()
+        mask = self.slides[side].mask
+        (self.view,self.view_b)[side].show_drag_preview(layer,(mask.shape[1],mask.shape[0]),self.pane_overlays[side])
         self.difference_picker.set_shares(self.diff_preview_counts)   # the second window's: controls_updated
 
     # ----- reset an opened shared view
@@ -2383,13 +2435,36 @@ class WsiTab(W.QWidget):
         return self.overlay_b if self.active_pane() else self.overlay_composite
 
     def toggle_overlay(self,checked):
+        """Show Overlay (H): the selected image's overlay."""
         if self.syncing_overlay_control:
             return
-        pane = self.active_pane()
-        self.pane_overlays[pane] = checked
+        self.set_pane_overlay(self.active_pane(),checked)
+
+    def set_pane_overlay(self,pane,shown):
+        """Show or hide one image's overlay: from its eye, or H for the selected image."""
+        self.pane_overlays[pane] = shown
         ready = self.overlay_revision == self.revision
-        self.active_view.set_overlay_visible(checked and ready and self.active_overlay() is not None)
+        view,layer = (self.view,self.view_b)[pane],self.pane_layer(pane)
+        view.set_overlay_visible(shown and ready and layer is not None)
         self.composite = self.overlay_composite if self.pane_overlays[0] and ready else self.base
+        if pane == self.active_pane() and self.show_overlay.isChecked() != shown:
+            self.syncing_overlay_control = True
+            try:
+                self.show_overlay.setChecked(shown)
+            finally:
+                self.syncing_overlay_control = False
+        self.update_overlay_eyes()
+
+    def update_overlay_eyes(self):
+        """Each image's eye: open while its overlay is shown, usable once it has one."""
+        for pane,bar in enumerate(self.info_bars):
+            eye = bar.eye
+            if eye.isChecked() != self.pane_overlays[pane]:
+                blocker = C.QSignalBlocker(eye)
+                eye.setChecked(self.pane_overlays[pane])
+                del blocker
+                eye.describe(self.pane_overlays[pane])
+            eye.setEnabled((self.overlay_composite,self.overlay_b)[pane] is not None)
 
 
     def drop_overlays(self,slide):
@@ -3903,7 +3978,7 @@ class WsiTab(W.QWidget):
         if renders:
             stage = 'Rendering comparison heatmaps' if renders == 2 else 'Rendering heatmap'
         else:
-            stage = 'Rendering difference map' if make_difference == 'compare' else 'Showing difference'
+            stage = 'Rendering heatmap agreement' if make_difference == 'compare' else 'Showing heatmap agreement'
         changed_panes = [pane for pane,key,inputs,_ in work if inputs is not None and not reuses_left(pane,key)]
         if make_difference and 1 not in changed_panes:
             changed_panes.append(1)   # the difference map is drawn on the right image
@@ -3962,7 +4037,7 @@ class WsiTab(W.QWidget):
                      'A patch scores 0 at the lower threshold and 1 at the upper one; '
                      'the percentage counts patches scoring above 0.25, and the score is their mean.')
         if self.difference_wanted():
-            lines.append('Difference: share of the tissue (pixels) scoring above 0.25.')
+            lines.append('Heatmap agreement: percentage of compared tissue marked anomalous by each heatmap (score above 0.25).')
         return '\n'.join(lines)
 
     def update_results(self):
@@ -4039,7 +4114,7 @@ class WsiTab(W.QWidget):
                    else '')
                 + '</table>'
                 # Under the right image's results: why Show Difference draws nothing.
-                + (self.difference_html() if 1 in panes else ''))
+                + (self.difference_html() if self.difference_side() in panes else ''))
 
     def difference_html(self):
         """Why the wanted difference map cannot be made, or nothing (its shares are in
@@ -4066,32 +4141,34 @@ class WsiTab(W.QWidget):
             else:
                 self.timer.start()
             return
+        # Everything is kept first, then drawn: either image may show the difference
+        # map, which is current only once both heatmaps' keys are.
+        self.diff_preview_counts = None
+        if difference is not None:
+            (self.diff_codes,self.diff_counts,self.cache_key_diff,
+             self.overlay_diff,self.diff_layer_choice) = difference
         if 0 in images:
             self.overlay_composite,self.cache_key_a = images[0]
-            self.view.cache_overlay(self.overlay_composite,self.pane_overlays[0])
         elif self.overlay_composite is not None:
             self.overlay_composite = None
             self.cache_key_a = None
             self.view.clear_overlay()
+        if 1 in images:
+            self.overlay_b,self.cache_key_b = images[1]
+        elif self.comparing() and self.overlay_b is not None:
+            # Its thresholds were cleared or are invalid: hide the outdated heatmap.
+            self.overlay_b = None
+            self.cache_key_b = None
+            self.view_b.clear_overlay()
         self.overlay_revision = rev
         chosen = 1 if self.comparing() and self.active_view is self.view_b else 0
         if chosen in images:
             key = images[chosen][1]
             self.window.last_search_defaults = dict(lower=key[-2],upper=key[-1],opacity=self.opacity_fraction(),
                                                    overlay=self.show_overlay.isChecked())
-        self.diff_preview_counts = None
-        if difference is not None:
-            # Before the right image is drawn: it shows this map while Show Difference is on.
-            (self.diff_codes,self.diff_counts,self.cache_key_diff,
-             self.overlay_diff,self.diff_layer_choice) = difference
-        if 1 in images:
-            self.overlay_b,self.cache_key_b = images[1]
-            self.show_overlay_b()
-        elif self.comparing() and self.overlay_b is not None:
-            # Its thresholds were cleared or are invalid: hide the outdated heatmap.
-            self.overlay_b = None
-            self.cache_key_b = None
-            self.view_b.clear_overlay()
+        for pane in (0,1):
+            if pane in images:
+                self.show_pane_layer(pane)
         self.composite = self.overlay_composite if self.pane_overlays[0] else self.base
         self.update_results()
         self.update_controls()

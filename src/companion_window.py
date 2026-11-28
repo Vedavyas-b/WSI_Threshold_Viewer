@@ -95,15 +95,25 @@ class CompanionSidebar(W.QWidget):
         self.dual.hide()
         compare_row.addWidget(self.dual,0,C.Qt.AlignVCenter)
         form.addLayout(compare_row)
+        # Kept, not shown, as in the main sidebar: the eye in the right image's title row
+        # shows and hides its overlay.
         self.overlay = ToggleSwitch(tab.show_overlay.text())
         self.overlay.setToolTip('Show or hide the overlay of the right image')
         self.overlay.toggled.connect(self.set_overlay)
+        self.overlay.hide()
         form.addWidget(self.overlay)
-        self.link = self.copy_toggle(form,tab.link_views)
-        self.difference = self.copy_toggle(form,tab.difference)   # drawn on this window's image
-        # Its Show panel, as under the main window's switch (opened and closed on its own).
+        # Compare's options in a card, as in the main sidebar (WsiTab.add_view_section).
+        self.compare_options = W.QFrame()
+        self.compare_options.setObjectName('compareOptions')
+        options = W.QVBoxLayout(self.compare_options)
+        options.setContentsMargins(10,8,10,10)
+        options.setSpacing(8)
+        self.link = self.copy_toggle(options,tab.link_views)
+        self.difference = self.copy_toggle(options,tab.difference)   # drawn on this window's image
         self.difference_picker = tab.new_difference_picker(lambda:tab.view_b.setFocus(C.Qt.OtherFocusReason))
-        form.addWidget(self.difference_picker)
+        self.difference_picker.hide()
+        options.addWidget(self.difference_picker)
+        form.addWidget(self.compare_options)
         # The right image's zoom, as the main sidebar's (MagnificationBar).
         self.zoom = MagnificationBar()
         self.zoom.chosen.connect(self.zoom_right)
@@ -278,7 +288,7 @@ class CompanionSidebar(W.QWidget):
                 copy.setEnabled(copy.source.isEnabled())
             # Its tooltip says what it needs while it cannot be used.
             self.difference.setToolTip(tab.difference.toolTip())
-            self.difference_picker.setVisible(not tab.difference_picker.isHidden())
+            self.compare_options.setVisible(not tab.compare_options.isHidden())
             tab.sync_difference_picker(self.difference_picker)
             # Compare is always on for a tab shown here; it is turned off in the main
             # window (which would also take the image out of this one).
